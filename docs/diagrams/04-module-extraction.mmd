@@ -1,0 +1,39 @@
+flowchart TD
+    subgraph SRC["参考实现"]
+        OLDIR["旧 ModelSurge<br/>agent/ir"]
+        OLDPROTO["旧 ModelSurge<br/>agent/proto"]
+        NEWIR["现 Agent<br/>backend/ir"]
+        NEWCODEC["现 Agent<br/>backend/codec"]
+        ORCH["旧 relay + 现 pipeline<br/>仅提取纯转换部分"]
+    end
+
+    subgraph CORE["model-surge-transformer"]
+        IR["ir<br/>规范模型 · Clone · Aggregate"]
+        CODEC["codec<br/>注册表 · 能力 · 错误 · 诊断"]
+        P["protocol/*<br/>Anthropic · Chat · Responses · Gemini"]
+        SHAPE["shape + schemadialect<br/>目标协议结构约束"]
+        BRIDGE["bridge<br/>事件流 · 聚合 · 终帧不变式"]
+        API["transformer<br/>稳定公共门面"]
+    end
+
+    subgraph OUT["留在集成方，不进入内核"]
+        HTTP["公共 HTTP / 路由别名"]
+        DISPATCH["Dispatch / Policy / 调度"]
+        STORE["PG · Redis · Outbox"]
+        CRED["凭据 · 代理 · 重试预算 · 结果上报"]
+    end
+
+    OLDIR --> IR
+    NEWIR --> IR
+    OLDPROTO --> CODEC
+    NEWCODEC --> CODEC
+    OLDPROTO --> P
+    NEWCODEC --> P
+    NEWCODEC --> SHAPE
+    ORCH --> BRIDGE
+    IR --> API
+    CODEC --> API
+    P --> API
+    SHAPE --> API
+    BRIDGE --> API
+    API -.->|"由 Agent / Relay 集成"| OUT

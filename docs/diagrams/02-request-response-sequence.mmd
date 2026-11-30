@@ -1,0 +1,37 @@
+sequenceDiagram
+    autonumber
+    participant C as Client
+    participant A as Agent
+    participant R as Relay
+    participant T as Transformer
+    participant U as Upstream
+
+    C->>A: 原生协议请求
+    A->>T: DecodeRequest(inbound, body)
+    T-->>A: Canonical Request + diagnostics
+    A->>R: Dispatch(model, inbound protocol, tried IDs)
+    R-->>A: Target(protocol, native model, endpoint, credential)
+    A->>T: EncodeRequest(Clone(request), target.protocol)
+    T-->>A: 目标 wire body + diagnostics
+    A->>U: HTTP 请求（上游统一流式）
+
+    alt pre-commit 可重试失败
+        U--xA: 连接 / 状态 / 首帧失败
+        A->>R: 再次 Dispatch，追加 tried ID
+        R-->>A: 新 Target（可为另一协议）
+        A->>T: 从原始 IR 重新 Clone + Encode
+        A->>U: 新目标请求
+    end
+
+    U-->>A: 上游 SSE 事件
+    A->>T: Outbound StreamDecoder.Feed
+    T-->>A: IR Events
+    Note over A: 首个成功解码事件后 committed，禁止换目标
+    loop 每个 IR Event
+        A->>T: Inbound StreamEncoder.Encode
+        T-->>A: 客户端 SSE bytes
+        A-->>C: 逐帧写出
+    end
+    A->>T: Finish / Finalize
+    T-->>A: 关块、终止、usage、diagnostics
+    A-->>C: 合法终帧

@@ -1,0 +1,18 @@
+flowchart TB
+    subgraph REQ["请求路径"]
+        direction LR
+        C["Client"] --> IN["Agent 入口<br/>Inbound Decode"]
+        IN --> IR["Canonical IR<br/>Request"]
+        IR --> OUT["Outbound Encode<br/>Agent HTTP Executor"]
+        OUT --> U["Upstream LLM API"]
+        R["Relay<br/>选择 Target"] -.->|"protocol · model · endpoint"| OUT
+    end
+    subgraph RESP["响应路径"]
+        direction LR
+        U2["Upstream<br/>SSE / JSON"] --> SD["Outbound Decode<br/>Stream / Response"]
+        SD --> IRE["Canonical IR<br/>Event / Response"]
+        IRE --> SE["Inbound Encode<br/>Agent 出口"]
+        SE --> C2["Client"]
+    end
+    A["集成方职责：凭据 · Attempt · committed · 重试 · Outbox"] -.-> OUT
+    B["Transformer 职责：IR · Codec · Shape · Diagnostics"] -.-> SD

@@ -1,0 +1,21 @@
+stateDiagram-v2
+    [*] --> Decoded: 入站解码为原始 IR
+    Decoded --> AttemptReady: Dispatch 返回 Target
+    AttemptReady --> WaitingFirstEvent: Clone 原始 IR，编码并发送
+    WaitingFirstEvent --> AttemptReady: 可重试且未 committed；追加 tried ID
+    WaitingFirstEvent --> Failed: 不可重试或次数耗尽；渲染错误
+    WaitingFirstEvent --> Committed: 首个事件成功解码
+    Committed --> Completed: Finish 聚合 / 冲刷并写终帧
+    Committed --> FailedInBand: 断流 / 超时 / 解码失败；流内错误
+    Completed --> [*]
+    Failed --> [*]
+    FailedInBand --> [*]
+
+    note right of WaitingFirstEvent
+        每次重试必须重新编码；
+        禁止复用上一目标的 wire body。
+    end note
+    note right of Committed
+        不得回到 AttemptReady；
+        禁止拼接另一上游响应。
+    end note

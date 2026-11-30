@@ -1,0 +1,384 @@
+{
+  "pdf": "W:\\github.com\\aceaura\\model-surge-transformer\\docs\\model-surge-transformer-design.pdf",
+  "bytes": 2021562,
+  "pages": 58,
+  "text_characters": 60922,
+  "metadata": {
+    "format": "PDF 1.4",
+    "title": "model-surge-transformer 详细设计",
+    "author": "ModelSurge",
+    "subject": "Canonical IR、协议编解码、流式状态机与迁移设计",
+    "keywords": "ModelSurge, Transformer, Canonical IR, Anthropic, OpenAI, Gemini, SSE",
+    "creator": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/154.0.0.0 Safari/537.36 Edg/154.0.0.0",
+    "producer": "Skia/PDF m154",
+    "creationDate": "D:20261130145959+00'00'",
+    "modDate": "D:20261130145959+00'00'",
+    "trapped": "",
+    "encryption": null
+  },
+  "missing_required_terms": [],
+  "suspicious_tokens": [],
+  "blank_pages": [],
+  "thin_pages": [],
+  "page_details": [
+    {
+      "page": 1,
+      "characters": 514,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 2,
+      "characters": 567,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 3,
+      "characters": 634,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 4,
+      "characters": 851,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 5,
+      "characters": 1129,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 6,
+      "characters": 981,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 7,
+      "characters": 1471,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 8,
+      "characters": 270,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 9,
+      "characters": 991,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 10,
+      "characters": 797,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 11,
+      "characters": 979,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 12,
+      "characters": 256,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 13,
+      "characters": 1108,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 14,
+      "characters": 331,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 15,
+      "characters": 854,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 16,
+      "characters": 685,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 17,
+      "characters": 703,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 18,
+      "characters": 113,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 19,
+      "characters": 1075,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 20,
+      "characters": 1186,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 21,
+      "characters": 1067,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 22,
+      "characters": 1190,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 23,
+      "characters": 902,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 24,
+      "characters": 649,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 25,
+      "characters": 939,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 26,
+      "characters": 1001,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 27,
+      "characters": 1168,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 28,
+      "characters": 988,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 29,
+      "characters": 1430,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 30,
+      "characters": 1272,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 31,
+      "characters": 747,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 32,
+      "characters": 1016,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 33,
+      "characters": 392,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 34,
+      "characters": 955,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 35,
+      "characters": 981,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 36,
+      "characters": 1269,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 37,
+      "characters": 553,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 38,
+      "characters": 1052,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 39,
+      "characters": 1118,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 40,
+      "characters": 346,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 41,
+      "characters": 1038,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 42,
+      "characters": 536,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 43,
+      "characters": 1192,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 44,
+      "characters": 1850,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 45,
+      "characters": 1846,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 46,
+      "characters": 1600,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 47,
+      "characters": 1062,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 48,
+      "characters": 1356,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 49,
+      "characters": 438,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 50,
+      "characters": 1240,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 51,
+      "characters": 1530,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 52,
+      "characters": 1644,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 53,
+      "characters": 1865,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 54,
+      "characters": 2173,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 55,
+      "characters": 1337,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 56,
+      "characters": 1877,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 57,
+      "characters": 1910,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 58,
+      "characters": 1779,
+      "width": 594.96,
+      "height": 841.92
+    }
+  ],
+  "rendered_pages": 58,
+  "contact_sheets": [
+    "C:\\Users\\User\\Documents\\Claude\\screenshots\\model-surge-transformer\\contact-sheets\\sheet-01.png",
+    "C:\\Users\\User\\Documents\\Claude\\screenshots\\model-surge-transformer\\contact-sheets\\sheet-02.png",
+    "C:\\Users\\User\\Documents\\Claude\\screenshots\\model-surge-transformer\\contact-sheets\\sheet-03.png",
+    "C:\\Users\\User\\Documents\\Claude\\screenshots\\model-surge-transformer\\contact-sheets\\sheet-04.png",
+    "C:\\Users\\User\\Documents\\Claude\\screenshots\\model-surge-transformer\\contact-sheets\\sheet-05.png",
+    "C:\\Users\\User\\Documents\\Claude\\screenshots\\model-surge-transformer\\contact-sheets\\sheet-06.png",
+    "C:\\Users\\User\\Documents\\Claude\\screenshots\\model-surge-transformer\\contact-sheets\\sheet-07.png",
+    "C:\\Users\\User\\Documents\\Claude\\screenshots\\model-surge-transformer\\contact-sheets\\sheet-08.png"
+  ]
+}
