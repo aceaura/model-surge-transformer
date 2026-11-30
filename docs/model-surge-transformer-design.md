@@ -949,7 +949,7 @@ Agent 通过窄 Target 适配器调用新 module，保留旧实现作短期对�
 | Agent Router · 2.5k | [theagentrouter/agent-router](https://github.com/theagentrouter/agent-router) | Go | Apache-2.0 | Envoy extproc / K8s | 当日有推送；v1.0（2026-06-23） |
 | uni-api · 1.3k | [yym68686/uni-api](https://github.com/yym68686/uni-api) | Rust | Apache-2.0 | 单配置轻量网关 | 当日有推送 |
 
-另有一批项目只作参照、不进对比矩阵：one-api（MIT，37.5k，停滞）、TensorZero（Rust，Apache-2.0，已归档）、aisuite / any-llm（Python SDK 库）、OmniRoute（TS，MIT，91.3k，编码代理省 token 路由）、Lazu（AGPL，new-api 血统，0 星厂商自荐）。理由见 §15.3.7。
+另有一批项目只作参照、不进对比矩阵：one-api（MIT，37.5k，停滞）、TensorZero（Rust，Apache-2.0，已归档）、aisuite / any-llm（Python SDK 库）、OmniRoute（TS，MIT，91.3k，编码代理省 token 路由）、Lazu（AGPL，new-api 血统，0 星厂商自荐）。理由见 §15.3.7。IR 系 SDK 库（pydantic-ai、AI SDK、LangChain v1、Spring AI、eino）单列 §15.3.8。
 
 ## 15.3 逐平台优势与劣势
 
@@ -1010,6 +1010,28 @@ Agent 通过窄 Target 适配器调用新 module，保留旧实现作短期对�
 - **OmniRoute**：TS、MIT、91.3k 星，编码代理省 token 路由（231+ provider、token 压缩）；免费/OAuth 通道存在 ToS 与封号风险，定位不是企业数据面，不进入对比。
 - **Lazu**：AGPL、new-api 血统，声明四种原生协议且“仅在无损时转换，否则 400 指明不支持特性”——理念上最接近本设计 Strict 模式，但 0 星、厂商自荐、无独立运行时验证。它说明严格无损路线有同行者，尚无成熟实现。
 
+### 15.3.8 IR 系 SDK 库：参照系在框架侧，不在网关侧
+
+<span class="badge badge-fact">调研事实</span> §15.3.1–15.3.7 的网关候选或以 OpenAI 格式为枢纽、或按 API 类型分立请求；真正协议中立的 IR 实现存在于 SDK / Agent 框架库中。以下元数据与许可证同样取自 2026-11-30 GitHub API，架构结论以官方 API 文档、发布说明与源码为准。
+
+| 库 | 语言 / 许可证 | IR 形态 | 保真层证据 |
+|---|---|---|---|
+| pydantic-ai（21.5k） | Python / MIT | `ModelRequest/ModelResponse` + 类型化 parts（Text/Thinking/ToolCall/ToolReturn/File 等） | `ThinkingPart.signature` + `provider_name`（设置 signature/id 时必须标明来源 provider）；`provider_details` 专存“必须回传给 API 的厂商数据” |
+| Vercel AI SDK（28.3k） | TypeScript / Apache-2.0 | `LanguageModelV2/V3` provider 规范：text/reasoning/tool-call/tool-result/file/source 等内容 part | 族专属数据走 `providerMetadata`（如 `anthropic.signature`）；`@ai-sdk/{anthropic,openai,google}` 为双向转换器，含流式 part 事件 |
+| LangChain v1（150.2k） | Python/JS / MIT | 双层：`message.content` 保留 provider 原生块；`content_blocks` 为标准块（text/reasoning/tool_call/tool_result/citation/server_tool_call 等） | 双层结构与 §5.1 同构；langchain-anthropic/openai/google-genai/aws/ollama 各自实现归一；`@langchain/openai` 处理 Responses item 顺序与 encrypted_content 往返 |
+| Spring AI 2.1（9.7k） | Java / Apache-2.0（2026-09 里程碑版） | ChatModel 统一消息 parts | `ReasoningPart`/`ToolCallPart` 携带 OpaquePayload（Anthropic thinking signature、Gemini thought signature）；Responses 每个 item 按序成为一个 part，加密推理原文回传 |
+| cloudwego/eino（13.7k）+ eino-ext | Go / Apache-2.0 | `schema.Message` 类型化输入/输出 part（`MessageOutputReasoning`、`ToolCall.Extra`、`MessageStreamingMeta`） | provider 转换实现在 eino-ext 的 `components/model/{openai,claude,gemini,…}`；唯一 Go 选项 |
+
+共同缺口决定了它们不进入 §15.4 硬约束矩阵，也不能替代自研内核：
+
+1. **IR 只存在于“应用代码 ↔ provider”之间。** 没有入站 Codec，不能接收任意客户端的 Anthropic/Chat/Responses wire 请求，H1 的入站侧整体缺失。
+2. **没有面向客户端的跨协议 SSE 再编码状态机。** 流式 part 供应用消费，不负责再编码成另一种客户端协议的帧形与终帧，H3 的出站侧缺失。
+3. **重试归框架自身**，无 committed / SideEffectRisk 分离（H6 不满足）。
+4. **保真层是非类型化逃生舱**（`provider_details` / `providerMetadata` / `Extra`），不是带来源族规则与跨族动作的 opaque 槽位；也无结构化有损诊断（H4 不满足）。pydantic-ai 早期甚至默认不回传 ThinkingPart（替用户省成本），即静默有损的先例。
+5. **eino 是 Agent 编排框架**，import 即带入整套框架依赖，违反 §12.3 依赖规则；其转换层只服务出站调用。
+
+<span class="badge badge-design">参照升级</span> 自研内核结论不变，但 IR 设计的参照系应从网关切换到上述库：part 分类学、签名来源约束与 opaque 语义向 pydantic-ai parts、LangChain `content_blocks`、Spring AI OpaquePayload 看齐；eino / eino-ext 作为 Go 侧 IR 字段命名与 provider 包组织的对照。网关候选继续承担差分 oracle 与负样本语料职责（§15.5），两类参照各司其职。跨族签名仍是共同痛点：AI SDK 生态存在 Gemini `thoughtSignature` 到 `providerMetadata.anthropic.signature` 的转换缺陷 issue，与本设计 §9.5 的边界判断互为佐证。
+
 ## 15.4 硬约束对比矩阵
 
 ✓ = 满足；△ = 部分满足或有公开缺陷证据；✗ = 不满足。开销为独立基准 2026-11-30 单次运行值，只可同轮比较。
@@ -1043,6 +1065,8 @@ Agent 通过窄 Target 适配器调用新 module，保留旧实现作短期对�
 | Bifrost `encryptedreasoning.go` | 各上游拒绝异族签名的错误词表（`invalid_encrypted_content` 等） | §10.1 错误分类与 §13.7 真实上游验收的负样本语料 |
 | 公开失败 issue（#13373、#1854、#980） | 工具 id 丢失、流式翻译损坏的真实形态 | §13.4 属性测试与流式矩阵的负例清单 |
 | new-api 端点表与渠道注册 | Gemini 入站、Realtime/WebSocket 的能力清单 | 未来扩展核对表；不引入其代码（AGPL） |
+| pydantic-ai / LangChain v1 / Spring AI | part 分类学、签名来源约束、OpaquePayload 语义 | §5 IR 字段与 opaque 槽位设计对照；不进生产依赖 |
+| eino / eino-ext | Go 侧 `schema.Message` 字段命名与 provider 包组织 | §12.1 IR 包命名对照；不 import 框架本体 |
 
 替代路径仅在自研成本不可接受时触发，且都必须显式接受代价：
 
@@ -1064,6 +1088,7 @@ Agent 通过窄 Target 适配器调用新 module，保留旧实现作短期对�
 - [Agent Router（原 Envoy AI Gateway）](https://github.com/theagentrouter/agent-router)。
 - 独立盘点与实测：[awesome-ai-gateway](https://github.com/cuihuan/awesome-ai-gateway)（行业事件、issue 统计、保真测试）；[llm-gateway-bench overhead.json](https://github.com/cuihuan/llm-gateway-bench/blob/main/data/overhead.json)（2026-11-30 单次运行）。
 - [TensorZero 归档](https://github.com/tensorzero/tensorzero)（2026-06-12）；[uni-api](https://github.com/yym68686/uni-api)；[one-api](https://github.com/songquanpeng/one-api)；[aisuite](https://github.com/andrewyng/aisuite)；[any-llm](https://github.com/mozilla-ai/any-llm)；[OmniRoute](https://github.com/cheaper-inference/OmniRoute)；[Lazu](https://github.com/lazu-ai/lazu)。
+- IR 系 SDK 库：[pydantic_ai.messages API](https://ai.pydantic.dev/api/messages/)；[LangChain v1 发布说明](https://langchain-doc.cn/v1/python/releases/langchain-v1)；[Spring AI 2.1.0-M1 发布说明](https://spring.io/blog/2026/09/25/spring-ai-2-1-0-M1-available-now/)；[AI SDK Anthropic provider](https://ai-sdk.dev/providers/ai-sdk-providers/anthropic)；[cloudwego/eino](https://github.com/cloudwego/eino) 与 [eino-ext](https://github.com/cloudwego/eino-ext)；[thoughtSignature 转换缺陷 issue](https://github.com/NoeFabris/opencode-antigravity-auth/issues/248)。
 
 # 附录 A. 代码证据与迁移映射
 

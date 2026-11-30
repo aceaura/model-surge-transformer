@@ -1,8 +1,8 @@
 {
   "pdf": "W:\\github.com\\aceaura\\model-surge-transformer\\docs\\model-surge-transformer-design.pdf",
-  "bytes": 2021562,
-  "pages": 58,
-  "text_characters": 60922,
+  "bytes": 2084258,
+  "pages": 59,
+  "text_characters": 63684,
   "metadata": {
     "format": "PDF 1.4",
     "title": "model-surge-transformer 详细设计",
@@ -11,8 +11,8 @@
     "keywords": "ModelSurge, Transformer, Canonical IR, Anthropic, OpenAI, Gemini, SSE",
     "creator": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/154.0.0.0 Safari/537.36 Edg/154.0.0.0",
     "producer": "Skia/PDF m154",
-    "creationDate": "D:20261130145959+00'00'",
-    "modDate": "D:20261130145959+00'00'",
+    "creationDate": "D:20261130151147+00'00'",
+    "modDate": "D:20261130151147+00'00'",
     "trapped": "",
     "encryption": null
   },
@@ -41,7 +41,7 @@
     },
     {
       "page": 4,
-      "characters": 851,
+      "characters": 883,
       "width": 594.96,
       "height": 841.92
     },
@@ -281,7 +281,7 @@
     },
     {
       "page": 44,
-      "characters": 1850,
+      "characters": 1920,
       "width": 594.96,
       "height": 841.92
     },
@@ -299,78 +299,84 @@
     },
     {
       "page": 47,
-      "characters": 1062,
+      "characters": 1958,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 48,
-      "characters": 1356,
+      "characters": 1119,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 49,
-      "characters": 438,
+      "characters": 1414,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 50,
-      "characters": 1240,
+      "characters": 1023,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 51,
-      "characters": 1530,
+      "characters": 1240,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 52,
-      "characters": 1644,
+      "characters": 1530,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 53,
-      "characters": 1865,
+      "characters": 1644,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 54,
-      "characters": 2173,
+      "characters": 1865,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 55,
-      "characters": 1337,
+      "characters": 2173,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 56,
-      "characters": 1877,
+      "characters": 1337,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 57,
-      "characters": 1910,
+      "characters": 1877,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 58,
+      "characters": 1910,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 59,
       "characters": 1779,
       "width": 594.96,
       "height": 841.92
     }
   ],
-  "rendered_pages": 58,
+  "rendered_pages": 59,
   "contact_sheets": [
     "C:\\Users\\User\\Documents\\Claude\\screenshots\\model-surge-transformer\\contact-sheets\\sheet-01.png",
     "C:\\Users\\User\\Documents\\Claude\\screenshots\\model-surge-transformer\\contact-sheets\\sheet-02.png",

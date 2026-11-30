@@ -30,6 +30,8 @@ REQUIRED = [
     "new-api",
     "选型结论",
     "硬约束对比矩阵",
+    "IR 系 SDK 库",
+    "OpaquePayload",
 ]
 
 
