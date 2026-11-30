@@ -73,6 +73,31 @@ print('matrix ok', d['passed'], 'passed')
 " || fail matrix
 curl -fsS -H "$H" "$BASE/admin/matrix/runs" | grep -q '"kind":"request"' || fail matrix-runs
 
+
+echo "== dryrun oversize 413"
+python -c "
+import json
+d = json.load(open('.e2e-tmp/e2e-dryrun.json', encoding='utf-8'))
+d['body']['messages'][0]['content'] = 'x' * 5000000
+json.dump(d, open('.e2e-tmp/e2e-dryrun-big.json', 'w', encoding='utf-8'))
+"
+code=$(curl -s -o /dev/null -w '%{http_code}' -H "$H" -H 'Content-Type: application/json' --data-binary @.e2e-tmp/e2e-dryrun-big.json "$BASE/admin/dryrun")
+[ "$code" = 413 ] || fail "oversize want 413 got $code"
+
+echo "== diagnostics events detail"
+curl -fsS -H "$H" "$BASE/admin/diagnostics/events?code=dropped:cache_control&limit=5" | grep -q '"source":"dryrun"' || fail events
+
+echo "== matrix remaining kinds"
+for k in shape stream clone; do
+  curl -fsS -H "$H" -H 'Content-Type: application/json' -d "{\"kind\":\"$k\"}" "$BASE/admin/matrix/run" > .e2e-tmp/e2e-matrix-$k.json
+  python -c "
+import json, sys
+d = json.load(open('.e2e-tmp/e2e-matrix-$k.json', encoding='utf-8'))
+assert d['failed'] == 0, (d['kind'], d['failed'])
+print('matrix', d['kind'], 'ok', d['passed'], 'passed', d['skipped'], 'skipped')
+" || fail "matrix $k"
+done
+
 echo "== runtime"
 curl -fsS -H "$H" "$BASE/admin/runtime" | grep -q '"version"' || fail runtime
 
@@ -80,5 +105,8 @@ echo "== real PG store tests"
 cd "$(dirname "$0")/../backend"
 TEST_PG_DSN=${TEST_PG_DSN:-postgres://mst:mst@127.0.0.1:5434/mst?sslmode=disable} \
   GOTOOLCHAIN=go1.25.5 GOPROXY=https://goproxy.cn,direct \
-  go test ./store -count=1 -v 2>&1 | tail -12
+  go test ./store -count=1 -v > ../.e2e-tmp/e2e-store.log 2>&1
+store_exit=$?
+tail -12 ../.e2e-tmp/e2e-store.log
+[ "$store_exit" = 0 ] || fail "store tests exit $store_exit"
 echo "E2E ALL OK"

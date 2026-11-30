@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -68,10 +69,10 @@ func TestMigrateIdempotentAndDiagRoundtrip(t *testing.T) {
 func TestDryRunAndMatrixRunPersistence(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
-	if err := s.SaveDryRun(ctx, DryRun{ID: "dr1", Inbound: "anthropic", Outbound: "gemini", RequestBody: []byte(`{}`), Result: []byte(`{}`)}); err != nil {
+	if err := s.SaveDryRun(ctx, DryRun{ID: fmt.Sprintf("dr-%d", time.Now().UnixNano()), Inbound: "anthropic", Outbound: "gemini", RequestBody: []byte(`{}`), Result: []byte(`{}`)}); err != nil {
 		t.Fatalf("save dryrun: %v", err)
 	}
-	if err := s.SaveMatrixRun(ctx, MatrixRun{ID: "mr1", Kind: "request", Passed: 12, Failed: 0, Skipped: 0, Detail: []byte(`[]`), DurationMs: 5}); err != nil {
+	if err := s.SaveMatrixRun(ctx, MatrixRun{ID: fmt.Sprintf("mr-%d", time.Now().UnixNano()), Kind: "request", Passed: 12, Failed: 0, Skipped: 0, Detail: []byte(`[]`), DurationMs: 5}); err != nil {
 		t.Fatalf("save run: %v", err)
 	}
 	runs, err := s.ListMatrixRuns(ctx, 10)

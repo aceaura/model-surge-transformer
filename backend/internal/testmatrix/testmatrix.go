@@ -243,6 +243,7 @@ func runStream(r *Result, deadline time.Time) {
 			}
 			s := bridge.New(oc.NewStreamDecoder(), ic.NewStreamEncoder(nil))
 			sc := codec.NewFrameScanner(bytes.NewReader(raw.Bytes()))
+			var client bytes.Buffer
 			frames := 0
 			for sc.Scan() {
 				f := sc.Frame()
@@ -251,11 +252,21 @@ func runStream(r *Result, deadline time.Time) {
 					ok = false
 					break
 				}
+				for _, f2 := range fs {
+					client.Write(f2)
+				}
 				frames += len(fs)
 			}
 			fin := s.Finish()
+			for _, f2 := range fin {
+				client.Write(f2)
+			}
 			frames += len(fin)
-			r.add(name, ok && frames > 0 && len(fin) > 0, fmt.Sprintf("frames=%d finish=%d", frames, len(fin)))
+			// 终帧判据：客户端输出含本协议终帧标记且至多一次。同协议流的
+			// 终帧随上游帧到达、Finish 返回 0 帧是合法结局，不能要求 Finish 必产帧。
+			marker := terminalMarker(in)
+			term := bytes.Count(client.Bytes(), []byte(marker))
+			r.add(name, ok && frames > 0 && term == 1, fmt.Sprintf("frames=%d finish=%d terminal=%d", frames, len(fin), term))
 		}
 	}
 }
@@ -282,4 +293,17 @@ func runClone(r *Result, deadline time.Time) {
 	req := &ir.Request{Model: "m", StopSequences: nil}
 	c := req.Clone()
 	r.add("clone/three-state", c.StopSequences == nil && strings.EqualFold(c.Model, "m"), "nil slice state changed")
+}
+// terminalMarker 客户端协议终帧标记（帧形断言，设计文档 §8.6）。
+func terminalMarker(in string) string {
+	switch in {
+	case codec.ProtocolAnthropic:
+		return `"type":"message_stop"`
+	case codec.ProtocolChatCompletions:
+		return "data: [DONE]"
+	case codec.ProtocolResponses:
+		return `"type":"response.completed"`
+	default:
+		return ""
+	}
 }
