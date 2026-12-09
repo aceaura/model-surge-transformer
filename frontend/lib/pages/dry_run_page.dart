@@ -244,6 +244,7 @@ class _DryRunPageState extends State<DryRunPage> {
             controller: _body,
             minLines: 6,
             maxLines: 10,
+            showToolbar: true,
             onValidityChanged: (valid) {
               _bodyValid = valid;
               if (mounted) setState(() {});
@@ -418,9 +419,9 @@ class _DryRunPageState extends State<DryRunPage> {
           child: Padding(
             padding: const EdgeInsets.all(24),
             child: Text(
-              '在左侧填写请求并运行预览。\n结果按 IR / wire / events / diagnostics / aggregate 五个页签展示。',
+              '在左侧填写请求并运行预览。\n结果按 IR / Wire / 事件 / 诊断 / 聚合五个页签展示。',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12.5, color: t.faint, height: 1.7),
+              style: TextStyle(fontSize: 13, color: t.dim, height: 1.7),
             ),
           ),
         ),
@@ -463,6 +464,10 @@ class _DryRunPageState extends State<DryRunPage> {
               ),
             ),
             TabBar(
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
+              labelPadding: const EdgeInsets.symmetric(horizontal: 16),
+              dividerColor: Colors.transparent,
               labelColor: t.primaryInk,
               unselectedLabelColor: t.dim,
               indicatorColor: t.primary,
@@ -472,10 +477,10 @@ class _DryRunPageState extends State<DryRunPage> {
               ),
               tabs: const [
                 Tab(text: 'IR'),
-                Tab(text: 'wire'),
-                Tab(text: 'events'),
-                Tab(text: 'diagnostics'),
-                Tab(text: 'aggregate'),
+                Tab(text: 'Wire'),
+                Tab(text: '事件'),
+                Tab(text: '诊断'),
+                Tab(text: '聚合'),
               ],
             ),
             Expanded(
@@ -565,7 +570,7 @@ class _DryRunPageState extends State<DryRunPage> {
       return Center(
         child: Text(
           emptyMessage,
-          style: TextStyle(fontSize: 12.5, color: t.faint),
+          style: TextStyle(fontSize: 12.5, color: t.dim),
         ),
       );
     }
@@ -589,7 +594,7 @@ class _DryRunPageState extends State<DryRunPage> {
       return Center(
         child: Text(
           '未提供上游响应，无 IR Event 序列',
-          style: TextStyle(fontSize: 12.5, color: t.faint),
+          style: TextStyle(fontSize: 12.5, color: t.dim),
         ),
       );
     }
@@ -629,7 +634,7 @@ class _DryRunPageState extends State<DryRunPage> {
       return Center(
         child: Text(
           '本次预览没有有损诊断',
-          style: TextStyle(fontSize: 12.5, color: t.faint),
+          style: TextStyle(fontSize: 12.5, color: t.dim),
         ),
       );
     }

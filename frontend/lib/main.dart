@@ -252,19 +252,24 @@ class _AdminShellState extends State<AdminShell> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          'ModelSurge Transformer',
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: t.ink,
+                        Tooltip(
+                          message: 'ModelSurge Transformer',
+                          child: Text(
+                            'ModelSurge\nTransformer',
+                            maxLines: 2,
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              height: 1.12,
+                              fontWeight: FontWeight.w700,
+                              color: t.ink,
+                            ),
                           ),
                         ),
+                        const SizedBox(height: 3),
                         Text(
                           '协议转换服务 v$kAppVersion',
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 11, color: t.faint),
+                          style: TextStyle(fontSize: 11.5, color: t.dim),
                         ),
                       ],
                     ),

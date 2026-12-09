@@ -138,45 +138,80 @@ class _ProtocolsPageState extends State<ProtocolsPage> {
 
   Widget _directionMatrix(List<ProtocolInfo> protocols) {
     final t = context.tokens;
+    Widget header(String label, [TextAlign align = TextAlign.left]) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      child: Text(
+        label,
+        textAlign: align,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: t.dim,
+        ),
+      ),
+    );
     return Container(
       key: const Key('protocols-direction-matrix'),
+      width: double.infinity,
       decoration: BoxDecoration(
         color: t.surface,
         border: Border.all(color: t.border),
         borderRadius: BorderRadius.circular(AppConst.radiusCard),
       ),
       clipBehavior: Clip.antiAlias,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: DataTable(
-          headingRowColor: WidgetStatePropertyAll(t.bg),
-          columnSpacing: 48,
-          horizontalMargin: 20,
-          columns: const [
-            DataColumn(label: Text('协议')),
-            DataColumn(label: Text('入站')),
-            DataColumn(label: Text('出站')),
-          ],
-          rows: [
-            for (final protocol in protocols)
-              DataRow(
-                cells: [
-                  DataCell(
-                    Text(
-                      protocolLabel(protocol.name),
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: t.ink,
-                      ),
-                    ),
+      child: Table(
+        columnWidths: const {
+          0: FlexColumnWidth(2.4),
+          1: FlexColumnWidth(),
+          2: FlexColumnWidth(),
+        },
+        border: TableBorder(horizontalInside: BorderSide(color: t.border)),
+        defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+        children: [
+          TableRow(
+            decoration: BoxDecoration(color: t.bg),
+            children: [
+              header('协议'),
+              header('入站', TextAlign.center),
+              header('出站', TextAlign.center),
+            ],
+          ),
+          for (final protocol in protocols)
+            TableRow(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 13,
                   ),
-                  DataCell(_directionMark(protocol.inbound, '入站')),
-                  DataCell(_directionMark(protocol.outbound, '出站')),
-                ],
-              ),
-          ],
-        ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        protocolLabel(protocol.name),
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: t.ink,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        protocol.name,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontFamily: AppConst.fontMono,
+                          color: t.dim,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Center(child: _directionMark(protocol.inbound, '入站')),
+                Center(child: _directionMark(protocol.outbound, '出站')),
+              ],
+            ),
+        ],
       ),
     );
   }
@@ -216,7 +251,7 @@ class _ProtocolsPageState extends State<ProtocolsPage> {
             )
           : Text(
               '该协议仅作入站解码，不产出目标 wire body。',
-              style: TextStyle(fontSize: 12, color: context.tokens.faint),
+              style: TextStyle(fontSize: 12, color: context.tokens.dim),
             ),
     );
   }

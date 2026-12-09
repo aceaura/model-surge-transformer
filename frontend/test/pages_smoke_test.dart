@@ -80,9 +80,21 @@ void main() {
       ),
     );
 
+    expect(find.byKey(const Key('protocols-direction-matrix')), findsOneWidget);
+    final matrixWidth = tester
+        .getSize(find.byKey(const Key('protocols-direction-matrix')))
+        .width;
+    expect(matrixWidth, greaterThan(1400));
     expect(
-      find.byKey(const Key('protocols-direction-matrix')),
-      findsOneWidget,
+      tester
+          .getSize(
+            find.descendant(
+              of: find.byKey(const Key('protocols-direction-matrix')),
+              matching: find.byType(Table),
+            ),
+          )
+          .width,
+      matrixWidth - 2,
     );
     expect(find.text('Gemini GenerateContent'), findsAtLeastNWidgets(1));
     // gemini 仅出站：入站列显式未注册标记。
@@ -95,9 +107,7 @@ void main() {
     expect(thinkingChip, findsOneWidget);
     final collapsedHeight = tester.getSize(section).height;
     await tester.tap(
-      find
-          .descendant(of: section, matching: find.byType(InkWell))
-          .first,
+      find.descendant(of: section, matching: find.byType(InkWell)).first,
     );
     await tester.pumpAndSettle();
 

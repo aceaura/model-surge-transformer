@@ -38,10 +38,11 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     'filled',
   ];
 
-  final _code = TextEditingController();
+  String _code = '';
   String _from = '';
   String _to = '';
   String _action = '';
+  final _knownCodes = <String>{};
 
   List<DiagAgg>? _aggregate;
   List<DiagEvent>? _events;
@@ -61,19 +62,13 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     if (!oldWidget.active && widget.active) _load();
   }
 
-  @override
-  void dispose() {
-    _code.dispose();
-    super.dispose();
-  }
-
   Future<void> _load({int offset = 0}) async {
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      final code = _code.text.trim();
+      final code = _code;
       final results = await Future.wait([
         widget.client.diagnostics(
           code: code,
@@ -92,8 +87,13 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       ]);
       if (!mounted) return;
       setState(() {
-        _aggregate = results[0] as List<DiagAgg>;
-        _events = results[1] as List<DiagEvent>;
+        final aggregate = results[0] as List<DiagAgg>;
+        final events = results[1] as List<DiagEvent>;
+        _knownCodes
+          ..addAll(aggregate.map((row) => row.code))
+          ..addAll(events.map((event) => event.code));
+        _aggregate = aggregate;
+        _events = events;
         _offset = offset;
       });
     } catch (error) {
@@ -146,9 +146,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
               BandStat(
                 row.code,
                 row.count,
-                tone: row.severity == 'loss'
-                    ? BandTone.warn
-                    : BandTone.primary,
+                tone: row.severity == 'loss' ? BandTone.warn : BandTone.primary,
               ),
           ],
           description: '聚合按稳定 Code 计数；明细可用下方过滤检索',
@@ -208,16 +206,22 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           SizedBox(
-            width: 220,
-            child: TextField(
+            width: 280,
+            child: StyledDropdown(
               key: const Key('diagnostics-code-filter'),
-              controller: _code,
+              value: _code,
+              options: [
+                '',
+                ...({..._knownCodes, if (_code.isNotEmpty) _code}.toList()
+                  ..sort()),
+              ],
+              labelOf: (value) => value.isEmpty ? '全部 Code' : value,
+              tooltipOf: (value) => value.isEmpty ? null : value,
               decoration: const InputDecoration(
                 labelText: 'Code',
-                hintText: '按稳定 Code 过滤',
                 border: OutlineInputBorder(),
               ),
-              onSubmitted: (_) => _load(),
+              onChanged: (value) => setState(() => _code = value ?? ''),
             ),
           ),
           StyledDropdown(
@@ -292,11 +296,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                 color: t.ink,
               ),
             ),
-            StatusPill(
-              label: event.source,
-              color: t.dim,
-              background: t.bg,
-            ),
+            StatusPill(label: event.source, color: t.dim, background: t.bg),
             Text(
               diagnosticActionLabel(event.action),
               style: TextStyle(fontSize: 11.5, color: t.dim),
@@ -325,10 +325,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
         ),
         if (event.reason.isNotEmpty) ...[
           const SizedBox(height: 3),
-          Text(
-            event.reason,
-            style: TextStyle(fontSize: 12, color: t.dim),
-          ),
+          Text(event.reason, style: TextStyle(fontSize: 12, color: t.dim)),
         ],
       ],
     );
@@ -376,7 +373,18 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       borderRadius: BorderRadius.circular(AppConst.radiusCard),
     ),
     child: Center(
-      child: Text(message, style: TextStyle(color: context.tokens.faint)),
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Text(
+          message,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 13,
+            height: 1.5,
+            color: context.tokens.dim,
+          ),
+        ),
+      ),
     ),
   );
 

@@ -80,7 +80,11 @@ class _CollapsibleSectionState extends State<CollapsibleSection>
                         const SizedBox(height: 2),
                         Text(
                           widget.subtitle,
-                          style: TextStyle(fontSize: 12, color: t.faint),
+                          style: TextStyle(
+                            fontSize: 12,
+                            height: 1.4,
+                            color: t.dim,
+                          ),
                         ),
                       ],
                     ),

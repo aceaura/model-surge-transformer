@@ -153,9 +153,7 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       _baseline = draft;
       _dirty = false;
-      setState(
-        () => _probeResult = '连接成功，服务存活（$status）；新连接已生效',
-      );
+      setState(() => _probeResult = '连接成功，服务存活（$status）；新连接已生效');
     } catch (error) {
       if (mounted) setState(() => _error = error);
     } finally {
@@ -236,15 +234,41 @@ class _SettingsPageState extends State<SettingsPage> {
                           labelText: '管理密钥',
                           helperText: '对应 MST_ADMIN_KEY，仅用于管理面鉴权',
                           border: const OutlineInputBorder(),
-                          suffixIcon: IconButton(
-                            tooltip: _revealKey ? '隐藏管理密钥' : '显示管理密钥',
-                            icon: Icon(
-                              _revealKey
-                                  ? Icons.visibility_off
-                                  : Icons.visibility,
-                            ),
-                            onPressed: () =>
-                                setState(() => _revealKey = !_revealKey),
+                          suffixIconConstraints: BoxConstraints(
+                            minWidth: _adminKey.text.isEmpty ? 48 : 88,
+                            minHeight: 40,
+                          ),
+                          suffixIcon: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_adminKey.text.isNotEmpty)
+                                IconButton(
+                                  key: const Key('settings-clear-admin-key'),
+                                  tooltip: '清空管理密钥',
+                                  iconSize: 19,
+                                  icon: const Icon(Icons.clear_rounded),
+                                  onPressed: _busy
+                                      ? null
+                                      : () {
+                                          _revealKey = false;
+                                          _adminKey.clear();
+                                        },
+                                ),
+                              IconButton(
+                                tooltip: _revealKey ? '隐藏管理密钥' : '显示管理密钥',
+                                iconSize: 20,
+                                icon: Icon(
+                                  _revealKey
+                                      ? Icons.visibility_off
+                                      : Icons.visibility,
+                                ),
+                                onPressed: _busy
+                                    ? null
+                                    : () => setState(
+                                        () => _revealKey = !_revealKey,
+                                      ),
+                              ),
+                            ],
                           ),
                         ),
                       ),

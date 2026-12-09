@@ -220,15 +220,72 @@ class _MatrixPageState extends State<MatrixPage> {
       detail = selected.detail;
     } else {
       return Container(
+        key: const Key('matrix-empty'),
         decoration: BoxDecoration(
           color: t.surface,
           border: Border.all(color: t.border),
           borderRadius: BorderRadius.circular(AppConst.radiusCard),
         ),
         child: Center(
-          child: Text(
-            '选择子集并运行矩阵，或点击右侧历史回看明细。',
-            style: TextStyle(fontSize: 12.5, color: t.faint),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(28),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 54,
+                    height: 54,
+                    decoration: BoxDecoration(
+                      color: t.primarySoft,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Icon(
+                      Icons.grid_on_outlined,
+                      size: 27,
+                      color: t.primaryInk,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    '从一次矩阵运行开始',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: t.ink,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '运行当前子集，或从右侧历史记录回看。\n结果会按通过、失败、跳过逐行展示在这里。',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12.5, height: 1.6, color: t.dim),
+                  ),
+                  const SizedBox(height: 16),
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 7,
+                    runSpacing: 7,
+                    children: [
+                      for (final kind in matrixKinds)
+                        StatusPill(
+                          label: matrixKindLabel(kind),
+                          color: kind == _kind ? t.primaryInk : t.dim,
+                          background: kind == _kind ? t.primarySoft : t.bg,
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  FilledButton.icon(
+                    key: const Key('matrix-empty-run'),
+                    onPressed: _running ? null : _run,
+                    icon: const Icon(Icons.play_arrow_outlined, size: 18),
+                    label: Text('运行${matrixKindLabel(_kind)}'),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       );
@@ -376,7 +433,7 @@ class _MatrixPageState extends State<MatrixPage> {
                 ? Center(
                     child: Text(
                       '还没有运行记录',
-                      style: TextStyle(fontSize: 12.5, color: t.faint),
+                      style: TextStyle(fontSize: 13, color: t.dim),
                     ),
                   )
                 : ListView.separated(
@@ -412,9 +469,7 @@ class _MatrixPageState extends State<MatrixPage> {
                                       style: TextStyle(
                                         fontSize: 12.5,
                                         fontWeight: FontWeight.w600,
-                                        color: selected
-                                            ? t.primaryInk
-                                            : t.ink,
+                                        color: selected ? t.primaryInk : t.ink,
                                       ),
                                     ),
                                   ),

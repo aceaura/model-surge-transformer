@@ -229,7 +229,7 @@ class _SummaryBandState extends State<SummaryBand> {
                         padding: const EdgeInsets.only(left: 4),
                         child: Text(
                           widget.description!,
-                          style: TextStyle(fontSize: 12, color: t.faint),
+                          style: TextStyle(fontSize: 12, color: t.dim),
                         ),
                       ),
                   ],

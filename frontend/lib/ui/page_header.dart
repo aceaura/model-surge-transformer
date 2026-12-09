@@ -71,7 +71,7 @@ class PageHeader extends StatelessWidget {
                       const SizedBox(width: 8),
                       Text(
                         '$count 个',
-                        style: TextStyle(fontSize: 12.5, color: t.faint),
+                        style: TextStyle(fontSize: 12.5, color: t.dim),
                       ),
                     ],
                   ],
@@ -80,7 +80,7 @@ class PageHeader extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(
                     subtitle!,
-                    style: TextStyle(fontSize: 12, color: t.faint),
+                    style: TextStyle(fontSize: 12.5, height: 1.4, color: t.dim),
                   ),
                 ],
               ],

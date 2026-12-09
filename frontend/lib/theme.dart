@@ -57,7 +57,7 @@ class AppTokens extends ThemeExtension<AppTokens> {
     border: Color(0xFFE4E7ED),
     ink: Color(0xFF171B24),
     dim: Color(0xFF57606E),
-    faint: Color(0xFF7A8494),
+    faint: Color(0xFF667085),
     primary: Color(0xFF16A34A),
     primaryInk: Color(0xFF15803D),
     primarySoft: Color(0xFFDDF2E4),
@@ -236,6 +236,7 @@ ThemeData _build(AppTokens t, Brightness brightness) {
         borderSide: BorderSide(color: t.danger),
       ),
       hintStyle: TextStyle(fontSize: 12, color: t.faint),
+      helperStyle: TextStyle(fontSize: 12, height: 1.35, color: t.dim),
     ),
     dividerTheme: DividerThemeData(color: t.border, thickness: 1, space: 1),
     snackBarTheme: SnackBarThemeData(

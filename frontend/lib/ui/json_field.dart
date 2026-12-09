@@ -34,6 +34,7 @@ class JsonField extends StatefulWidget {
     required this.onValidityChanged,
     this.minLines = 3,
     this.maxLines = 6,
+    this.showToolbar = false,
   });
 
   final String label;
@@ -42,6 +43,7 @@ class JsonField extends StatefulWidget {
   final ValueChanged<bool> onValidityChanged;
   final int minLines;
   final int maxLines;
+  final bool showToolbar;
 
   @override
   State<JsonField> createState() => _JsonFieldState();
@@ -49,6 +51,7 @@ class JsonField extends StatefulWidget {
 
 class _JsonFieldState extends State<JsonField> {
   String? _error;
+  late String _resetText = widget.controller.text;
 
   @override
   void initState() {
@@ -63,6 +66,7 @@ class _JsonFieldState extends State<JsonField> {
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_validate);
       widget.controller.addListener(_validate);
+      _resetText = widget.controller.text;
       _validate();
     }
   }
@@ -75,24 +79,87 @@ class _JsonFieldState extends State<JsonField> {
 
   void _validate() {
     final (_, error) = parseJsonObject(widget.controller.text);
-    if (error != _error) {
-      setState(() => _error = error);
-      widget.onValidityChanged(error == null);
-    }
+    final changed = error != _error;
+    setState(() => _error = error);
+    if (changed) widget.onValidityChanged(error == null);
+  }
+
+  void _replaceText(String text) {
+    widget.controller.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+
+  void _format() {
+    final (value, error) = parseJsonObject(widget.controller.text);
+    if (error != null || value == null) return;
+    _replaceText(prettyJson(value));
+  }
+
+  Widget _toolbar() {
+    final t = context.tokens;
+    final hasText = widget.controller.text.trim().isNotEmpty;
+    final changed = widget.controller.text != _resetText;
+    final style = TextButton.styleFrom(
+      minimumSize: const Size(0, 32),
+      padding: const EdgeInsets.symmetric(horizontal: 9),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+    );
+    return Row(
+      children: [
+        Icon(Icons.data_object, size: 17, color: t.primaryInk),
+        const SizedBox(width: 7),
+        Expanded(
+          child: Text(
+            widget.label,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: t.dim,
+            ),
+          ),
+        ),
+        TextButton.icon(
+          key: ValueKey('json-field-format-${widget.label}'),
+          style: style,
+          onPressed: hasText && _error == null ? _format : null,
+          icon: const Icon(Icons.auto_fix_high_outlined, size: 15),
+          label: const Text('格式化'),
+        ),
+        const SizedBox(width: 2),
+        TextButton.icon(
+          key: ValueKey('json-field-reset-${widget.label}'),
+          style: style,
+          onPressed: changed ? () => _replaceText(_resetText) : null,
+          icon: const Icon(Icons.restart_alt_outlined, size: 16),
+          label: const Text('重置'),
+        ),
+      ],
+    );
   }
 
   @override
-  Widget build(BuildContext context) => TextField(
-    controller: widget.controller,
-    minLines: widget.minLines,
-    maxLines: widget.maxLines,
-    style: const TextStyle(fontFamily: AppConst.fontMono, fontSize: 12.5),
-    decoration: InputDecoration(
-      labelText: widget.label,
-      helperText: widget.helper,
-      errorText: _error,
-      border: const OutlineInputBorder(),
-      alignLabelWithHint: true,
-    ),
-  );
+  Widget build(BuildContext context) {
+    final field = TextField(
+      controller: widget.controller,
+      minLines: widget.minLines,
+      maxLines: widget.maxLines,
+      style: const TextStyle(fontFamily: AppConst.fontMono, fontSize: 12.5),
+      decoration: InputDecoration(
+        labelText: widget.showToolbar ? null : widget.label,
+        helperText: widget.helper,
+        errorText: _error,
+        border: const OutlineInputBorder(),
+        alignLabelWithHint: true,
+      ),
+    );
+    if (!widget.showToolbar) return field;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [_toolbar(), const SizedBox(height: 7), field],
+    );
+  }
 }
