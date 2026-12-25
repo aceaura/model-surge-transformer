@@ -1,39 +1,36 @@
 flowchart TD
-    subgraph SRC["参考实现"]
-        OLDIR["旧 ModelSurge<br/>agent/ir"]
-        OLDPROTO["旧 ModelSurge<br/>agent/proto"]
-        NEWIR["现 Agent<br/>backend/ir"]
-        NEWCODEC["现 Agent<br/>backend/codec"]
-        ORCH["旧 relay + 现 pipeline<br/>仅提取纯转换部分"]
+    subgraph SRC["Source Baselines"]
+        AGENT["model-surge-agent<br/>backend/ir · backend/codec"]
+        OLD["Legacy ModelSurge<br/>agent/ir · agent/proto"]
+        PIPE["Pipeline<br/>pure transform parts only"]
     end
 
-    subgraph CORE["model-surge-transformer"]
-        IR["ir<br/>规范模型 · Clone · Aggregate"]
-        CODEC["codec<br/>注册表 · 能力 · 错误 · 诊断"]
-        P["protocol/*<br/>Anthropic · Chat · Responses · Gemini"]
-        SHAPE["shape + schemadialect<br/>目标协议结构约束"]
-        BRIDGE["bridge<br/>事件流 · 聚合 · 终帧不变式"]
-        API["transformer<br/>稳定公共门面"]
+    subgraph CORE["model-surge-transformer / backend kernel"]
+        IR["ir<br/>Canonical types · Clone · Aggregate"]
+        CODEC["codec<br/>Registry · Caps · Shape · Diagnostic"]
+        SUB["codec subpackages<br/>anthropic · chatcompletions · responses · gemini<br/>schemadialect · ratelimit"]
+        WP["wireparam<br/>defaults / overrides"]
+        BRIDGE["bridge<br/>Stream · Aggregate"]
+        API["transformer (root facade)"]
     end
 
-    subgraph OUT["留在集成方，不进入内核"]
-        HTTP["公共 HTTP / 路由别名"]
-        DISPATCH["Dispatch / Policy / 调度"]
-        STORE["PG · Redis · Outbox"]
-        CRED["凭据 · 代理 · 重试预算 · 结果上报"]
+    subgraph SHELL["Outside the kernel (never imported by kernel)"]
+        SVC["Service shell<br/>adminapi · store · config · cmd"]
+        HOST["Integration host<br/>Agent / Relay HTTP · credentials · retry"]
     end
 
-    OLDIR --> IR
-    NEWIR --> IR
-    OLDPROTO --> CODEC
-    NEWCODEC --> CODEC
-    OLDPROTO --> P
-    NEWCODEC --> P
-    NEWCODEC --> SHAPE
-    ORCH --> BRIDGE
+    AGENT --> IR
+    AGENT --> CODEC
+    OLD --> IR
+    OLD --> CODEC
+    PIPE --> BRIDGE
+    IR --> CODEC
+    IR --> BRIDGE
+    CODEC --> SUB
     IR --> API
     CODEC --> API
-    P --> API
-    SHAPE --> API
+    SUB --> API
+    WP --> API
     BRIDGE --> API
-    API -.->|"由 Agent / Relay 集成"| OUT
+    API -.-> HOST
+    SVC -.-> API

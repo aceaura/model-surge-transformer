@@ -1,0 +1,13 @@
+flowchart TB
+    subgraph REQ["请求方向（纯内存）"]
+        direction TB
+        CB["客户端请求体<br/>调用方粘贴"] --> DEC["Inbound.DecodeRequest"] --> IR["Canonical IR<br/>Request"] --> ENC["Outbound.EncodeRequest<br/>Target + Profile"] --> WB["上游 Wire 请求体"]
+    end
+    subgraph RESP["响应方向（样本驱动，零拨号）"]
+        direction TB
+        UB["粘贴上游样本<br/>upstream_body / upstream_sse"] --> UDEC["Outbound 流/非流解码<br/>收集 StreamNotes"] --> EVS["IR Events /<br/>Aggregate IR"] --> CENC["Inbound 响应编码<br/>JSON + 有状态 SSE 桥"] --> CB2["客户端视角产物<br/>非流式 JSON + SSE 帧"]
+    end
+    REQ --> DG["统一 Diagnostics<br/>多阶段汇总 + Strict 判定"]
+    RESP --> DG
+    DG --> PG[("PostgreSQL<br/>diagnostic_events / dry_runs")]
+    DG --> UI["mst_admin<br/>预览与诊断定位"]

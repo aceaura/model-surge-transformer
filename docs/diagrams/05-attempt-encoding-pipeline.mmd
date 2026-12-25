@@ -1,0 +1,11 @@
+flowchart TB
+    IN["original Request<br/>只读基准"] --> CL["ir.Clone<br/>Attempt 独立副本"]
+    CL --> SAN["ir.Sanitize<br/>配对 / 工具名 / 空消息 / 相邻角色"]
+    SAN --> PR["Profile.Resolve<br/>协议 Caps × 模型/端点画像"]
+    PR --> SH["codec.ShapeRequest<br/>目标结构约束与互斥整形"]
+    SH --> EV["codec.EvaluateLoss<br/>基于原始 IR 直出结构化诊断"]
+    EV --> EN["Outbound Encode<br/>生成目标 wire JSON"]
+    EN --> WP["wireparam.ApplySafe<br/>路径白名单 + 保留键 + 结构守卫"]
+    WP --> GT{"strict Gate<br/>全链路 HasLoss ?"}
+    GT -->|"无 Loss 或已豁免"| OK["EncodeResult<br/>Body + Diagnostics + Trace"]
+    GT -->|"存在未豁免 Loss"| REJ["UnsupportedSemanticError<br/>禁止发出"]

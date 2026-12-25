@@ -1,8 +1,8 @@
 {
   "pdf": "W:\\github.com\\aceaura\\model-surge-transformer\\docs\\model-surge-transformer-design.pdf",
-  "bytes": 2084258,
-  "pages": 59,
-  "text_characters": 63684,
+  "bytes": 16017266,
+  "pages": 555,
+  "text_characters": 1163028,
   "metadata": {
     "format": "PDF 1.4",
     "title": "model-surge-transformer 详细设计",
@@ -11,8 +11,8 @@
     "keywords": "ModelSurge, Transformer, Canonical IR, Anthropic, OpenAI, Gemini, SSE",
     "creator": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/154.0.0.0 Safari/537.36 Edg/154.0.0.0",
     "producer": "Skia/PDF m154",
-    "creationDate": "D:20261130151147+00'00'",
-    "modDate": "D:20261130151147+00'00'",
+    "creationDate": "D:20261225093131+00'00'",
+    "modDate": "D:20261225093131+00'00'",
     "trapped": "",
     "encryption": null
   },
@@ -23,368 +23,3406 @@
   "page_details": [
     {
       "page": 1,
-      "characters": 514,
+      "characters": 713,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 2,
-      "characters": 567,
+      "characters": 666,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 3,
-      "characters": 634,
+      "characters": 816,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 4,
-      "characters": 883,
+      "characters": 1228,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 5,
-      "characters": 1129,
+      "characters": 1579,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 6,
-      "characters": 981,
+      "characters": 1271,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 7,
-      "characters": 1471,
+      "characters": 1349,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 8,
-      "characters": 270,
+      "characters": 1304,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 9,
-      "characters": 991,
+      "characters": 1487,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 10,
-      "characters": 797,
+      "characters": 1385,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 11,
-      "characters": 979,
+      "characters": 907,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 12,
-      "characters": 256,
+      "characters": 1934,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 13,
-      "characters": 1108,
+      "characters": 1627,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 14,
-      "characters": 331,
+      "characters": 1411,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 15,
-      "characters": 854,
+      "characters": 1432,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 16,
-      "characters": 685,
+      "characters": 756,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 17,
-      "characters": 703,
+      "characters": 1411,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 18,
-      "characters": 113,
+      "characters": 1651,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 19,
-      "characters": 1075,
+      "characters": 1742,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 20,
-      "characters": 1186,
+      "characters": 608,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 21,
-      "characters": 1067,
+      "characters": 1620,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 22,
-      "characters": 1190,
+      "characters": 1540,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 23,
-      "characters": 902,
+      "characters": 1675,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 24,
-      "characters": 649,
+      "characters": 2013,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 25,
-      "characters": 939,
+      "characters": 723,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 26,
-      "characters": 1001,
+      "characters": 828,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 27,
-      "characters": 1168,
+      "characters": 2097,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 28,
-      "characters": 988,
+      "characters": 895,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 29,
-      "characters": 1430,
+      "characters": 1065,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 30,
-      "characters": 1272,
+      "characters": 1962,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 31,
-      "characters": 747,
+      "characters": 2014,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 32,
-      "characters": 1016,
+      "characters": 2189,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 33,
-      "characters": 392,
+      "characters": 1811,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 34,
-      "characters": 955,
+      "characters": 1791,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 35,
-      "characters": 981,
+      "characters": 1821,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 36,
-      "characters": 1269,
+      "characters": 1550,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 37,
-      "characters": 553,
+      "characters": 1818,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 38,
-      "characters": 1052,
+      "characters": 1142,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 39,
-      "characters": 1118,
+      "characters": 1095,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 40,
-      "characters": 346,
+      "characters": 1766,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 41,
-      "characters": 1038,
+      "characters": 1940,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 42,
-      "characters": 536,
+      "characters": 1789,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 43,
-      "characters": 1192,
+      "characters": 2453,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 44,
-      "characters": 1920,
+      "characters": 2129,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 45,
-      "characters": 1846,
+      "characters": 1847,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 46,
-      "characters": 1600,
+      "characters": 1390,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 47,
-      "characters": 1958,
+      "characters": 1945,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 48,
-      "characters": 1119,
+      "characters": 2143,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 49,
-      "characters": 1414,
+      "characters": 2199,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 50,
-      "characters": 1023,
+      "characters": 2267,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 51,
-      "characters": 1240,
+      "characters": 2122,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 52,
-      "characters": 1530,
-      "width": 594.96,
-      "height": 841.92
-    },
-    {
-      "page": 53,
       "characters": 1644,
       "width": 594.96,
       "height": 841.92
     },
     {
+      "page": 53,
+      "characters": 2433,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
       "page": 54,
-      "characters": 1865,
+      "characters": 1798,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 55,
-      "characters": 2173,
+      "characters": 1546,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 56,
-      "characters": 1337,
+      "characters": 1711,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 57,
-      "characters": 1877,
+      "characters": 1898,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 58,
-      "characters": 1910,
+      "characters": 2325,
       "width": 594.96,
       "height": 841.92
     },
     {
       "page": 59,
-      "characters": 1779,
+      "characters": 2359,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 60,
+      "characters": 2365,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 61,
+      "characters": 2476,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 62,
+      "characters": 347,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 63,
+      "characters": 1685,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 64,
+      "characters": 1375,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 65,
+      "characters": 1616,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 66,
+      "characters": 1488,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 67,
+      "characters": 2380,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 68,
+      "characters": 2074,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 69,
+      "characters": 2205,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 70,
+      "characters": 2744,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 71,
+      "characters": 2380,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 72,
+      "characters": 1856,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 73,
+      "characters": 1735,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 74,
+      "characters": 1633,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 75,
+      "characters": 1153,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 76,
+      "characters": 2076,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 77,
+      "characters": 2237,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 78,
+      "characters": 2223,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 79,
+      "characters": 2236,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 80,
+      "characters": 2284,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 81,
+      "characters": 294,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 82,
+      "characters": 2216,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 83,
+      "characters": 2368,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 84,
+      "characters": 2295,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 85,
+      "characters": 1580,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 86,
+      "characters": 1370,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 87,
+      "characters": 2570,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 88,
+      "characters": 1927,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 89,
+      "characters": 2554,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 90,
+      "characters": 2145,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 91,
+      "characters": 1696,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 92,
+      "characters": 2029,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 93,
+      "characters": 1658,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 94,
+      "characters": 2115,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 95,
+      "characters": 836,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 96,
+      "characters": 2048,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 97,
+      "characters": 2325,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 98,
+      "characters": 2317,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 99,
+      "characters": 2241,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 100,
+      "characters": 2282,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 101,
+      "characters": 2187,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 102,
+      "characters": 1481,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 103,
+      "characters": 1841,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 104,
+      "characters": 2021,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 105,
+      "characters": 1963,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 106,
+      "characters": 2186,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 107,
+      "characters": 2179,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 108,
+      "characters": 2319,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 109,
+      "characters": 1192,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 110,
+      "characters": 1715,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 111,
+      "characters": 1857,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 112,
+      "characters": 1800,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 113,
+      "characters": 1960,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 114,
+      "characters": 1268,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 115,
+      "characters": 1306,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 116,
+      "characters": 1283,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 117,
+      "characters": 1403,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 118,
+      "characters": 1520,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 119,
+      "characters": 2009,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 120,
+      "characters": 1935,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 121,
+      "characters": 2175,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 122,
+      "characters": 2084,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 123,
+      "characters": 1990,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 124,
+      "characters": 1876,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 125,
+      "characters": 2438,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 126,
+      "characters": 1959,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 127,
+      "characters": 2341,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 128,
+      "characters": 2361,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 129,
+      "characters": 1743,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 130,
+      "characters": 1522,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 131,
+      "characters": 2313,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 132,
+      "characters": 1816,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 133,
+      "characters": 2299,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 134,
+      "characters": 2272,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 135,
+      "characters": 1775,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 136,
+      "characters": 1623,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 137,
+      "characters": 1972,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 138,
+      "characters": 704,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 139,
+      "characters": 1817,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 140,
+      "characters": 1783,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 141,
+      "characters": 1712,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 142,
+      "characters": 1905,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 143,
+      "characters": 643,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 144,
+      "characters": 2124,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 145,
+      "characters": 1568,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 146,
+      "characters": 1831,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 147,
+      "characters": 1584,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 148,
+      "characters": 1958,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 149,
+      "characters": 2234,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 150,
+      "characters": 435,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 151,
+      "characters": 1871,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 152,
+      "characters": 2174,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 153,
+      "characters": 1446,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 154,
+      "characters": 1344,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 155,
+      "characters": 1481,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 156,
+      "characters": 2165,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 157,
+      "characters": 1419,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 158,
+      "characters": 1756,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 159,
+      "characters": 2523,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 160,
+      "characters": 2050,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 161,
+      "characters": 2677,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 162,
+      "characters": 2171,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 163,
+      "characters": 1845,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 164,
+      "characters": 2399,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 165,
+      "characters": 2096,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 166,
+      "characters": 2511,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 167,
+      "characters": 2627,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 168,
+      "characters": 1760,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 169,
+      "characters": 1986,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 170,
+      "characters": 2135,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 171,
+      "characters": 1948,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 172,
+      "characters": 2014,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 173,
+      "characters": 2406,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 174,
+      "characters": 1746,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 175,
+      "characters": 1509,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 176,
+      "characters": 1667,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 177,
+      "characters": 2392,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 178,
+      "characters": 1646,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 179,
+      "characters": 2256,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 180,
+      "characters": 2651,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 181,
+      "characters": 1566,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 182,
+      "characters": 2550,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 183,
+      "characters": 2320,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 184,
+      "characters": 2461,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 185,
+      "characters": 2786,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 186,
+      "characters": 3107,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 187,
+      "characters": 2928,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 188,
+      "characters": 2964,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 189,
+      "characters": 2825,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 190,
+      "characters": 3038,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 191,
+      "characters": 2815,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 192,
+      "characters": 2748,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 193,
+      "characters": 2588,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 194,
+      "characters": 2454,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 195,
+      "characters": 2676,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 196,
+      "characters": 3278,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 197,
+      "characters": 2976,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 198,
+      "characters": 2646,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 199,
+      "characters": 2902,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 200,
+      "characters": 2860,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 201,
+      "characters": 2981,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 202,
+      "characters": 2882,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 203,
+      "characters": 3354,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 204,
+      "characters": 2694,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 205,
+      "characters": 2843,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 206,
+      "characters": 2663,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 207,
+      "characters": 2351,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 208,
+      "characters": 2562,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 209,
+      "characters": 2520,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 210,
+      "characters": 2465,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 211,
+      "characters": 2329,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 212,
+      "characters": 2405,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 213,
+      "characters": 2599,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 214,
+      "characters": 2666,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 215,
+      "characters": 2573,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 216,
+      "characters": 2721,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 217,
+      "characters": 2771,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 218,
+      "characters": 2410,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 219,
+      "characters": 2581,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 220,
+      "characters": 2673,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 221,
+      "characters": 2607,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 222,
+      "characters": 2741,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 223,
+      "characters": 2593,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 224,
+      "characters": 2586,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 225,
+      "characters": 2682,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 226,
+      "characters": 2406,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 227,
+      "characters": 2532,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 228,
+      "characters": 2781,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 229,
+      "characters": 2133,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 230,
+      "characters": 1829,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 231,
+      "characters": 1490,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 232,
+      "characters": 1749,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 233,
+      "characters": 2357,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 234,
+      "characters": 1756,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 235,
+      "characters": 3291,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 236,
+      "characters": 3303,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 237,
+      "characters": 2476,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 238,
+      "characters": 2450,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 239,
+      "characters": 2387,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 240,
+      "characters": 1915,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 241,
+      "characters": 890,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 242,
+      "characters": 1291,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 243,
+      "characters": 2625,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 244,
+      "characters": 2164,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 245,
+      "characters": 2362,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 246,
+      "characters": 2820,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 247,
+      "characters": 2547,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 248,
+      "characters": 2994,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 249,
+      "characters": 2564,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 250,
+      "characters": 3115,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 251,
+      "characters": 2866,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 252,
+      "characters": 188,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 253,
+      "characters": 1715,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 254,
+      "characters": 1926,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 255,
+      "characters": 1421,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 256,
+      "characters": 1739,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 257,
+      "characters": 1769,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 258,
+      "characters": 1795,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 259,
+      "characters": 1870,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 260,
+      "characters": 2396,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 261,
+      "characters": 2356,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 262,
+      "characters": 2766,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 263,
+      "characters": 2453,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 264,
+      "characters": 1923,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 265,
+      "characters": 1671,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 266,
+      "characters": 1931,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 267,
+      "characters": 2048,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 268,
+      "characters": 2534,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 269,
+      "characters": 2999,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 270,
+      "characters": 2751,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 271,
+      "characters": 2802,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 272,
+      "characters": 2660,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 273,
+      "characters": 2725,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 274,
+      "characters": 2998,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 275,
+      "characters": 2482,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 276,
+      "characters": 2473,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 277,
+      "characters": 2999,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 278,
+      "characters": 2679,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 279,
+      "characters": 2718,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 280,
+      "characters": 2734,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 281,
+      "characters": 2870,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 282,
+      "characters": 2610,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 283,
+      "characters": 2865,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 284,
+      "characters": 2200,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 285,
+      "characters": 2729,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 286,
+      "characters": 2215,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 287,
+      "characters": 2335,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 288,
+      "characters": 2462,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 289,
+      "characters": 2526,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 290,
+      "characters": 2544,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 291,
+      "characters": 2838,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 292,
+      "characters": 2399,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 293,
+      "characters": 2598,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 294,
+      "characters": 2295,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 295,
+      "characters": 2368,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 296,
+      "characters": 2434,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 297,
+      "characters": 2504,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 298,
+      "characters": 2238,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 299,
+      "characters": 2615,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 300,
+      "characters": 2382,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 301,
+      "characters": 2128,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 302,
+      "characters": 2431,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 303,
+      "characters": 2341,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 304,
+      "characters": 2619,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 305,
+      "characters": 2766,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 306,
+      "characters": 2402,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 307,
+      "characters": 2366,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 308,
+      "characters": 2807,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 309,
+      "characters": 2371,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 310,
+      "characters": 1625,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 311,
+      "characters": 1619,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 312,
+      "characters": 2552,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 313,
+      "characters": 2216,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 314,
+      "characters": 2548,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 315,
+      "characters": 1844,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 316,
+      "characters": 1687,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 317,
+      "characters": 949,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 318,
+      "characters": 431,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 319,
+      "characters": 1877,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 320,
+      "characters": 2346,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 321,
+      "characters": 1544,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 322,
+      "characters": 2487,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 323,
+      "characters": 1775,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 324,
+      "characters": 1960,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 325,
+      "characters": 2128,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 326,
+      "characters": 2749,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 327,
+      "characters": 2886,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 328,
+      "characters": 2309,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 329,
+      "characters": 2434,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 330,
+      "characters": 2996,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 331,
+      "characters": 2319,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 332,
+      "characters": 2310,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 333,
+      "characters": 2622,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 334,
+      "characters": 2607,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 335,
+      "characters": 2423,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 336,
+      "characters": 2755,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 337,
+      "characters": 2005,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 338,
+      "characters": 2581,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 339,
+      "characters": 2380,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 340,
+      "characters": 2493,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 341,
+      "characters": 2946,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 342,
+      "characters": 3118,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 343,
+      "characters": 2256,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 344,
+      "characters": 2226,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 345,
+      "characters": 1839,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 346,
+      "characters": 2246,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 347,
+      "characters": 2073,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 348,
+      "characters": 2370,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 349,
+      "characters": 1795,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 350,
+      "characters": 2346,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 351,
+      "characters": 2042,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 352,
+      "characters": 2105,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 353,
+      "characters": 1980,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 354,
+      "characters": 1632,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 355,
+      "characters": 2616,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 356,
+      "characters": 2606,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 357,
+      "characters": 2431,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 358,
+      "characters": 2357,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 359,
+      "characters": 1746,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 360,
+      "characters": 1443,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 361,
+      "characters": 2182,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 362,
+      "characters": 2194,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 363,
+      "characters": 2010,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 364,
+      "characters": 1809,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 365,
+      "characters": 2183,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 366,
+      "characters": 2386,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 367,
+      "characters": 2094,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 368,
+      "characters": 2062,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 369,
+      "characters": 2210,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 370,
+      "characters": 1620,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 371,
+      "characters": 2487,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 372,
+      "characters": 1936,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 373,
+      "characters": 2263,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 374,
+      "characters": 2252,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 375,
+      "characters": 2061,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 376,
+      "characters": 2059,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 377,
+      "characters": 2315,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 378,
+      "characters": 2426,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 379,
+      "characters": 2832,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 380,
+      "characters": 2251,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 381,
+      "characters": 1392,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 382,
+      "characters": 2248,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 383,
+      "characters": 2207,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 384,
+      "characters": 2896,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 385,
+      "characters": 1913,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 386,
+      "characters": 2078,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 387,
+      "characters": 2464,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 388,
+      "characters": 2457,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 389,
+      "characters": 2886,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 390,
+      "characters": 2343,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 391,
+      "characters": 2612,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 392,
+      "characters": 2526,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 393,
+      "characters": 1681,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 394,
+      "characters": 1953,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 395,
+      "characters": 2398,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 396,
+      "characters": 2021,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 397,
+      "characters": 2183,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 398,
+      "characters": 2097,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 399,
+      "characters": 1927,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 400,
+      "characters": 2155,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 401,
+      "characters": 1369,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 402,
+      "characters": 2301,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 403,
+      "characters": 1695,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 404,
+      "characters": 1417,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 405,
+      "characters": 2348,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 406,
+      "characters": 2247,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 407,
+      "characters": 1935,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 408,
+      "characters": 1154,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 409,
+      "characters": 2374,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 410,
+      "characters": 2894,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 411,
+      "characters": 2341,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 412,
+      "characters": 1949,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 413,
+      "characters": 1981,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 414,
+      "characters": 1676,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 415,
+      "characters": 1810,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 416,
+      "characters": 1686,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 417,
+      "characters": 2111,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 418,
+      "characters": 2461,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 419,
+      "characters": 1946,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 420,
+      "characters": 2270,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 421,
+      "characters": 2496,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 422,
+      "characters": 2394,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 423,
+      "characters": 2240,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 424,
+      "characters": 2133,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 425,
+      "characters": 2219,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 426,
+      "characters": 2449,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 427,
+      "characters": 2777,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 428,
+      "characters": 1562,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 429,
+      "characters": 2519,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 430,
+      "characters": 2676,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 431,
+      "characters": 2472,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 432,
+      "characters": 2132,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 433,
+      "characters": 1497,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 434,
+      "characters": 1539,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 435,
+      "characters": 1737,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 436,
+      "characters": 2380,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 437,
+      "characters": 1818,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 438,
+      "characters": 1667,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 439,
+      "characters": 1944,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 440,
+      "characters": 1428,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 441,
+      "characters": 2256,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 442,
+      "characters": 2637,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 443,
+      "characters": 2099,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 444,
+      "characters": 2101,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 445,
+      "characters": 2762,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 446,
+      "characters": 2192,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 447,
+      "characters": 2267,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 448,
+      "characters": 2738,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 449,
+      "characters": 2322,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 450,
+      "characters": 2167,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 451,
+      "characters": 1528,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 452,
+      "characters": 1596,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 453,
+      "characters": 494,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 454,
+      "characters": 1578,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 455,
+      "characters": 2444,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 456,
+      "characters": 2114,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 457,
+      "characters": 1529,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 458,
+      "characters": 2129,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 459,
+      "characters": 1887,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 460,
+      "characters": 1872,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 461,
+      "characters": 1879,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 462,
+      "characters": 2474,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 463,
+      "characters": 2725,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 464,
+      "characters": 2393,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 465,
+      "characters": 1927,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 466,
+      "characters": 2023,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 467,
+      "characters": 2668,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 468,
+      "characters": 1800,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 469,
+      "characters": 2478,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 470,
+      "characters": 2430,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 471,
+      "characters": 2341,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 472,
+      "characters": 2389,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 473,
+      "characters": 1722,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 474,
+      "characters": 1727,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 475,
+      "characters": 2420,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 476,
+      "characters": 2236,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 477,
+      "characters": 1922,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 478,
+      "characters": 1883,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 479,
+      "characters": 2027,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 480,
+      "characters": 1924,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 481,
+      "characters": 2485,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 482,
+      "characters": 1795,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 483,
+      "characters": 2053,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 484,
+      "characters": 1667,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 485,
+      "characters": 1824,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 486,
+      "characters": 1261,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 487,
+      "characters": 1099,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 488,
+      "characters": 1110,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 489,
+      "characters": 1551,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 490,
+      "characters": 1244,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 491,
+      "characters": 1358,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 492,
+      "characters": 3275,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 493,
+      "characters": 1829,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 494,
+      "characters": 2105,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 495,
+      "characters": 1425,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 496,
+      "characters": 1595,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 497,
+      "characters": 2532,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 498,
+      "characters": 2056,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 499,
+      "characters": 2500,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 500,
+      "characters": 2261,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 501,
+      "characters": 2245,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 502,
+      "characters": 2720,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 503,
+      "characters": 2659,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 504,
+      "characters": 1569,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 505,
+      "characters": 1566,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 506,
+      "characters": 1830,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 507,
+      "characters": 1999,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 508,
+      "characters": 2286,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 509,
+      "characters": 2613,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 510,
+      "characters": 2979,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 511,
+      "characters": 2498,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 512,
+      "characters": 2402,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 513,
+      "characters": 2261,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 514,
+      "characters": 1792,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 515,
+      "characters": 1833,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 516,
+      "characters": 2162,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 517,
+      "characters": 2174,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 518,
+      "characters": 2209,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 519,
+      "characters": 2151,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 520,
+      "characters": 2209,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 521,
+      "characters": 2896,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 522,
+      "characters": 1954,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 523,
+      "characters": 2709,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 524,
+      "characters": 2707,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 525,
+      "characters": 2249,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 526,
+      "characters": 2284,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 527,
+      "characters": 2569,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 528,
+      "characters": 2173,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 529,
+      "characters": 2198,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 530,
+      "characters": 133,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 531,
+      "characters": 1363,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 532,
+      "characters": 1532,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 533,
+      "characters": 1646,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 534,
+      "characters": 1867,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 535,
+      "characters": 2175,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 536,
+      "characters": 1339,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 537,
+      "characters": 1879,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 538,
+      "characters": 1912,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 539,
+      "characters": 1689,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 540,
+      "characters": 1847,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 541,
+      "characters": 2186,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 542,
+      "characters": 1764,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 543,
+      "characters": 1762,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 544,
+      "characters": 1957,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 545,
+      "characters": 1876,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 546,
+      "characters": 2256,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 547,
+      "characters": 2306,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 548,
+      "characters": 2075,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 549,
+      "characters": 2049,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 550,
+      "characters": 2135,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 551,
+      "characters": 2405,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 552,
+      "characters": 2386,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 553,
+      "characters": 2389,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 554,
+      "characters": 1936,
+      "width": 594.96,
+      "height": 841.92
+    },
+    {
+      "page": 555,
+      "characters": 1594,
       "width": 594.96,
       "height": 841.92
     }
   ],
-  "rendered_pages": 59,
+  "rendered_pages": 555,
   "contact_sheets": [
-    "C:\\Users\\User\\Documents\\Claude\\screenshots\\model-surge-transformer\\contact-sheets\\sheet-01.png",
-    "C:\\Users\\User\\Documents\\Claude\\screenshots\\model-surge-transformer\\contact-sheets\\sheet-02.png",
-    "C:\\Users\\User\\Documents\\Claude\\screenshots\\model-surge-transformer\\contact-sheets\\sheet-03.png",
-    "C:\\Users\\User\\Documents\\Claude\\screenshots\\model-surge-transformer\\contact-sheets\\sheet-04.png",
-    "C:\\Users\\User\\Documents\\Claude\\screenshots\\model-surge-transformer\\contact-sheets\\sheet-05.png",
-    "C:\\Users\\User\\Documents\\Claude\\screenshots\\model-surge-transformer\\contact-sheets\\sheet-06.png",
-    "C:\\Users\\User\\Documents\\Claude\\screenshots\\model-surge-transformer\\contact-sheets\\sheet-07.png",
-    "C:\\Users\\User\\Documents\\Claude\\screenshots\\model-surge-transformer\\contact-sheets\\sheet-08.png"
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-01.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-02.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-03.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-04.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-05.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-06.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-07.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-08.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-09.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-10.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-11.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-12.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-13.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-14.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-15.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-16.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-17.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-18.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-19.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-20.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-21.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-22.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-23.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-24.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-25.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-26.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-27.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-28.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-29.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-30.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-31.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-32.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-33.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-34.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-35.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-36.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-37.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-38.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-39.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-40.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-41.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-42.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-43.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-44.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-45.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-46.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-47.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-48.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-49.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-50.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-51.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-52.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-53.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-54.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-55.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-56.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-57.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-58.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-59.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-60.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-61.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-62.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-63.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-64.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-65.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-66.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-67.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-68.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-69.png",
+    "W:\\QoderCN\\research-transformer-20261224\\pdf-shots\\contact-sheets\\sheet-70.png"
   ]
 }
