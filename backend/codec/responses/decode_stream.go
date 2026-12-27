@@ -65,10 +65,15 @@ type streamDecoder struct {
 	// itemIDOutput 是 item_id → output_index 二级索引；callRawID / callItemID
 	// 记已开块的原始 call_id 与条目 id，供 done 帧核对身份、拒收冲突后缀。
 	pendingCalls map[string]*pendingCall
-	unnamedTools map[string]unnamedTool
-	itemIDOutput map[string]int
-	callRawID    map[string]string
-	callItemID   map[string]string
+	// toolArgBase / toolArgReplay 跟踪开块时由 added/pending 合并下发的初始入参前缀
+	// 及其后增量流的重放字节：非规范上游在 added.arguments 给初值又让 delta 从头重放时，
+	// 已下发的初值不得被 delta 再拼一遍。
+	toolArgBase   map[string]string
+	toolArgReplay map[string]string
+	unnamedTools  map[string]unnamedTool
+	itemIDOutput  map[string]int
+	callRawID     map[string]string
+	callItemID    map[string]string
 	// hostedItems 是本变换没有映射、整项丢弃的托管输出项数
 	//（web_search_call 之类）。只在收尾时生成一条注记：数字要的是整流
 	// 的结论，逐帧生成会让每帧数字不同、去重挡不住。
@@ -1032,6 +1037,16 @@ func (d *streamDecoder) allocate(key string) int {
 // forget 移除该条目下的槽位，让 closeAll 不再重复闭合它们。
 // 键同时记入 closed：迟到的 part 级 done 帧不得再往这些块上回补。
 func (d *streamDecoder) forget(prefix string) {
+	for k := range d.toolArgBase {
+		if strings.HasPrefix(k, prefix) {
+			delete(d.toolArgBase, k)
+		}
+	}
+	for k := range d.toolArgReplay {
+		if strings.HasPrefix(k, prefix) {
+			delete(d.toolArgReplay, k)
+		}
+	}
 	kept := d.open[:0]
 	for _, s := range d.open {
 		if strings.HasPrefix(s.key, prefix) {

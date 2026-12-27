@@ -75,11 +75,37 @@ func (d *streamDecoder) routeToolDelta(ev wireStreamEvent, val string, done, cus
 			return out
 		}
 		if done {
+			delete(d.toolArgBase, key)
+			delete(d.toolArgReplay, key)
 			return append(out, d.backfill(key, ir.BlockToolUse, val, ir.EvToolInput)...)
 		}
 		if val != "" {
-			d.accText(idx, val)
-			out = append(out, ir.Event{Type: ir.EvToolInput, Index: idx, Text: val})
+			if base, ok := d.toolArgBase[key]; ok && base != "" {
+				cand := d.toolArgReplay[key] + val
+				switch {
+				case strings.HasPrefix(base, cand):
+					// 增量帧仍是在重放开块时已下发的初值前缀：不重复下发。
+					if len(cand) >= len(base) {
+						delete(d.toolArgBase, key)
+						delete(d.toolArgReplay, key)
+					} else {
+						if d.toolArgReplay == nil {
+							d.toolArgReplay = map[string]string{}
+						}
+						d.toolArgReplay[key] = cand
+					}
+					return out
+				case strings.HasPrefix(cand, base):
+					// 重放追平初值后继续下发的新后缀：只下发超出初值的部分。
+					val = cand[len(base):]
+				}
+				delete(d.toolArgBase, key)
+				delete(d.toolArgReplay, key)
+			}
+			if val != "" {
+				d.accText(idx, val)
+				out = append(out, ir.Event{Type: ir.EvToolInput, Index: idx, Text: val})
+			}
 		}
 		return out
 	}
@@ -288,6 +314,10 @@ func (d *streamDecoder) addToolCallItem(out []ir.Event, ev wireStreamEvent, cust
 	if payload != "" {
 		d.accText(idx, payload)
 		out = append(out, ir.Event{Type: ir.EvToolInput, Index: idx, Text: payload})
+		if d.toolArgBase == nil {
+			d.toolArgBase = map[string]string{}
+		}
+		d.toolArgBase[key] = payload
 	}
 	return out
 }
