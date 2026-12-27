@@ -50,6 +50,7 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 	}
 	if name == ProtocolChatCompletions || name == ProtocolResponses {
 		shapeOpenAINonReasoningOffGate(req, c)
+		shapeOpenAIJSONSchemaModelGate(req, c)
 		shapeOpenAIJSONSchemaName(req, c)
 		shapeOpenAIResponseSchema(req, c)
 		shapeOpenAIReasoningSampling(req, c)
@@ -208,6 +209,67 @@ func shapeOpenAIJSONSchemaName(req *ir.Request, c *noteCollector) {
 		return
 	}
 	c.rewrite("response_format json_schema name", "OpenAI json_schema name must match ^[A-Za-z0-9_-]{1,64}$; sanitized to "+clean)
+}
+
+// openAIJSONSchemaUnsupportedModel 只命中官方确认不支持 json_schema 结构化输出的
+// 老 OpenAI 快照；新模型与未知/网关别名一律 fail-open 放行（gpt-4o 别名指向新快照）。
+func openAIJSONSchemaUnsupportedModel(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if m == "" {
+		return false
+	}
+	if strings.HasPrefix(m, "gpt-3.5-turbo") && !strings.HasPrefix(m, "gpt-3.5-turbo-instruct") {
+		return true
+	}
+	if strings.HasPrefix(m, "gpt-4-turbo") || strings.HasPrefix(m, "gpt-4o-2024-05-13") {
+		return true
+	}
+	switch m {
+	case "gpt-4-0125-preview", "gpt-4-1106-preview", "gpt-4-vision-preview",
+		"gpt-4", "gpt-4-0314", "gpt-4-0613", "gpt-4-32k", "gpt-4-32k-0314", "gpt-4-32k-0613":
+		return true
+	}
+	return false
+}
+
+// shapeOpenAIJSONSchemaModelGate 把不支持 json_schema 的老 OpenAI 模型的 schema 响应
+// 格式降级为 json_object，并在上下文（system 或消息文本）缺 "json" 字样时补一条含
+// JSON Schema 的系统提示，规避 JSON mode 的 "JSON" 上下文 400（官方规则与 Bifrost
+// downgradeJSONSchemaToJSONObject 同范式）。结构约束不再由文法保证，报 replaceLoss。
+func shapeOpenAIJSONSchemaModelGate(req *ir.Request, c *noteCollector) {
+	rf := req.ResponseFormat
+	if rf == nil || rf.Kind != ir.ResponseFormatSchema || rf.Schema == "" || !openAIJSONSchemaUnsupportedModel(req.Model) {
+		return
+	}
+	hasJSON := false
+	for _, b := range req.System {
+		if b.Type == ir.BlockText && strings.Contains(strings.ToLower(b.Text), "json") {
+			hasJSON = true
+			break
+		}
+	}
+	if !hasJSON {
+		for _, msg := range req.Messages {
+			for _, b := range msg.Content {
+				if b.Type == ir.BlockText && strings.Contains(strings.ToLower(b.Text), "json") {
+					hasJSON = true
+					break
+				}
+			}
+			if hasJSON {
+				break
+			}
+		}
+	}
+	rf.Kind = ir.ResponseFormatJSON
+	if !hasJSON {
+		instruction := "Respond with only a valid json object, with no surrounding text or code fences, that conforms to the following JSON Schema" +
+			" (" + rf.Name + ").\n\nJSON Schema:\n" + rf.Schema
+		next := make([]ir.Block, len(req.System), len(req.System)+1)
+		copy(next, req.System)
+		req.System = append(next, ir.Block{Type: ir.BlockText, Text: instruction})
+	}
+	c.replaceLoss("response_format schema", "model "+req.Model+" does not support json_schema structured outputs; downgraded to json_object mode (schema passed via prompt instruction only, schema adherence no longer guaranteed)")
 }
 
 // shapeOpenAIResponseSchema 把与工具参数相同的 OpenAI strict 归一与 Python re 正则/
