@@ -638,6 +638,11 @@ func (d *streamDecoder) emitCall(call *wireFunctionCall, signature string) ([]ir
 	// 原文，聚合器的 IncompleteTools 会把残缺值判出来，出站编码时
 	// 再按目标协议的槽位形态处置（对象槽位挪 ir.RawArgsKey）。
 	args := string(call.Args)
+	if args == "null" {
+		// 与下方 hasArgs 判据一致：args:null 视同无参（不是字面 "null" 参数），
+		// 由出站编码器补 {} / "{}"。
+		args = ""
+	}
 	use := &ir.ToolUse{ID: d.callID(call), Name: call.Name}
 	if signature != "" {
 		use.Signature = signature
@@ -950,8 +955,12 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 				if id == "" {
 					id = codec.SynthToolID(w.ResponseID, p.FunctionCall.Name, calls)
 				}
+				rawArgs := string(p.FunctionCall.Args)
+				if rawArgs == "null" {
+					rawArgs = ""
+				}
 				use := &ir.ToolUse{
-					ID: id, Name: p.FunctionCall.Name, Input: string(p.FunctionCall.Args),
+					ID: id, Name: p.FunctionCall.Name, Input: rawArgs,
 				}
 				// 与流式同一处：签名挂在 functionCall part 自身。
 				if p.ThoughtSignature != "" {
