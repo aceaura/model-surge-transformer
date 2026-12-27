@@ -176,7 +176,7 @@ func encodeMessage(m ir.Message) ([]wireItem, error) {
 		reasoningItems []wireItem
 	)
 	start := len(out)
-	for _, b := range m.Content {
+	for bi, b := range m.Content {
 		switch b.Type {
 		case ir.BlockText:
 			parts = append(parts, wirePart{Type: textPartType(m.Role), Text: b.Text,
@@ -266,6 +266,21 @@ func encodeMessage(m ir.Message) ([]wireItem, error) {
 			// Redacted 块的载荷在解码期就已舍弃，编出空 reasoning item 会被上游拒收。
 			if b.Thinking == nil || b.Thinking.Redacted {
 				continue
+			}
+			// 紧跟 summary 思考块的同 item content 续块（解码自 summary+content 双通道
+			// reasoning item）：合回前一个 wire reasoning item，既保住 summary 与 content
+			// 两条通道，又不拆出缺必填 id 的第二个 reasoning 条目。
+			if b.Thinking.ContentChannel && b.Thinking.ItemID == "" && b.Thinking.Signature == "" && bi > 0 && len(reasoningItems) > 0 {
+				pb := m.Content[bi-1]
+				if pb.Type == ir.BlockThinking && pb.Thinking != nil && !pb.Thinking.Redacted &&
+					!pb.Thinking.ContentChannel && pb.Thinking.Text != "" {
+					content, err := json.Marshal([]wirePart{{Type: partReasoningText, Text: b.Thinking.Text}})
+					if err != nil {
+						return nil, err
+					}
+					reasoningItems[len(reasoningItems)-1].Content = content
+					continue
+				}
 			}
 			item := wireItem{Type: itemReasoning, ID: b.Thinking.ItemID}
 			if b.Thinking.ContentChannel {

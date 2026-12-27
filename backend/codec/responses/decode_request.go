@@ -392,6 +392,23 @@ func appendItem(out *ir.Request, item wireItem, raw json.RawMessage) error {
 
 	case itemReasoning:
 		text := joinSummary(item.Summary)
+		if text != "" {
+			if rawText := decodeReasoningContent(item.Content); rawText != "" {
+				// 官方允许 summary 与 content 双通道并存：拆成相邻两块避免丢原文，
+				// 身份（ItemID/Signature）只在 summary 块携带一次；回写编码器会把
+				// 相邻无身份的 content 续块合回同一个 wire reasoning item。
+				appendBlocks(out, ir.RoleAssistant, []ir.Block{
+					{Type: ir.BlockThinking, Thinking: &ir.Thinking{
+						Text: text, Signature: item.EncryptedContent,
+						SignatureFrom: Name, ItemID: item.ID,
+					}},
+					{Type: ir.BlockThinking, Thinking: &ir.Thinking{
+						Text: rawText, ContentChannel: true,
+					}},
+				}, "")
+				return nil
+			}
+		}
 		contentChannel := false
 		if text == "" {
 			// summary 为空时正文可能在 content 数组（reasoning_text part，
