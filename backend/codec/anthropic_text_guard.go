@@ -78,3 +78,53 @@ func shapeAnthropicMessageTextGuard(req *ir.Request, c *noteCollector) {
 		}
 	}
 }
+
+// shapeAnthropicUserThinkingGuard 把非 assistant 消息里的 thinking 块降级为普通文本
+//（空白块丢弃）：Anthropic 服务端只收 assistant 角色下的 thinking 块，user 角色
+// 里出现即 400 "thinking blocks may only be in `assistant` messages"。放在
+// shapeAnthropicMessageTextGuard 之前，产出的文本块一并受文本非空白守卫保护。
+func shapeAnthropicUserThinkingGuard(req *ir.Request, c *noteCollector) {
+	demoted, dropped := 0, 0
+	for i := range req.Messages {
+		m := &req.Messages[i]
+		if m.Role == ir.RoleAssistant {
+			continue
+		}
+		has := false
+		for _, b := range m.Content {
+			if b.Type == ir.BlockThinking {
+				has = true
+				break
+			}
+		}
+		if !has {
+			continue
+		}
+		out := make([]ir.Block, 0, len(m.Content))
+		for _, b := range m.Content {
+			if b.Type != ir.BlockThinking {
+				out = append(out, b)
+				continue
+			}
+			if b.Thinking != nil && strings.TrimSpace(b.Thinking.Text) != "" {
+				out = append(out, ir.Block{
+					Type: ir.BlockText, Text: b.Thinking.Text,
+					CacheCtl: b.CacheCtl, CacheTTL: b.CacheTTL,
+				})
+				demoted++
+			} else {
+				dropped++
+			}
+		}
+		if len(out) == 0 {
+			out = append(out, ir.Block{Type: ir.BlockText, Text: ConversationPlaceholder})
+		}
+		m.Content = out
+	}
+	if demoted > 0 {
+		c.replaceLoss("thinking blocks", "Anthropic rejects thinking blocks in non-assistant messages; folded thinking text into plain text blocks")
+	}
+	if dropped > 0 {
+		c.drop("thinking blocks", "Anthropic rejects empty thinking blocks in non-assistant messages; omitted blank thinking blocks")
+	}
+}
