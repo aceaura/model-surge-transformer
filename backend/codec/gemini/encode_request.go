@@ -99,6 +99,14 @@ func encodeRequestWithOrphans(req *ir.Request) ([]byte, []string, error) {
 			cfg.ThinkingConfig = tc
 			break
 		}
+		// Gemini 4 移除了 thinkingBudget（写则 400，Bifrost applyThinkingBudget）：
+		// 显式正预算折算并夹紧成 thinkingLevel；动态预算 -1 或未映射 effort 不写预算与档位，
+		// 由模型自主决定思考量（includeThoughts 仍为 true）。
+		if !codec.GeminiSupportsThinkingBudget(req.Model) {
+			tc.ThinkingLevel = codec.GeminiBudgetOnlyThinkingLevel(req.Model, req.Thinking)
+			cfg.ThinkingConfig = tc
+			break
+		}
 		budget := req.Thinking.BudgetTokens
 		// Gemini 2.5 用 token 数表达思考强度：只有 effort 没有预算时折成预算。
 		// budget == 0 而非 <= 0：负数（如 -1）是 Gemini 原生的「模型自动决定

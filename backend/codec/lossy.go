@@ -1268,7 +1268,7 @@ func describeThinkingModernLossy(req *ir.Request, name string, caps Capabilities
 	if t.On() && t.BudgetTokens <= 0 &&
 		(name == ProtocolGemini || (name == ProtocolAnthropic && !t.Adaptive)) &&
 		thinkingSurvivesShaping(req, caps) &&
-		!(name == ProtocolGemini && GeminiNativeThinkingLevel(req.Model, t) != "") {
+		!(name == ProtocolGemini && (GeminiNativeThinkingLevel(req.Model, t) != "" || !GeminiSupportsThinkingBudget(req.Model))) {
 		filled("thinking budget", "the target protocol expresses reasoning depth as a token budget, so one was synthesized because the request carried none")
 	}
 	// Gemini 3 原生 thinkingLevel 最高档为 high：xhigh/max 编码器向下折成 high，
