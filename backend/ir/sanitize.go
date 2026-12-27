@@ -121,8 +121,46 @@ type useSite struct {
 	block int
 }
 
+// mergeAdjacentToolCallAssistants 把相邻且各自都带 BlockToolUse 的 assistant 消息合成一个调用回合，
+// 避免后续 insertGroups 在两条相邻调用之间插入 user 结果消息、把并行调用拆成串行因果。
+// 刻意不产 note：本步只是提前完成 mergeAdjacentRoles 对工具回合的部分合并；
+// 纯文本/混合其余相邻同角色合并仍由 Sanitize 末尾（pruneEmpty 之后）的 mergeAdjacentRoles 报数。
+func mergeAdjacentToolCallAssistants(r *Request) {
+	if len(r.Messages) < 2 {
+		return
+	}
+	hasUse := func(m Message) bool {
+		for _, b := range m.Content {
+			if b.Type == BlockToolUse {
+				return true
+			}
+		}
+		return false
+	}
+	merged := make([]Message, 0, len(r.Messages))
+	for _, m := range r.Messages {
+		if n := len(merged); n > 0 {
+			last := &merged[n-1]
+			if last.Role == RoleAssistant && m.Role == RoleAssistant &&
+				last.AudioID == "" && m.AudioID == "" &&
+				hasUse(*last) && hasUse(m) {
+				joined := make([]Block, 0, len(last.Content)+len(m.Content)+1)
+				joined = append(joined, last.Content...)
+				if needsTextSeparator(last.Content, m.Content) {
+					joined = append(joined, Block{Type: BlockText, Text: "\n\n"})
+				}
+				last.Content = append(joined, m.Content...)
+				continue
+			}
+		}
+		merged = append(merged, m)
+	}
+	r.Messages = merged
+}
+
 // pairTools 治理工具调用与结果的配对关系。
 func pairTools(r *Request) []string {
+	mergeAdjacentToolCallAssistants(r)
 	uses, results, dups := indexTools(r)
 	if len(uses) == 0 && len(results) == 0 {
 		return nil
