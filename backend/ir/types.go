@@ -482,6 +482,14 @@ type Tool struct {
 	Description string `json:"description,omitempty"`
 	// Schema 是 JSON Schema 对象。各协议对它的嵌套位置不同，内容一致。
 	Schema string `json:"schema,omitempty"`
+	// ResponseSchema 是 Gemini FunctionDeclaration.response（OpenAPI Schema 轨）
+	// 声明的工具返回类型 JSON 原文；ResponseJSONSchema 是同一声明的标准 JSON
+	// Schema 轨（responseJsonSchema，入站兼容 google-genai 的 response_json_schema
+	// 蛇形键）。官方与 Bifrost 均规定二者互斥：入站 response 优先，同族按原轨
+	// 回吐；其余三族函数工具没有返回类型 schema 槽位，跨族由 DescribeLossy 报出。
+	// 用 string 存 JSON 片段，Request.Clone 的 Tool 值拷贝天然不共享底层切片。
+	ResponseSchema     string `json:"response_schema,omitempty"`
+	ResponseJSONSchema string `json:"response_json_schema,omitempty"`
 	// ServerType 非空表示这是一个由上游自己执行的服务端工具
 	// （anthropic 的 web_search_20250305、code_execution 之类），
 	// 取值就是协议里的 type 原文。

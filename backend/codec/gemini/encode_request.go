@@ -68,6 +68,11 @@ func encodeRequestWithOrphans(req *ir.Request) ([]byte, []string, error) {
 					decl.Parameters = json.RawMessage(t.Schema)
 				}
 			}
+			if t.ResponseSchema != "" {
+				decl.Response = json.RawMessage(t.ResponseSchema)
+			} else if t.ResponseJSONSchema != "" {
+				decl.ResponseJSONSchema = json.RawMessage(t.ResponseJSONSchema)
+			}
 			decls = append(decls, decl)
 		}
 		// 全部声明放进一个 tools 元素：分散成多个元素上游也认，

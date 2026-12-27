@@ -438,14 +438,19 @@ type wireFunctionDecl struct {
 	Description          string          `json:"description,omitempty"`
 	Parameters           json.RawMessage `json:"parameters,omitempty"`
 	ParametersJSONSchema json.RawMessage `json:"parametersJsonSchema,omitempty"`
+	// Response / ResponseJSONSchema 是官方 FunctionDeclaration 的工具返回类型
+	// 声明（OpenAPI response 轨与标准 responseJsonSchema 轨，互斥）。
+	Response           json.RawMessage `json:"response,omitempty"`
+	ResponseJSONSchema json.RawMessage `json:"responseJsonSchema,omitempty"`
 }
 
-// UnmarshalJSON 兼容 protojson 的 parameters_json_schema 原名。
+// UnmarshalJSON 兼容 protojson 的 parameters_json_schema / response_json_schema 原名。
 func (d *wireFunctionDecl) UnmarshalJSON(data []byte) error {
 	type plain wireFunctionDecl
 	var aux struct {
 		plain
 		ParametersJSONSchemaSnake json.RawMessage `json:"parameters_json_schema"`
+		ResponseJSONSchemaSnake   json.RawMessage `json:"response_json_schema"`
 	}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
@@ -453,6 +458,9 @@ func (d *wireFunctionDecl) UnmarshalJSON(data []byte) error {
 	*d = wireFunctionDecl(aux.plain)
 	if len(d.ParametersJSONSchema) == 0 {
 		d.ParametersJSONSchema = aux.ParametersJSONSchemaSnake
+	}
+	if len(d.ResponseJSONSchema) == 0 {
+		d.ResponseJSONSchema = aux.ResponseJSONSchemaSnake
 	}
 	return nil
 }

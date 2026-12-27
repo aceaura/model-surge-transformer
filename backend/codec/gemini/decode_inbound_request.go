@@ -338,9 +338,18 @@ func decodeInboundTools(rawTools []json.RawMessage, notes *[]string) []ir.Tool {
 					if schema == "" || schema == "null" {
 						schema = `{"type":"object"}`
 					}
-					out = append(out, ir.Tool{
+					t := ir.Tool{
 						Name: d.Name, Description: d.Description, Schema: schema,
-					})
+					}
+					// 返回类型 schema 两轨互斥：response（OpenAPI 轨）优先，
+					// 否则收 responseJsonSchema（兼容 google-genai 的蛇形 misfit
+					// 键，wireFunctionDecl.UnmarshalJSON 已归一）。
+					if len(d.Response) > 0 && string(d.Response) != "null" {
+						t.ResponseSchema = string(d.Response)
+					} else if len(d.ResponseJSONSchema) > 0 && string(d.ResponseJSONSchema) != "null" {
+						t.ResponseJSONSchema = string(d.ResponseJSONSchema)
+					}
+					out = append(out, t)
 				}
 			}
 		}

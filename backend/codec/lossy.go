@@ -168,6 +168,21 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 				"dropped tool modifiers on %d tool(s): the target protocol has no defer-loading, eager-streaming, input-example or caller-restriction fields, tools behave with the upstream defaults", n))
 		}
 	}
+	// Gemini FunctionDeclaration.response / responseJsonSchema 声明工具返回
+	// 类型结构，只有 gemini 一族函数工具有返回 schema 槽位；跨族工具定义只剩
+	// 入参 schema，返回约束蒸发会让调用方以为输出结构仍受声明保证。报数不报值。
+	if name != ProtocolGemini {
+		n := 0
+		for _, t := range req.Tools {
+			if t.ServerType == "" && (t.ResponseSchema != "" || t.ResponseJSONSchema != "") {
+				n++
+			}
+		}
+		if n > 0 {
+			add("tool response schema", fmt.Sprintf(
+				"dropped tool response schema on %d tool(s): the target protocol has no function return-type schema field, tool return values are no longer constrained by the declared schema", n))
+		}
+	}
 	if !caps.CacheControl {
 		// tools[].cache_control 也是缓存断点：块级断点由
 		// describeBlocksLossy 报，这里数工具定义上的，报数不报值。
