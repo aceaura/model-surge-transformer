@@ -1,6 +1,8 @@
 package codec
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -72,12 +74,20 @@ func shapeAnthropicStrictSchemas(req *ir.Request, c *noteCollector) {
 		if strings.TrimSpace(raw) == "" {
 			raw = emptyObjectSchema
 		}
-		if reason := schemadialect.AnthropicStrictUnfitReason([]byte(raw)); reason != "" {
-			t.Strict = nil
-			c.put(fmt.Sprintf("dropped strict flag on tool %q (%s cannot compile its schema in strict grammar: %s); tool schema is preserved in full but arguments are no longer guaranteed to validate", t.Name, ProtocolAnthropic, reason))
-			continue
-		}
 		sr := schemadialect.SanitizeAnthropicSchema([]byte(raw))
+		if reason := schemadialect.AnthropicStrictUnfitReason([]byte(raw)); reason != "" {
+			// SanitizeAnthropicSchema 可把非白名单 format、lookaround pattern 等纯约束移入
+			// description 而不收窄对象语义；这类清洗后即可编译的 schema 应保留 strict 并落
+			// 清洗后 schema（与上方 output_config 先清洗后复检同口径）。显式开放对象
+			// （additionalProperties:true/schema 或 patternProperties）清洗会收窄为
+			// additionalProperties:false，仍按原纪律剥 strict 并保留原 schema。
+			postFit := sr.Changed && schemadialect.AnthropicStrictUnfitReason(sr.Out) == ""
+			if !postFit || anthropicSchemaHasExplicitOpenObject([]byte(raw)) {
+				t.Strict = nil
+				c.put(fmt.Sprintf("dropped strict flag on tool %q (%s cannot compile its schema in strict grammar: %s); tool schema is preserved in full but arguments are no longer guaranteed to validate", t.Name, ProtocolAnthropic, reason))
+				continue
+			}
+		}
 		if sr.Changed {
 			// 清洗会把 oneOf 合并成 anyOf，清洗后再复核一次结构可编译性，防清洗引入兄弟冲突。
 			if reason := schemadialect.AnthropicStrictUnfitReason(sr.Out); reason != "" {
@@ -135,6 +145,62 @@ func shapeAnthropicStrictSchemas(req *ir.Request, c *noteCollector) {
 			c.rewrite("tool schema", fmt.Sprintf("strict tool %q schema normalized: %s", t.Name, strings.Join(sr.RewriteReasons, "; ")))
 		}
 	}
+}
+
+// anthropicSchemaHasExplicitOpenObject 报告 schema 是否声明了显式开放对象
+// （additionalProperties:true/子 schema 或 patternProperties）。这些节点经
+// SanitizeAnthropicSchema 闭合为 additionalProperties:false 属于约束收窄，
+// strict 预检仍按原规则剥 strict 并保留原 schema。
+func anthropicSchemaHasExplicitOpenObject(raw []byte) bool {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var root any
+	if dec.Decode(&root) != nil {
+		return false
+	}
+	var walk func(x any) bool
+	walk = func(x any) bool {
+		m, ok := x.(map[string]any)
+		if !ok {
+			return false
+		}
+		if ap, ok := m["additionalProperties"]; ok {
+			if b, isB := ap.(bool); isB && b {
+				return true
+			}
+			if _, isM := ap.(map[string]any); isM {
+				return true
+			}
+		}
+		if _, hasPP := m["patternProperties"]; hasPP {
+			return true
+		}
+		for _, k := range []string{"properties", "$defs", "definitions", "patternProperties"} {
+			if sub, ok := m[k].(map[string]any); ok {
+				for _, sv := range sub {
+					if walk(sv) {
+						return true
+					}
+				}
+			}
+		}
+		for _, k := range []string{"items", "additionalProperties", "not", "if", "then", "else"} {
+			if sub, ok := m[k].(map[string]any); ok && walk(sub) {
+				return true
+			}
+		}
+		for _, k := range []string{"anyOf", "oneOf", "allOf", "prefixItems"} {
+			if arr, ok := m[k].([]any); ok {
+				for _, item := range arr {
+					if walk(item) {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	return walk(root)
 }
 
 // anthropicOutputFormatBlocked 判定 Anthropic output_config.format 在本请求上必吃 400 的情形。
