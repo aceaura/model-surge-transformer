@@ -297,7 +297,8 @@ func (d *streamDecoder) addToolCallItem(out []ir.Event, ev wireStreamEvent, cust
 //   - 块未开（连 added 都没发的 done-only 上游，或只有早到 pending）：有完整身份，直接开块、
 //     合并 pending 与终态入参，随后由 itemDone 尾部统一闭块。
 func (d *streamDecoder) finishToolCallItem(out []ir.Event, ev wireStreamEvent, custom bool) []ir.Event {
-	key := callKey(ev.OutputIndex)
+	oi := d.callOutputIndex(ev)
+	key := callKey(oi)
 	full := ev.Item.Arguments
 	if custom {
 		full = ev.Item.Input
@@ -309,7 +310,7 @@ func (d *streamDecoder) finishToolCallItem(out []ir.Event, ev wireStreamEvent, c
 			d.unnamedTools = map[string]unnamedTool{}
 		}
 		u := d.unnamedTools[key]
-		u.oi = ev.OutputIndex
+		u.oi = oi
 		u.custom = custom
 		u.item = *ev.Item
 		d.unnamedTools[key] = u
@@ -319,7 +320,7 @@ func (d *streamDecoder) finishToolCallItem(out []ir.Event, ev wireStreamEvent, c
 	if _, open := d.lookup(key); open {
 		if d.toolCallConflict(key, *ev.Item) {
 			d.notes = append(d.notes, noteToolCallIDConflict)
-			d.takePending(ev.OutputIndex, ev.Item.ID)
+			d.takePending(oi, ev.Item.ID)
 			return out
 		}
 		return append(out, d.backfill(key, ir.BlockToolUse, full, ir.EvToolInput)...)
@@ -327,10 +328,10 @@ func (d *streamDecoder) finishToolCallItem(out []ir.Event, ev wireStreamEvent, c
 
 	block := d.newToolUseBlock(*ev.Item, custom)
 	idx := d.allocate(key)
-	d.registerToolCall(key, ev.OutputIndex, *ev.Item)
+	d.registerToolCall(key, oi, *ev.Item)
 	out = append(out, ir.Event{Type: ir.EvBlockStart, Index: idx, Block: &block})
 
-	pend := d.takePending(ev.OutputIndex, ev.Item.ID)
+	pend := d.takePending(oi, ev.Item.ID)
 	payload := full
 	if payload == "" {
 		payload = pendValue(pend)
