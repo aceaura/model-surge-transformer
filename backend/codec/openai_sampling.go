@@ -148,3 +148,136 @@ func shapeChatMaxCompletionKey(req *ir.Request, c *noteCollector) {
 	c.rewrite("max_tokens", fmt.Sprintf(
 		"model %s does not accept legacy max_tokens on Chat Completions, switched to max_completion_tokens with the same token value %d", req.Model, req.MaxTokens))
 }
+
+// shapeOpenAIEffortLadder 按 OpenAI 具体模型支持的 reasoning effort 阶梯收窄档位，
+// 并把模型拒绝的 reasoning_effort="none"（不可关推理模型上的 Thinking.Off()）改写到
+// 最低可用档位。镜像 Bifrost defaultCanDisableReasoning / defaultEffortControl /
+// acceptsMinimalEffort / acceptsXHighEffort / acceptsMaxEffort 的名称回退规则：
+//   - none：仅 gpt-5 非 -pro 变体支持关闭推理（o1/o3/o4、gpt-6 与所有 -pro 拒收 none）。
+//   - minimal：仅最初代 gpt-5 / gpt-5-mini / gpt-5-nano（含日期快照），gpt-5.1+ 移除。
+//   - xhigh：gpt-5.2+、gpt-5.3-codex、gpt-5.4+、gpt-6（gpt-5.1 不支持）。
+//   - max：gpt-5.6+、gpt-6。
+//   - low / medium / high：OpenAI 推理模型通用基础阶梯。
+func shapeOpenAIEffortLadder(req *ir.Request, c *noteCollector) {
+	t := req.Thinking
+	if t == nil {
+		return
+	}
+	m := openAIBareModelLower(req.Model)
+	if !openAIReasoningRejectsSampling(m) {
+		return
+	}
+	eff, omitted := openAIWireEffort(t)
+	if omitted {
+		return
+	}
+	if eff == "none" {
+		if openAICanDisableReasoning(m) {
+			return
+		}
+		t.Enabled = ir.ThinkingOn()
+		t.Adaptive = false
+		t.Effort = "low"
+		t.BudgetTokens = 0
+		c.replaceLoss("thinking effort", fmt.Sprintf(
+			"model %s does not support disabling reasoning (effort none), rewrote to lowest effort %q so the request is accepted (the model still reasons)", req.Model, "low"))
+		return
+	}
+
+	ladder := openAIEffortLadderForModel(m)
+	allowed := false
+	for _, lv := range ladder {
+		if lv == eff {
+			allowed = true
+			break
+		}
+	}
+	if allowed {
+		return
+	}
+	snapped := snapOpenAIEffort(eff, ladder)
+	if snapped == "" || snapped == eff {
+		return
+	}
+	t.Effort = snapped
+	c.rewrite("thinking effort", fmt.Sprintf(
+		"model %s does not accept reasoning effort %q, snapped to supported level %q on its effort ladder [%s]", req.Model, eff, snapped, strings.Join(ladder, ",")))
+}
+
+func openAICanDisableReasoning(m string) bool {
+	if strings.Contains(m, "-pro") {
+		return false
+	}
+	if strings.Contains(m, "gpt-5") {
+		return true
+	}
+	return !openAIReasoningRejectsSampling(m)
+}
+
+func openAIAcceptsMinimalEffort(m string) bool {
+	i := strings.Index(m, "gpt-5")
+	if i < 0 {
+		return false
+	}
+	rest := m[i+len("gpt-5"):]
+	for _, suffix := range []string{"-mini", "-nano"} {
+		if strings.HasPrefix(rest, suffix) {
+			rest = rest[len(suffix):]
+			break
+		}
+	}
+	return rest == "" || strings.HasPrefix(rest, "-2")
+}
+
+func openAIAcceptsXHighEffort(m string) bool {
+	for _, tok := range []string{"gpt-5.2", "gpt-5.3-codex", "gpt-5.4", "gpt-5.5", "gpt-5.6", "gpt-6"} {
+		if strings.Contains(m, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+func openAIAcceptsMaxEffort(m string) bool {
+	return strings.Contains(m, "gpt-5.6") || strings.Contains(m, "gpt-6")
+}
+
+// openAIEffortLadderForModel 返回按强度从低到高排列的合法 effort 阶梯（不含 none，
+// none 是否可用由 openAICanDisableReasoning 单独处理）。
+func openAIEffortLadderForModel(m string) []string {
+	ladder := []string{}
+	if openAIAcceptsMinimalEffort(m) {
+		ladder = append(ladder, "minimal")
+	}
+	ladder = append(ladder, "low", "medium", "high")
+	if openAIAcceptsXHighEffort(m) {
+		ladder = append(ladder, "xhigh")
+	}
+	if openAIAcceptsMaxEffort(m) {
+		ladder = append(ladder, "max")
+	}
+	return ladder
+}
+
+var openAIEffortRanks = map[string]int{
+	"none": 0, "minimal": 1, "low": 2, "medium": 3, "high": 4, "xhigh": 5, "max": 6,
+}
+
+// snapOpenAIEffort 在有序阶梯上向下取最近合法档；目标低于阶梯最低档时上抬到最低档；
+// 无法识别的档位字符串返回空串（fail-open，交由原有诊断报出）。
+func snapOpenAIEffort(eff string, ladder []string) string {
+	targetRank, known := openAIEffortRanks[eff]
+	if !known || len(ladder) == 0 {
+		return ""
+	}
+	best := ladder[0]
+	for _, lv := range ladder {
+		r := openAIEffortRanks[lv]
+		if r <= targetRank {
+			best = lv
+		} else {
+			break
+		}
+	}
+	return best
+}
