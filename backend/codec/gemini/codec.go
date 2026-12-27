@@ -134,10 +134,11 @@ func (outboundCodec) EncodeRequestLossy(req *ir.Request) ([]byte, []string, erro
 	// 在副本上做结构调整：调用方的请求要留着换目标重试，不能被本次编码改写。
 	shaped := req.Clone()
 	shapeNotes := codec.ShapeRequest(shaped, Name, caps)
-	body, err := EncodeRequest(shaped)
+	body, orphanNotes, err := encodeRequestWithOrphans(shaped)
 	if err != nil {
 		return nil, nil, err
 	}
+	shapeNotes = append(shapeNotes, orphanNotes...)
 	if note := codec.GeminiToolIDOmissionNote(req); note != "" {
 		shapeNotes = append(shapeNotes, note)
 	}

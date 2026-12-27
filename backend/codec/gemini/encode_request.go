@@ -15,12 +15,17 @@ import (
 // 没有 model 与 stream 字段：前者在 URL 路径里，后者由方法名决定，
 // 都由 Endpoint 处理。
 func EncodeRequest(req *ir.Request) ([]byte, error) {
+	body, _, err := encodeRequestWithOrphans(req)
+	return body, err
+}
+
+func encodeRequestWithOrphans(req *ir.Request) ([]byte, []string, error) {
 	if req == nil {
-		return nil, fmt.Errorf("gemini: nil request")
+		return nil, nil, fmt.Errorf("gemini: nil request")
 	}
-	// 工具结果靠函数名回指，所以先建一张 id→name 表。
+	// 工具结果靠函数名回指，所以先建一张 id→FIFO 函数名队列。
 	// 必须整份请求扫一遍才建得全：结果块与产生它的调用块在不同消息里。
-	names := toolNames(req)
+	names := newToolNameCursor(req)
 	keepToolID := codec.GeminiSupportsFunctionCallID(req.Model)
 
 	w := wireRequest{}
@@ -33,7 +38,7 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 	for i, m := range req.Messages {
 		contents, err := encodeMessage(m, names, keepToolID)
 		if err != nil {
-			return nil, fmt.Errorf("gemini: messages[%d]: %w", i, err)
+			return nil, nil, fmt.Errorf("gemini: messages[%d]: %w", i, err)
 		}
 		w.Contents = append(w.Contents, contents...)
 	}
@@ -113,7 +118,15 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 	}
 	w.GenerationConfig = cfg
 
-	return json.Marshal(w)
+	body, err := json.Marshal(w)
+	if err != nil {
+		return nil, nil, err
+	}
+	notes := make([]string, 0, len(names.orphanIDs))
+	for _, id := range names.orphanIDs {
+		notes = append(notes, fmt.Sprintf("orphan tool_result %q demoted to text", id))
+	}
+	return body, notes, nil
 }
 
 // budgetForEffort 把 effort 档位折成 token 预算。
@@ -152,27 +165,45 @@ func outboundToolID(id string, keepToolID bool) string {
 	return id
 }
 
-// toolNames 建 id→函数名 表。
+// toolNameCursor 维护 id→函数名 FIFO 队列（R9-07）。
 //
-// 本协议的 functionResponse 只有 name 没有 id，而 IR 的 tool_result 只记 id。
-// 缺这张表就填不出 name，上游会因为对不上调用而拒绝整个请求。
-func toolNames(req *ir.Request) map[string]string {
-	out := map[string]string{}
+// 本协议的 functionResponse 只有 name 没有 id（或 id 在旧代被省略），而 IR 的
+// tool_result 只记 id。单值 map 会在同 id 多次出现时后写覆盖前写，导致后一份
+// 结果顶掉前一份的名字；FIFO 游标按出现顺序消费，未消费完的剩余同名调用
+// 也不会串到别的结果上。空函数名不入表，查不到时返回空串由调用方降级为文本。
+type toolNameCursor struct {
+	byID      map[string][]string
+	pos       map[string]int
+	orphanIDs []string
+}
+
+func newToolNameCursor(req *ir.Request) *toolNameCursor {
+	c := &toolNameCursor{byID: map[string][]string{}, pos: map[string]int{}}
 	for _, m := range req.Messages {
 		for _, b := range m.Content {
-			if b.Type == ir.BlockToolUse && b.ToolUse != nil {
-				out[b.ToolUse.ID] = b.ToolUse.Name
+			if b.Type == ir.BlockToolUse && b.ToolUse != nil && b.ToolUse.ID != "" && b.ToolUse.Name != "" {
+				c.byID[b.ToolUse.ID] = append(c.byID[b.ToolUse.ID], b.ToolUse.Name)
 			}
 		}
 	}
-	return out
+	return c
+}
+
+func (c *toolNameCursor) next(id string) string {
+	q := c.byID[id]
+	i := c.pos[id]
+	if i >= len(q) {
+		return ""
+	}
+	c.pos[id] = i + 1
+	return q[i]
 }
 
 // encodeMessage 把一条 IR 消息编成一到多个 content。
 //
 // 是一对多：工具结果在本协议里必须是 user 角色的独立 content，
 // 而 IR 把它和别的块放在同一条消息里。
-func encodeMessage(m ir.Message, names map[string]string, keepToolID bool) ([]wireContent, error) {
+func encodeMessage(m ir.Message, names *toolNameCursor, keepToolID bool) ([]wireContent, error) {
 	var (
 		out           []wireContent
 		parts         []wirePart
@@ -275,11 +306,15 @@ func encodeMessage(m ir.Message, names map[string]string, keepToolID bool) ([]wi
 			if b.ToolResult == nil {
 				return nil, fmt.Errorf("tool_result block without payload")
 			}
-			name := names[b.ToolResult.ToolUseID]
+			name := names.next(b.ToolResult.ToolUseID)
 			if name == "" {
-				// 对不上调用时用 id 兜底：上游大概率会拒，但比发一个
-				// 空 name 更容易在日志里定位问题。
-				name = b.ToolResult.ToolUseID
+				// 查不到真实函数名时严禁拿 ToolUseID 充当函数名（外部 ID 如
+				// call_xxx/toolu_xxx 不是已声明函数名，上游必 400）；与
+				// ir.Sanitize 的孤儿降级同口径转成文本块保留事实（R9-07）。
+				names.orphanIDs = append(names.orphanIDs, b.ToolResult.ToolUseID)
+				parts = append(parts, wirePart{Text: fmt.Sprintf(
+					"[tool result for %s]: %s", b.ToolResult.ToolUseID, joinText(b.ToolResult.Content))})
+				continue
 			}
 			payload, err := wrapResponse(b.ToolResult)
 			if err != nil {
