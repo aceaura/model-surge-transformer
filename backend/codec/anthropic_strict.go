@@ -23,6 +23,13 @@ import (
 //     （保留原 schema），记一条有损说明，绝不因 strict 增强把原本能跑通的请求拖成 400。
 //  4. 只有最终保留 strict:true 的工具才写入清洗后的 schema。
 func shapeAnthropicStrictSchemas(req *ir.Request, c *noteCollector) {
+	// 0) 模型代际与请求上下文互斥门控：上游 400 时先做语法清洗也是白费。
+	if rf := req.ResponseFormat; rf != nil && rf.Kind == ir.ResponseFormatSchema && rf.Schema != "" {
+		if why, blocked := anthropicOutputFormatBlocked(req); blocked {
+			req.ResponseFormat = nil
+			c.replaceLoss("response_format schema", why)
+		}
+	}
 	// 1) output_config.format.schema
 	var rfMetrics schemadialect.AnthropicGrammarMetrics
 	if rf := req.ResponseFormat; rf != nil && rf.Kind == ir.ResponseFormatSchema && rf.Schema != "" {
@@ -119,4 +126,42 @@ func shapeAnthropicStrictSchemas(req *ir.Request, c *noteCollector) {
 			c.rewrite("tool schema", fmt.Sprintf("strict tool %q schema normalized: %s", t.Name, strings.Join(sr.RewriteReasons, "; ")))
 		}
 	}
+}
+
+// anthropicOutputFormatBlocked 判定 Anthropic output_config.format 在本请求上必吃 400 的情形。
+//
+// 证据（Bifrost anthropic/utils.go DefaultSupportsNativeStructuredOutput 与
+// nativeStructuredOutputAccepted，官方 OpenAPI 参数说明）：
+//   - output_config.format 只支持 Claude 4.5 及更新模型（4-5/4.5/4-6/4.6/Opus 4.7+/
+//     Opus 5+/Sonnet 5+/Haiku 5+/Fable/Mythos）；Claude 3.x、Sonnet 4、Opus 4/4.1 收到会 400。
+//     模型名里识别不出家族时 fail-open（如网关自定义别名），与既有整形纪律一致。
+//   - 末条消息为 assistant（prefill）或任一 PDF document 开启 citations.enabled:true 时，
+//     Claude 拒收 output_config.format。
+func anthropicOutputFormatBlocked(req *ir.Request) (string, bool) {
+	m := strings.ToLower(req.Model)
+	if anthropicFamilyRecognized(m) && !anthropicSupportsNativeStructuredOutput(m) {
+		return fmt.Sprintf("model %s does not support Anthropic output_config.format structured outputs (supported from Claude 4.5 onward), omitted format so the conversation request is not rejected", req.Model), true
+	}
+	if n := len(req.Messages); n > 0 && req.Messages[n-1].Role == ir.RoleAssistant {
+		return "the final message is an assistant prefill and Anthropic rejects output_config.format together with prefill, omitted format so the conversation request is not rejected", true
+	}
+	for _, msg := range req.Messages {
+		for _, b := range msg.Content {
+			if b.Media == nil || !b.Media.HasPayload() || SniffMediaType(b.Media) != "application/pdf" {
+				continue
+			}
+			if b.Media.CitationsEnabled != nil && *b.Media.CitationsEnabled {
+				return "a document enables citations and Anthropic rejects output_config.format together with enabled citations, omitted format so the conversation request is not rejected", true
+			}
+		}
+	}
+	return "", false
+}
+
+// anthropicSupportsNativeStructuredOutput 镜像 Bifrost DefaultSupportsNativeStructuredOutput。
+func anthropicSupportsNativeStructuredOutput(m string) bool {
+	return strings.Contains(m, "4-5") || strings.Contains(m, "4.5") ||
+		strings.Contains(m, "4-6") || strings.Contains(m, "4.6") ||
+		anthropicIsOpus47Plus(m) || strings.Contains(m, "sonnet-5") ||
+		strings.Contains(m, "haiku-5") || anthropicIsFableFamily(m)
 }
