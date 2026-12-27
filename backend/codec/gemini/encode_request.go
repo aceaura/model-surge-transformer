@@ -217,6 +217,15 @@ func encodeMessage(m ir.Message, names map[string]string) ([]wireContent, error)
 			if part.Text == "" && part.ThoughtSignature == "" {
 				continue
 			}
+			// 仅签名思考块（Text=="" 且同族签名可写回）若紧跟在纯文本 part
+			// 之后，回填为该文本 part 自身的 thoughtSignature：入站解码对
+			// 「非思考 text part 带 thoughtSignature」产出的正是
+			// [BlockText, 仅签名 BlockThinking]，这样同族往返逐形还原，
+			// 不把签名挪成独立的 thought:true part。
+			if part.Text == "" && part.ThoughtSignature != "" &&
+				mergeSigIntoPrevText(&parts, part.ThoughtSignature) {
+				continue
+			}
 			parts = append(parts, part)
 		case ir.BlockToolUse:
 			if b.ToolUse == nil {
@@ -301,6 +310,22 @@ func encodeMessage(m ir.Message, names map[string]string) ([]wireContent, error)
 		out = append(out, wireContent{Role: roleFor(m.Role), Parts: parts})
 	}
 	return out, nil
+}
+
+// mergeSigIntoPrevText 把仅签名块的签名并回紧邻的上一个纯文本 part。
+// 只在紧邻前一个是尚未带签名的普通 text part 时合并，避免跨工具/媒体/思考块错位挂接。
+func mergeSigIntoPrevText(parts *[]wirePart, sig string) bool {
+	if sig == "" || len(*parts) == 0 {
+		return false
+	}
+	last := &(*parts)[len(*parts)-1]
+	if last.Thought || last.Text == "" || last.ThoughtSignature != "" ||
+		last.FunctionCall != nil || last.FunctionResponse != nil ||
+		last.InlineData != nil || last.FileData != nil || len(last.raw) > 0 {
+		return false
+	}
+	last.ThoughtSignature = sig
+	return true
 }
 
 // supportedMIME 查 Caps 声明的白名单。

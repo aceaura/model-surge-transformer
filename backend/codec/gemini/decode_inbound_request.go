@@ -136,6 +136,20 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 				// 原样保留（含空白 prefill）：不 trim、不剥 NUL——语义对齐
 				// 另外三家入站，畸形输入的后续处置交给 Sanitize 统一判定。
 				blocks = append(blocks, ir.Block{Type: ir.BlockText, Text: p.Text})
+				if p.ThoughtSignature != "" {
+					// 非思考 text part 上的 thoughtSignature（Gemini 3 常挂在
+					// 文本或收尾 part 上）用紧随的仅签名思考块承载，跨族由
+					// 统一签名门控剥离并报诊断，不静默蒸发续话凭据。
+					blocks = append(blocks, ir.Block{Type: ir.BlockThinking, Thinking: &ir.Thinking{
+						Signature: p.ThoughtSignature, SignatureFrom: Name,
+					}})
+				}
+
+			case p.ThoughtSignature != "":
+				// 上游/客户端把 thoughtSignature 单独放在无 text 的 part 上。
+				blocks = append(blocks, ir.Block{Type: ir.BlockThinking, Thinking: &ir.Thinking{
+					Signature: p.ThoughtSignature, SignatureFrom: Name,
+				}})
 
 			case p.hasUnknownContent():
 				blocks = append(blocks, ir.Block{

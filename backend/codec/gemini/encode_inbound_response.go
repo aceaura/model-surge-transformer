@@ -305,7 +305,10 @@ func buildResponseBody(resp *ir.Response) ([]byte, responseBuildInfo, error) {
 			if _, drop := codec.ForeignEventSignature(b.Thinking.Signature, b.Thinking.SignatureFrom, Name); !drop {
 				part.ThoughtSignature = b.Thinking.Signature
 			}
-			if part.Text != "" || part.ThoughtSignature != "" {
+			if part.Text == "" && part.ThoughtSignature != "" &&
+				mergeSigIntoPrevText(&parts, part.ThoughtSignature) {
+				// 已并回紧邻文本 part 自身的 thoughtSignature，与原 part 形状一致。
+			} else if part.Text != "" || part.ThoughtSignature != "" {
 				parts = append(parts, part)
 			}
 		case ir.BlockToolUse:

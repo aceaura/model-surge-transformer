@@ -320,23 +320,24 @@ func (d *streamDecoder) decodeParts(parts []wirePart) ([]ir.Event, error) {
 			}
 
 		case p.Text != "":
-			// 先剥 NUL（清完为空则整 part 跳过，不开块），再按前缀比对
+			// 先剥 NUL（清完为空则不发文增量），再按前缀比对
 			// 把累计式上游重发的全文压成新增后缀。ok=false 表示这帧没有
-			// 净增长（纯重复或回退），吞掉不发空增量。
+			// 净增长（纯重复或回退），吞掉空增量但**不能**连带吞掉签名：
+			// 上游常在收尾帧重发同一段文本、只新带 thoughtSignature。
 			text := d.stripNul(p.Text)
-			if text == "" {
-				continue
+			if text != "" {
+				if delta, ok := d.classifyText(text); ok {
+					out = append(out, d.switchTo(ir.BlockText)...)
+					// 记下文本块索引：随后到达的来源标注（候选级 grounding/citation）
+					// 要挂到这个块上。switchTo 后 d.current 必为文本块（本就开着或刚开）。
+					d.textIndex = d.current.index
+					d.sawText = true
+					out = append(out, ir.Event{Type: ir.EvTextDelta, Index: d.current.index, Text: delta})
+				}
 			}
-			delta, ok := d.classifyText(text)
-			if !ok {
-				continue
+			if p.ThoughtSignature != "" {
+				out = append(out, d.emitTextPartSig(p.ThoughtSignature)...)
 			}
-			out = append(out, d.switchTo(ir.BlockText)...)
-			// 记下文本块索引：随后到达的来源标注（候选级 grounding/citation）
-			// 要挂到这个块上。switchTo 后 d.current 必为文本块（本就开着或刚开）。
-			d.textIndex = d.current.index
-			d.sawText = true
-			out = append(out, ir.Event{Type: ir.EvTextDelta, Index: d.current.index, Text: delta})
 
 		case p.InlineData != nil || p.FileData != nil:
 			// 模型返回的图片本服务不往下游转：IR 的图片块只用于请求方向，
@@ -345,6 +346,10 @@ func (d *streamDecoder) decodeParts(parts []wirePart) ([]ir.Event, error) {
 			// 但要出说明：客户端只看到文字时分不出「模型没画」与
 			// 「画了被我们丢了」，而这两者的下一步动作完全不同。
 			d.notes = append(d.notes, droppedResponseMediaNote(p))
+
+		case p.ThoughtSignature != "":
+			// 无 text 的非 thought 纯签名 part（Gemini 收尾帧常见形态）。
+			out = append(out, d.emitTextPartSig(p.ThoughtSignature)...)
 
 		default:
 			// 未建模的 part 种类（executableCode / codeExecutionResult /
@@ -538,6 +543,21 @@ func hasGeminiLogProbsPayload(raw json.RawMessage) bool {
 		return true // 异形/损坏：保守按存在计，宁报勿漏。
 	}
 	return len(obj.TopCandidates) > 0 || len(obj.ChosenCandidates) > 0 || obj.LogProbabilitySum != nil
+}
+
+// emitTextPartSig 把非思考 part 上的 thoughtSignature 落成一个独立的仅签名
+// 思考块（紧随文本块之后）：聚合器只把 EvSigDelta 收进 BlockThinking，若直接
+// 往开着的文本块发签名事件会被静默丢弃。出站 Gemini 编码时若紧邻文本块会再并回。
+func (d *streamDecoder) emitTextPartSig(sig string) []ir.Event {
+	out := d.switchTo(ir.BlockThinking)
+	// 签名块必须闭合后才能进入后续独立块，或复用给紧邻下一个纯签名事件；
+	// 这里主动关块，避免后续普通 thought 文本被拼进无正文签名块混淆语义。
+	out = append(out,
+		ir.Event{Type: ir.EvSigDelta, Index: d.current.index, Text: sig, SignatureFrom: Name},
+		ir.Event{Type: ir.EvBlockStop, Index: d.current.index},
+	)
+	d.current = nil
+	return out
 }
 
 // switchTo 保证当前开着的块是指定种类：种类变了就先闭合旧块再开新块。
@@ -747,17 +767,25 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 				if strings.ContainsRune(p.Text, 0) {
 					nulParts++
 				}
-				if text == "" {
-					continue
+				if text != "" {
+					if textBlockIdx < 0 {
+						textBlockIdx = len(out.Content)
+					}
+					out.Content = append(out.Content, ir.Block{Type: ir.BlockText, Text: text})
 				}
-				if textBlockIdx < 0 {
-					textBlockIdx = len(out.Content)
+				if p.ThoughtSignature != "" {
+					out.Content = append(out.Content, ir.Block{Type: ir.BlockThinking, Thinking: &ir.Thinking{
+						Signature: p.ThoughtSignature, SignatureFrom: Name,
+					}})
 				}
-				out.Content = append(out.Content, ir.Block{Type: ir.BlockText, Text: text})
 			case p.InlineData != nil || p.FileData != nil:
 				// 与流式同一处置、同一措辞。这个分支此前不存在，媒体 part
 				// 落到 switch 外面被静默跳过——连「丢了」都不在代码里。
 				notes = append(notes, droppedResponseMediaNote(p))
+			case p.ThoughtSignature != "":
+				out.Content = append(out.Content, ir.Block{Type: ir.BlockThinking, Thinking: &ir.Thinking{
+					Signature: p.ThoughtSignature, SignatureFrom: Name,
+				}})
 			default:
 				// 未建模的 part 种类：与流式同一处置，计数+记种类名后报出。
 				if p.hasUnknownContent() {
