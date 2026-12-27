@@ -61,19 +61,48 @@ func (p wirePart) MarshalJSON() ([]byte, error) {
 	return json.Marshal(plain(p))
 }
 
-// knownPartKeys 是 wirePart 已建模的字段名，用于从原始 JSON 里挑出未知键。
+// knownPartKeys 是 wirePart 已建模的字段名（含 protojson 允许的 snake_case 原名），
+// 用于从原始 JSON 里挑出未知键。
 var knownPartKeys = map[string]bool{
 	"text": true, "thought": true, "inlineData": true, "fileData": true,
 	"functionCall": true, "functionResponse": true, "thoughtSignature": true,
+	"inline_data": true, "file_data": true, "function_call": true,
+	"function_response": true, "thought_signature": true,
 }
 
 // UnmarshalJSON 在按已建模字段解码之外，额外扫一遍顶层键挑出未建模的种类。
+// protojson 允许 camelCase 与 snake_case 原名：客户端直接拿官方 types.Content
+// 的 model_dump() 结果发请求时会带 function_call / thought_signature / inline_data
+// 等蛇形 part 键；camelCase 优先，且这些键不算未知内容（不误造 BlockOpaque）。
 func (p *wirePart) UnmarshalJSON(data []byte) error {
 	// 别名类型避免递归调用本方法。
 	type plain wirePart
-	var pl plain
-	if err := json.Unmarshal(data, &pl); err != nil {
+	var aux struct {
+		plain
+		InlineDataSnake       *wireBlob         `json:"inline_data"`
+		FileDataSnake         *wireFileData     `json:"file_data"`
+		FunctionCallSnake     *wireFunctionCall `json:"function_call"`
+		FunctionResponseSnake *wireFunctionResp `json:"function_response"`
+		ThoughtSigSnake       string            `json:"thought_signature"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
+	}
+	pl := aux.plain
+	if pl.InlineData == nil {
+		pl.InlineData = aux.InlineDataSnake
+	}
+	if pl.FileData == nil {
+		pl.FileData = aux.FileDataSnake
+	}
+	if pl.FunctionCall == nil {
+		pl.FunctionCall = aux.FunctionCallSnake
+	}
+	if pl.FunctionResponse == nil {
+		pl.FunctionResponse = aux.FunctionResponseSnake
+	}
+	if pl.ThoughtSignature == "" {
+		pl.ThoughtSignature = aux.ThoughtSigSnake
 	}
 	*p = wirePart(pl)
 	var raw map[string]json.RawMessage
