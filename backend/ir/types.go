@@ -558,10 +558,12 @@ type ToolChoice struct {
 	// functionCallingConfig.allowedFunctionNames）。与 Mode 正交：Mode 说
 	// 要不要必须调，白名单说能调哪些。
 	//
-	// 四个出站都没有这一维的槽位——anthropic 官方 tool_choice 只有
-	// auto/any/tool/none 四个变体，OpenAI 两系只能指名一个工具——但它可以
-	// 被等价实现：把声明的工具列表收窄成白名单与已声明工具的交集，上游看
-	// 不见别的工具就调不到。收窄见 AllowlistNarrow，落地在 codec.ShapeRequest。
+	// 槽位支持因族而异：gemini 有原生 allowedFunctionNames 槽，但官方 proto
+	// 只允许在 ANY/VALIDATED 模式设置（AUTO/NONE 写它会被 400），因此仅 Any
+	// 模式直写原生槽；anthropic 官方 tool_choice 只有 auto/any/tool/none 四个
+	// 变体，OpenAI 两系只能指名一个工具。通用等价实现是把声明的工具列表
+	// 收窄成白名单与已声明工具的交集，上游看不见别的工具就调不到。收窄见
+	// AllowlistNarrow，落地在 codec.ShapeRequest。
 	// 因此这一维通常不产生损耗，只有白名单与已声明工具全无交集时才无从
 	// 收窄，由整形阶段报出。
 	AllowedTools []string `json:"allowed_tools,omitempty"`

@@ -50,7 +50,7 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 		// 但单元素是官方示例的形态，兼容性更稳。
 		w.Tools = []wireTools{{FunctionDeclarations: decls}}
 	}
-	w.ToolConfig = encodeToolConfig(req.ToolChoice)
+	w.ToolConfig = encodeToolConfig(req.ToolChoice, w.Tools)
 
 	cfg := &wireGenerateCfg{
 		Temperature:   req.Temperature,
@@ -377,16 +377,36 @@ func joinText(blocks []ir.Block) string {
 	return b.String()
 }
 
-func encodeToolConfig(tc *ir.ToolChoice) *wireToolConfig {
+func encodeToolConfig(tc *ir.ToolChoice, tools []wireTools) *wireToolConfig {
 	if tc == nil {
 		return nil
 	}
 	cfg := &wireFuncCallCfg{}
 	switch tc.Mode {
 	case ir.ToolChoiceAuto:
+		// Gemini proto 约束：allowedFunctionNames 仅允许出现在 ANY/VALIDATED，
+		// AUTO 绝不能写（否则上游 400）；AUTO 白名单靠收窄后的 tools 表达。
 		cfg.Mode = modeAuto
 	case ir.ToolChoiceAny:
 		cfg.Mode = modeAny
+		// R6-R7：原生 allowedFunctionNames 槽直写，但只能写最终声明里
+		// 仍存活的函数名（AllowedTools 可能含交集外残名，写进原生槽会
+		// 触发上游 undeclared function 400）。交集为空则不写原生槽。
+		if len(tc.AllowedTools) > 0 {
+			declared := map[string]bool{}
+			for _, group := range tools {
+				for _, d := range group.FunctionDeclarations {
+					declared[d.Name] = true
+				}
+			}
+			seen := map[string]bool{}
+			for _, name := range tc.AllowedTools {
+				if declared[name] && !seen[name] {
+					seen[name] = true
+					cfg.AllowedFunctionNames = append(cfg.AllowedFunctionNames, name)
+				}
+			}
+		}
 	case ir.ToolChoiceNone:
 		cfg.Mode = modeNone
 	case ir.ToolChoiceTool:
