@@ -892,18 +892,22 @@ func normalizeServiceTier(s string) string {
 
 func convertUsage(u wireUsage) (ir.Usage, int) {
 	out := ir.Usage{
-		InputTokens: u.PromptTokenCount,
-		// 推理消耗与工具调用消耗都不含在 candidatesTokenCount 里，但计费上
-		// 都属于输出，所以并进输出总量才与账单一致。推理另单记一维
-		// （ReasoningTokens）与 responses 口径对齐；工具调用消耗无对应细分维，
-		// 只并入总量，不新开一维（它是对同批输出 token 的再细分，不过进程边界）。
-		OutputTokens:    u.CandidatesTokenCount + u.ThoughtsTokenCount + u.ToolUsePromptTokenCount,
+		// 官方 toolUsePromptTokenCount 是「工具执行结果回喂模型作为输入」的
+		// token（types.py 原文：results from tool executions, which are provided
+		// back to the model as input），属于输入侧而非模型新生成的输出。
+		// 官方恒等式 totalTokenCount = promptTokenCount + candidatesTokenCount
+		// + toolUsePromptTokenCount + thoughtsTokenCount 也证明它是 prompt 之外的
+		// 独立输入加项；Vercel convert-google-usage 同样把 input 记为
+		// promptTokenCount + toolUsePromptTokenCount。IR 无独立工具输入槽位，
+		// 按设计文档 §20.7.1 方案 A 并入新鲜输入 InputTokens。
+		InputTokens:     u.PromptTokenCount + u.ToolUsePromptTokenCount,
+		OutputTokens:    u.CandidatesTokenCount + u.ThoughtsTokenCount,
 		ReasoningTokens: u.ThoughtsTokenCount,
 		CacheReadTokens: u.CachedContentTokens,
 	}
 	// promptTokenCount 含 cachedContentTokenCount（与 Chat Completions 的
-	// prompt_tokens 同口径），而 IR 的 InputTokens 定义为不含缓存的新鲜输入，
-	// 故减去。上游数字不自洽时钳到 0，不出负数。
+	// prompt_tokens 同口径），减去缓存命中后即不含缓存的输入。上游数字不自洽
+	// 时钳到 0，不出负数。
 	out.InputTokens -= out.CacheReadTokens
 	if out.InputTokens < 0 {
 		out.InputTokens = 0

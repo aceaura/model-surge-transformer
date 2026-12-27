@@ -229,20 +229,40 @@ func encodeFinishReason(reason ir.StopReason) string {
 // 声明的丢弃维不一致。
 func encodeUsageMetadata(u ir.Usage, tier string) *wireUsage {
 	prompt := u.InputTokens + u.CacheReadTokens
-	candOut := u.OutputTokens - u.ReasoningTokens
-	if candOut < 0 {
-		candOut = 0
+	if prompt < 0 {
+		prompt = 0
 	}
-	if prompt == 0 && candOut == 0 && u.CacheReadTokens == 0 &&
-		u.ReasoningTokens == 0 && tier == "" {
+	out := u.OutputTokens
+	if out < 0 {
+		out = 0
+	}
+	thoughts := u.ReasoningTokens
+	if thoughts < 0 {
+		thoughts = 0
+	}
+	// 保证 candidatesTokenCount + thoughtsTokenCount == OutputTokens：
+	// 异族偶发 ReasoningTokens > OutputTokens 时把 thoughts 钳到 out，
+	// 否则旧写法 candOut 归 0 而 thoughts 照写会把输出总量凭空放大。
+	if thoughts > out {
+		thoughts = out
+	}
+	candOut := out - thoughts
+	cached := u.CacheReadTokens
+	if cached < 0 {
+		cached = 0
+	}
+	if prompt == 0 && out == 0 && cached == 0 && tier == "" {
 		return nil
 	}
+	// IR 未单列工具回喂输入槽位：编码回 promptTokenCount（已并入 InputTokens）
+	// 而不写 toolUsePromptTokenCount，官方四项和 totalTokenCount 与 IR 的
+	// InputTokens + CacheReadTokens + OutputTokens 严格相等且往返守恒。
 	return &wireUsage{
 		PromptTokenCount:     int64(prompt),
 		CandidatesTokenCount: int64(candOut),
-		CachedContentTokens:  int64(u.CacheReadTokens),
-		ThoughtsTokenCount:   int64(u.ReasoningTokens),
-		TotalTokenCount:      int64(prompt + u.OutputTokens),
+		CachedContentTokens:  int64(cached),
+		ThoughtsTokenCount:   int64(thoughts),
+		TotalTokenCount:      int64(prompt + out),
 		ServiceTier:          tier,
 	}
 }

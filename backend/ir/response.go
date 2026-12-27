@@ -37,10 +37,12 @@ const (
 
 // Usage 是一次调用的 token 用量。
 //
-// InputTokens 的口径是**不含缓存命中的新鲜输入**：这是四个协议里唯一
-// 无歧义的定义。Anthropic 原生就是这个口径；chat_completions 与 responses
-// 的 prompt_tokens 含缓存，所以解码时要减去、编码回去时要加回。
-// 客户端可见的输入总量恒等于 InputTokens + CacheReadTokens。
+// InputTokens 的口径是**不含缓存命中的新鲜输入**：Anthropic 原生就是这个
+// 口径；chat_completions 与 responses 的 prompt_tokens 含缓存，所以解码时
+// 要减去、编码回去时要加回。Gemini 来源例外包含 toolUsePromptTokenCount
+//（工具执行结果回喂模型的输入 token，IR 无独立槽位，按设计 §20.7.1 方案 A
+// 并入非缓存输入），不含 CacheWriteTokens。
+// 客户端可见的输入总量为 InputTokens + CacheReadTokens（+ CacheWriteTokens）。
 type Usage struct {
 	InputTokens      int64 `json:"input_tokens,omitempty"`
 	OutputTokens     int64 `json:"output_tokens,omitempty"`
