@@ -44,6 +44,9 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 	// 而改名会同步改历史里的调用。放在它之前就是对着一批即将变形或
 	// 消失的调用算 id 长度。
 	shapeToolIDs(req, caps, c)
+	if name == ProtocolResponses {
+		shapeResponsesItemIDs(req, c)
+	}
 	return c.notes()
 }
 

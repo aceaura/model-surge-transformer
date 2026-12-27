@@ -632,7 +632,7 @@ func (e *streamEncoder) openBlock(index int, kind ir.BlockType, block *ir.Block)
 		item.callID = block.ToolUse.ID
 		item.name = block.ToolUse.Name
 		item.toolKind = block.ToolUse.Kind
-		item.itemID = block.ToolUse.ItemID
+		item.itemID = outboundItemID(block.ToolUse.ItemID, block.ToolUse.Kind == ir.ToolCustom)
 		item.caller = block.ToolUse.ResponsesCaller
 		item.namespace = block.ToolUse.ResponsesNamespace
 		item.async = block.ToolUse.ResponsesAsync
@@ -653,7 +653,11 @@ func (e *streamEncoder) openBlock(index int, kind ir.BlockType, block *ir.Block)
 		case ir.BlockThinking:
 			prefix = "rs_"
 		case ir.BlockToolUse:
-			prefix = "fc_"
+			if item.toolKind == ir.ToolCustom {
+				prefix = "ctc_"
+			} else {
+				prefix = "fc_"
+			}
 		}
 		item.itemID = synthLocalID(prefix, e.messageID(), item.outputIndex)
 	}
@@ -1196,9 +1200,14 @@ func EncodeResponse(resp *ir.Response) ([]byte, error) {
 			if b.ToolUse == nil {
 				continue
 			}
-			itemID := b.ToolUse.ItemID
+			customTool := b.ToolUse.Kind == ir.ToolCustom
+			itemID := outboundItemID(b.ToolUse.ItemID, customTool)
 			if itemID == "" {
-				itemID = synthLocalID("fc_", out.ID, len(out.Output))
+				prefix := "fc_"
+				if customTool {
+					prefix = "ctc_"
+				}
+				itemID = synthLocalID(prefix, out.ID, len(out.Output))
 			}
 			callID := b.ToolUse.ID
 			if callID == "" {

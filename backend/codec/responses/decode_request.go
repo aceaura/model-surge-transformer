@@ -40,6 +40,20 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	if err != nil {
 		return nil, badRequest(fmt.Sprintf("input: %v", err))
 	}
+	callItemIDs := map[string]string{}
+	for _, raw := range items {
+		var probe wireItem
+		if err := json.Unmarshal(raw, &probe); err != nil {
+			continue
+		}
+		if (probe.Type == itemFunctionCall || probe.Type == itemCustomToolCall) &&
+			probe.ID != "" && (probe.CallID == "" || isDegenerateCallID(probe.CallID)) {
+			if _, ok := callItemIDs[probe.CallID]; !ok {
+				callItemIDs[probe.CallID] = probe.ID
+			}
+		}
+	}
+	rewroteCallID := false
 	for i, raw := range items {
 		var item wireItem
 		if err := json.Unmarshal(raw, &item); err != nil {
@@ -50,9 +64,26 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 			}
 			return nil, badRequest(fmt.Sprintf("input[%d]: %v", i, err))
 		}
+		switch item.Type {
+		case itemFunctionCall, itemCustomToolCall:
+			newID := resolveToolCallID(item.CallID, item.ID)
+			if newID != item.CallID {
+				rewroteCallID = true
+				item.CallID = newID
+			}
+		case itemFunctionCallOutput, itemCustomToolCallOutput:
+			newID := resolveToolOutputCallID(item.CallID, item.ID, callItemIDs)
+			if newID != item.CallID {
+				rewroteCallID = true
+				item.CallID = newID
+			}
+		}
 		if err := appendItem(out, item, raw); err != nil {
 			return nil, badRequest(fmt.Sprintf("input[%d]: %v", i, err))
 		}
+	}
+	if rewroteCallID {
+		out.DecodeNotes = append(out.DecodeNotes, noteToolCallIDFallback)
 	}
 
 	for _, t := range w.Tools {

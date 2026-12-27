@@ -481,11 +481,15 @@ func (d *streamDecoder) itemAdded(ev wireStreamEvent) ([]ir.Event, error) {
 			return out, nil
 		}
 		idx := d.allocate(key)
+		tid := resolveToolCallID(ev.Item.CallID, ev.Item.ID)
+		if tid != ev.Item.CallID {
+			d.notes = append(d.notes, noteToolCallIDFallback)
+		}
 		out = append(out, ir.Event{
 			Type:  ir.EvBlockStart,
 			Index: idx,
 			Block: &ir.Block{Type: ir.BlockToolUse, ToolUse: &ir.ToolUse{
-				ID:                 ev.Item.CallID,
+				ID:                 tid,
 				Name:               ev.Item.Name,
 				ItemID:             ev.Item.ID,
 				ResponsesCaller:    ev.Item.Caller,
@@ -508,11 +512,15 @@ func (d *streamDecoder) itemAdded(ev wireStreamEvent) ([]ir.Event, error) {
 			return out, nil
 		}
 		idx := d.allocate(key)
+		tid := resolveToolCallID(ev.Item.CallID, ev.Item.ID)
+		if tid != ev.Item.CallID {
+			d.notes = append(d.notes, noteToolCallIDFallback)
+		}
 		out = append(out, ir.Event{
 			Type:  ir.EvBlockStart,
 			Index: idx,
 			Block: &ir.Block{Type: ir.BlockToolUse, ToolUse: &ir.ToolUse{
-				ID:                 ev.Item.CallID,
+				ID:                 tid,
 				Name:               ev.Item.Name,
 				Kind:               ir.ToolCustom,
 				ItemID:             ev.Item.ID,
@@ -1040,6 +1048,7 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	phases := 0
 	itemStatuses := 0
 	mergedSummary := 0
+	callIDRewrites := 0
 	for _, item := range w.Output {
 		// 条目级 status 未完成标记（in_progress/incomplete）没有 IR 槽位，且同族
 		// 编码器把每个条目一律改写成 completed：探测计数、经注记报出，判据与流式
@@ -1064,8 +1073,12 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 			nonURLCites += droppedNonURL
 			out.Content = append(out.Content, blocks...)
 		case itemFunctionCall:
+			tid := resolveToolCallID(item.CallID, item.ID)
+			if tid != item.CallID {
+				callIDRewrites++
+			}
 			out.Content = append(out.Content, ir.Block{Type: ir.BlockToolUse, ToolUse: &ir.ToolUse{
-				ID:                 item.CallID,
+				ID:                 tid,
 				Name:               item.Name,
 				Input:              item.Arguments,
 				ItemID:             item.ID,
@@ -1076,8 +1089,12 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		case itemCustomToolCall:
 			// 自由文本入参原文进 InputText，Input 放 {"input":…} 投影，
 			// 口径与请求侧 appendItem 相同。
+			tid := resolveToolCallID(item.CallID, item.ID)
+			if tid != item.CallID {
+				callIDRewrites++
+			}
 			out.Content = append(out.Content, ir.Block{Type: ir.BlockToolUse, ToolUse: &ir.ToolUse{
-				ID:                 item.CallID,
+				ID:                 tid,
 				Name:               item.Name,
 				Kind:               ir.ToolCustom,
 				InputText:          item.Input,
@@ -1142,6 +1159,9 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	}
 	if mergedSummary > 0 {
 		notes = append(notes, codec.ResponseMergedSummaryNote(mergedSummary))
+	}
+	if callIDRewrites > 0 {
+		notes = append(notes, noteToolCallIDFallback)
 	}
 	return out, notes, nil
 }

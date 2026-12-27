@@ -48,6 +48,12 @@ func shapeToolIDs(req *ir.Request, caps Capabilities, c *noteCollector) {
 			if len(id) <= caps.MaxToolIDLen || renames[id] != "" {
 				continue
 			}
+			if base := stripThoughtSigSuffix(id); base != "" && len(base) <= caps.MaxToolIDLen && !taken[base] {
+				renames[id] = base
+				taken[base] = true
+				c.rewrite("tool call id", "the call id is longer than this protocol accepts")
+				continue
+			}
 			short := uniqueShortID(id, caps.MaxToolIDLen, taken)
 			if short == id {
 				// 重试用尽：保留原 id。发一个可能超限的 id 比发一个
@@ -194,6 +200,37 @@ func applyToolIDRenames(req *ir.Request, renames map[string]string) {
 				if to := renames[b.ToolResult.ToolUseID]; to != "" {
 					b.ToolResult.ToolUseID = to
 				}
+			}
+		}
+	}
+}
+
+// stripThoughtSigSuffix 剥掉 __thought__ 起的思考签名后缀（若有）。
+func stripThoughtSigSuffix(id string) string {
+	idx := strings.Index(id, "__thought__")
+	if idx <= 0 {
+		return ""
+	}
+	return id[:idx]
+}
+
+// shapeResponsesItemIDs 把前缀不符合 OpenAI 条目 id 规则的 ItemID 清空：
+// function_call 的 id 必须以 fc 开头、custom_tool_call 以 ctc 开头，而 id 在
+// 输入条目上可选——置空后编码器省略该键，call_id 配对不受影响。
+func shapeResponsesItemIDs(req *ir.Request, c *noteCollector) {
+	for mi := range req.Messages {
+		for bi := range req.Messages[mi].Content {
+			b := &req.Messages[mi].Content[bi]
+			if b.Type != ir.BlockToolUse || b.ToolUse == nil || b.ToolUse.ItemID == "" {
+				continue
+			}
+			prefix := "fc"
+			if b.ToolUse.Kind == ir.ToolCustom {
+				prefix = "ctc"
+			}
+			if !strings.HasPrefix(b.ToolUse.ItemID, prefix) {
+				b.ToolUse.ItemID = ""
+				c.rewrite("tool item id", "function_call item id must start with fc and custom_tool_call with ctc; omitted non-matching item id while call_id keeps pairing")
 			}
 		}
 	}

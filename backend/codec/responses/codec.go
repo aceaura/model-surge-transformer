@@ -139,6 +139,8 @@ func (outboundCodec) Caps() codec.Capabilities {
 		Tools:       true,
 		// function 工具名限 ^[a-zA-Z0-9_-]{1,64}$。
 		ToolNameCharsetRestricted: true,
+		// call_id 上限 64 字节（Bifrost MaxToolCallIDLength）：超限先剥 __thought__ 签名后缀。
+		MaxToolIDLen: 64,
 		// function_call_output.output 是单个字符串：媒体块会被 joinText
 		// 静默碾掉，模型看不到截图却被要求据此答题。
 		ToolResultTextOnly: true,

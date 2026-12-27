@@ -350,7 +350,7 @@ var streamFixture = map[string]string{
 		`data: {"type":"content_block_stop","index":1}`,
 		``,
 		`event: content_block_start`,
-		`data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"call_9","name":"grep","input":{}}}`,
+		`data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"call_9x","name":"grep","input":{}}}`,
 		``,
 		`event: content_block_delta`,
 		`data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"pattern\":"}}`,
@@ -376,7 +376,7 @@ var streamFixture = map[string]string{
 		``,
 		`data: {"id":"msg_1","object":"chat.completion.chunk","model":"native","choices":[{"index":0,"delta":{"content":"searching"}}]}`,
 		``,
-		`data: {"id":"msg_1","object":"chat.completion.chunk","model":"native","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_9","type":"function","function":{"name":"grep","arguments":"{\"pattern\":"}}]}}]}`,
+		`data: {"id":"msg_1","object":"chat.completion.chunk","model":"native","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_9x","type":"function","function":{"name":"grep","arguments":"{\"pattern\":"}}]}}]}`,
 		``,
 		`data: {"id":"msg_1","object":"chat.completion.chunk","model":"native","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"TODO\"}"}}]}}]}`,
 		``,
@@ -414,7 +414,7 @@ var streamFixture = map[string]string{
 		`data: {"type":"response.output_item.done","output_index":1,"item":{"type":"message","role":"assistant"}}`,
 		``,
 		`event: response.output_item.added`,
-		`data: {"type":"response.output_item.added","output_index":2,"item":{"type":"function_call","call_id":"call_9","name":"grep"}}`,
+		`data: {"type":"response.output_item.added","output_index":2,"item":{"type":"function_call","call_id":"call_9x","name":"grep"}}`,
 		``,
 		`event: response.function_call_arguments.delta`,
 		`data: {"type":"response.function_call_arguments.delta","output_index":2,"delta":"{\"pattern\":"}`,
@@ -423,10 +423,10 @@ var streamFixture = map[string]string{
 		`data: {"type":"response.function_call_arguments.delta","output_index":2,"delta":"\"TODO\"}"}`,
 		``,
 		`event: response.output_item.done`,
-		`data: {"type":"response.output_item.done","output_index":2,"item":{"type":"function_call","call_id":"call_9","name":"grep","arguments":"{\"pattern\":\"TODO\"}"}}`,
+		`data: {"type":"response.output_item.done","output_index":2,"item":{"type":"function_call","call_id":"call_9x","name":"grep","arguments":"{\"pattern\":\"TODO\"}"}}`,
 		``,
 		`event: response.completed`,
-		`data: {"type":"response.completed","response":{"id":"msg_1","model":"native","status":"completed","output":[{"type":"function_call","call_id":"call_9","name":"grep"}],"usage":{"input_tokens":120,"output_tokens":45,"input_tokens_details":{"cached_tokens":30}}}}`,
+		`data: {"type":"response.completed","response":{"id":"msg_1","model":"native","status":"completed","output":[{"type":"function_call","call_id":"call_9x","name":"grep"}],"usage":{"input_tokens":120,"output_tokens":45,"input_tokens_details":{"cached_tokens":30}}}}`,
 		``,
 	}, "\n"),
 
@@ -439,7 +439,7 @@ var streamFixture = map[string]string{
 		``,
 		`data: {"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"search"},{"text":"ing"}]}}]}`,
 		``,
-		`data: {"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"call_9","name":"grep","args":{"pattern":"TODO"}}}]}}],"usageMetadata":{"promptTokenCount":120,"candidatesTokenCount":40,"thoughtsTokenCount":5,"cachedContentTokenCount":30}}`,
+		`data: {"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"call_9x","name":"grep","args":{"pattern":"TODO"}}}]}}],"usageMetadata":{"promptTokenCount":120,"candidatesTokenCount":40,"thoughtsTokenCount":5,"cachedContentTokenCount":30}}`,
 		``,
 		`data: {"candidates":[{"index":0,"finishReason":"STOP"}]}`,
 		``,
@@ -497,7 +497,7 @@ func TestUpstreamStreamsAgreeOnSemantics(t *testing.T) {
 		if use == nil {
 			t.Fatalf("%s: no tool_use block in the aggregate", name)
 		}
-		if use.ID != "call_9" || use.Name != "grep" {
+		if use.ID != "call_9x" || use.Name != "grep" {
 			t.Errorf("%s: tool_use = %+v, want call_9/grep", name, use)
 		}
 		// 入参必须拼成合法 JSON：分片边界处理错了这里就会失败。
@@ -565,7 +565,7 @@ func TestStreamMatrixPreservesFourSemantics(t *testing.T) {
 				if use == nil {
 					t.Fatalf("tool_use lost in translation\n%s", rendered)
 				}
-				if use.ID != "call_9" || use.Name != "grep" {
+				if use.ID != "call_9x" || use.Name != "grep" {
 					t.Errorf("tool_use = %+v, want call_9/grep\n%s", use, rendered)
 				}
 				var args struct{ Pattern string }
@@ -1251,7 +1251,7 @@ var malformedStreams = []struct {
 				`data: {"type":"message_start","message":{"id":"msg_1","model":"native","role":"assistant","usage":{"input_tokens":10}}}`,
 				``,
 				`event: content_block_start`,
-				`data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call_9","name":"grep","input":{"pattern":"TODO"}}}`,
+				`data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call_9x","name":"grep","input":{"pattern":"TODO"}}}`,
 				``,
 				`event: content_block_stop`,
 				`data: {"type":"content_block_stop","index":0}`,
@@ -1264,7 +1264,7 @@ var malformedStreams = []struct {
 				``,
 			}, "\n"),
 			codec.ProtocolChatCompletions: strings.Join([]string{
-				`data: {"id":"msg_1","object":"chat.completion.chunk","model":"native","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_9","type":"function","function":{"name":"grep","arguments":"{\"pattern\":\"TODO\"}"}}]}}]}`,
+				`data: {"id":"msg_1","object":"chat.completion.chunk","model":"native","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_9x","type":"function","function":{"name":"grep","arguments":"{\"pattern\":\"TODO\"}"}}]}}]}`,
 				``,
 				`data: {"id":"msg_1","object":"chat.completion.chunk","model":"native","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
 				``,
@@ -1276,18 +1276,18 @@ var malformedStreams = []struct {
 				`data: {"type":"response.created","response":{"id":"msg_1","model":"native","status":"in_progress"}}`,
 				``,
 				`event: response.output_item.added`,
-				`data: {"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","call_id":"call_9","name":"grep","arguments":"{\"pattern\":\"TODO\"}"}}`,
+				`data: {"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","call_id":"call_9x","name":"grep","arguments":"{\"pattern\":\"TODO\"}"}}`,
 				``,
 				`event: response.output_item.done`,
-				`data: {"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","call_id":"call_9","name":"grep","arguments":"{\"pattern\":\"TODO\"}"}}`,
+				`data: {"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","call_id":"call_9x","name":"grep","arguments":"{\"pattern\":\"TODO\"}"}}`,
 				``,
 				`event: response.completed`,
-				`data: {"type":"response.completed","response":{"id":"msg_1","model":"native","status":"completed","output":[{"type":"function_call","call_id":"call_9","name":"grep"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+				`data: {"type":"response.completed","response":{"id":"msg_1","model":"native","status":"completed","output":[{"type":"function_call","call_id":"call_9x","name":"grep"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
 				``,
 			}, "\n"),
 			// gemini 的函数调用本来就只有这一种形态。
 			codec.ProtocolGemini: strings.Join([]string{
-				`data: {"responseId":"msg_1","modelVersion":"native","candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"call_9","name":"grep","args":{"pattern":"TODO"}}}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5}}`,
+				`data: {"responseId":"msg_1","modelVersion":"native","candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"call_9x","name":"grep","args":{"pattern":"TODO"}}}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5}}`,
 				``,
 				`data: {"candidates":[{"index":0,"finishReason":"STOP"}]}`,
 				``,
@@ -1308,7 +1308,7 @@ var malformedStreams = []struct {
 				``,
 				`data: {"id":"msg_1","object":"chat.completion.chunk","model":"native","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"pattern\":"}}]}}]}`,
 				``,
-				`data: {"id":"msg_1","object":"chat.completion.chunk","model":"native","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_9","type":"function","function":{"name":"grep","arguments":"\"TODO\"}"}}]}}]}`,
+				`data: {"id":"msg_1","object":"chat.completion.chunk","model":"native","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_9x","type":"function","function":{"name":"grep","arguments":"\"TODO\"}"}}]}}]}`,
 				``,
 				`data: {"id":"msg_1","object":"chat.completion.chunk","model":"native","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
 				``,
@@ -1331,7 +1331,7 @@ var malformedStreams = []struct {
 				`data: {"type":"message_start","message":{"id":"msg_1","model":"native","role":"assistant","usage":{"input_tokens":10}}}`,
 				``,
 				`event: content_block_start`,
-				`data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call_9","name":"grep","input":{}}}`,
+				`data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call_9x","name":"grep","input":{}}}`,
 				``,
 				`event: content_block_delta`,
 				`data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"pattern\":"}}`,
@@ -1344,7 +1344,7 @@ var malformedStreams = []struct {
 				``,
 			}, "\n"),
 			codec.ProtocolChatCompletions: strings.Join([]string{
-				`data: {"id":"msg_1","object":"chat.completion.chunk","model":"native","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_9","type":"function","function":{"name":"grep","arguments":"{\"pattern\":"}}]}}]}`,
+				`data: {"id":"msg_1","object":"chat.completion.chunk","model":"native","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_9x","type":"function","function":{"name":"grep","arguments":"{\"pattern\":"}}]}}]}`,
 				``,
 				`data: {"id":"msg_1","object":"chat.completion.chunk","model":"native","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
 				``,
@@ -1356,7 +1356,7 @@ var malformedStreams = []struct {
 				`data: {"type":"response.created","response":{"id":"msg_1","model":"native","status":"in_progress"}}`,
 				``,
 				`event: response.output_item.added`,
-				`data: {"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","call_id":"call_9","name":"grep"}}`,
+				`data: {"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","call_id":"call_9x","name":"grep"}}`,
 				``,
 				`event: response.function_call_arguments.delta`,
 				`data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"pattern\":"}`,
@@ -2552,14 +2552,14 @@ func terminationCases() []terminationCase {
 					`data: {"type":"message_start","message":{"id":"msg_c","model":"native","role":"assistant","usage":{"input_tokens":10}}}`,
 					``,
 					`event: content_block_start`,
-					`data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call_9","name":"grep","input":{}}}`,
+					`data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call_9x","name":"grep","input":{}}}`,
 					``,
 					`event: content_block_delta`,
 					`data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"pattern\":"}}`,
 					``,
 				}, "\n"),
 				codec.ProtocolChatCompletions: strings.Join([]string{
-					`data: {"id":"msg_c","object":"chat.completion.chunk","model":"native","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_9","type":"function","function":{"name":"grep","arguments":"{\"pattern\":"}}]}}]}`,
+					`data: {"id":"msg_c","object":"chat.completion.chunk","model":"native","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_9x","type":"function","function":{"name":"grep","arguments":"{\"pattern\":"}}]}}]}`,
 					``,
 				}, "\n"),
 				codec.ProtocolResponses: strings.Join([]string{
@@ -2567,7 +2567,7 @@ func terminationCases() []terminationCase {
 					`data: {"type":"response.created","response":{"id":"msg_c","model":"native","status":"in_progress"}}`,
 					``,
 					`event: response.output_item.added`,
-					`data: {"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","call_id":"call_9","name":"grep"}}`,
+					`data: {"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","call_id":"call_9x","name":"grep"}}`,
 					``,
 					`event: response.function_call_arguments.delta`,
 					`data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"pattern\":"}`,

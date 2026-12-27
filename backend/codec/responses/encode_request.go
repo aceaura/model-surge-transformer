@@ -211,7 +211,7 @@ func encodeMessage(m ir.Message) ([]wireItem, error) {
 				// JSON 槽位，把 {"input":…} 投影写回去会多包一层。
 				callItems = append(callItems, wireItem{
 					Type:      itemCustomToolCall,
-					ID:        b.ToolUse.ItemID,
+					ID:        outboundItemID(b.ToolUse.ItemID, true),
 					CallID:    b.ToolUse.ID,
 					Name:      b.ToolUse.Name,
 					Input:     b.ToolUse.InputText,
@@ -228,7 +228,7 @@ func encodeMessage(m ir.Message) ([]wireItem, error) {
 			args := ir.ToolArguments(b.ToolUse.Input)
 			callItems = append(callItems, wireItem{
 				Type:      itemFunctionCall,
-				ID:        b.ToolUse.ItemID,
+				ID:        outboundItemID(b.ToolUse.ItemID, false),
 				CallID:    b.ToolUse.ID,
 				Name:      b.ToolUse.Name,
 				Arguments: args,
