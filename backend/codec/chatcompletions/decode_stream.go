@@ -93,7 +93,10 @@ type streamDecoder struct {
 	// 各自发一帧会让下游收到两个 message_delta，Anthropic 客户端不接受。
 	stopReason ir.StopReason
 	usage      *ir.Usage
-	done       bool
+	// usageWire 按字段存在性合并后的上游原始 usage（prompt_tokens 含缓存口径），
+	// 每次合并后重跑 convertUsage 得到 IR 口径 d.usage。
+	usageWire wireUsage
+	done      bool
 }
 
 // toolSlot 是一个正在累积的工具调用。
@@ -195,8 +198,7 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 	out = append(out, d.ensureStarted(chunk)...)
 
 	if chunk.Usage != nil {
-		u := convertUsage(*chunk.Usage)
-		d.usage = &u
+		d.mergeStreamUsage(*chunk.Usage, data)
 	}
 
 	for _, choice := range chunk.Choices {
@@ -989,6 +991,139 @@ func convertUsage(u wireUsage) ir.Usage {
 		out.InputTokens = 0
 	}
 	return out
+}
+
+// mergeStreamUsage 吸收 R8-02 的流式 usage 逐字段存在性合并：
+//
+// 上游常把 usage 拆在多帧给（vLLM/兼容网关前帧给 prompt_tokens、末帧只给
+// completion_tokens 或 completion_tokens_details.reasoning_tokens），若整包替换
+// d.usage，后帧的零值会把先到字段抹成 0。这里在原始 wire 字段层按「键存在且非 null」
+// 覆盖（显式 0 生效、缺席字段保留先到值），再用 convertUsage 重算 InputTokens =
+// prompt_tokens - cacheRead - cacheWrite，避免先扣缓存再合并导致的二次扣减或漏减。
+func (d *streamDecoder) mergeStreamUsage(u wireUsage, data string) {
+	var pres struct {
+		Usage map[string]json.RawMessage `json:"usage"`
+	}
+	_ = json.Unmarshal([]byte(data), &pres)
+	m := pres.Usage
+	w := &d.usageWire
+	// 兜底：极端情况下原始 map 没解出（如 usage 非对象），退化为非零字段合并。
+	if m == nil {
+		if u.PromptTokens != 0 {
+			w.PromptTokens = u.PromptTokens
+		}
+		if u.CompletionTokens != 0 {
+			w.CompletionTokens = u.CompletionTokens
+		}
+		if u.CacheReadInputTokens != 0 {
+			w.CacheReadInputTokens = u.CacheReadInputTokens
+		}
+		if u.PromptCacheHitTokens != 0 {
+			w.PromptCacheHitTokens = u.PromptCacheHitTokens
+		}
+		if u.CacheWriteTokens != 0 {
+			w.CacheWriteTokens = u.CacheWriteTokens
+		}
+		if u.PromptTokensDetails != nil {
+			w.PromptTokensDetails = u.PromptTokensDetails
+		}
+		if u.CompletionTokensDetails != nil {
+			w.CompletionTokensDetails = u.CompletionTokensDetails
+		}
+		out := convertUsage(*w)
+		d.usage = &out
+		return
+	}
+
+	if nonNullUsageField(m, "prompt_tokens") {
+		w.PromptTokens = u.PromptTokens
+	}
+	if nonNullUsageField(m, "completion_tokens") {
+		w.CompletionTokens = u.CompletionTokens
+	}
+	if nonNullUsageField(m, "total_tokens") {
+		w.TotalTokens = u.TotalTokens
+	}
+	if nonNullUsageField(m, "prompt_cache_hit_tokens") {
+		w.PromptCacheHitTokens = u.PromptCacheHitTokens
+	}
+	if nonNullUsageField(m, "cache_read_input_tokens") {
+		w.CacheReadInputTokens = u.CacheReadInputTokens
+	}
+	if nonNullUsageField(m, "cache_write_tokens") {
+		w.CacheWriteTokens = u.CacheWriteTokens
+	}
+	if nonNullUsageField(m, "cache_creation_tokens") {
+		w.CacheCreationTokens = u.CacheCreationTokens
+	}
+	if pdRaw := nonNullUsageRaw(m, "prompt_tokens_details"); pdRaw != nil && u.PromptTokensDetails != nil {
+		var pdMap map[string]json.RawMessage
+		if json.Unmarshal(pdRaw, &pdMap) == nil && pdMap != nil {
+			if w.PromptTokensDetails == nil {
+				w.PromptTokensDetails = &wirePromptDetails{}
+			}
+			pd := u.PromptTokensDetails
+			if nonNullUsageField(pdMap, "cached_tokens") {
+				w.PromptTokensDetails.CachedTokens = pd.CachedTokens
+				// 嵌套官方位显式给 0 时同步清掉兼容别名，防止 convertUsage 的
+				// 别名回落把旧帧的缓存读数复活。
+				w.PromptCacheHitTokens = 0
+				w.CacheReadInputTokens = 0
+			}
+			if nonNullUsageField(pdMap, "audio_tokens") {
+				w.PromptTokensDetails.AudioTokens = pd.AudioTokens
+			}
+			if nonNullUsageField(pdMap, "cache_write_tokens") {
+				w.PromptTokensDetails.CacheWriteTokens = pd.CacheWriteTokens
+				w.CacheWriteTokens = 0
+				w.CacheCreationTokens = 0
+			}
+			if nonNullUsageField(pdMap, "image_tokens") {
+				w.PromptTokensDetails.ImageTokens = pd.ImageTokens
+			}
+			if nonNullUsageField(pdMap, "text_tokens") {
+				w.PromptTokensDetails.TextTokens = pd.TextTokens
+			}
+		}
+	}
+	if cdRaw := nonNullUsageRaw(m, "completion_tokens_details"); cdRaw != nil && u.CompletionTokensDetails != nil {
+		var cdMap map[string]json.RawMessage
+		if json.Unmarshal(cdRaw, &cdMap) == nil && cdMap != nil {
+			if w.CompletionTokensDetails == nil {
+				w.CompletionTokensDetails = &wireCompletionDetails{}
+			}
+			cd := u.CompletionTokensDetails
+			if nonNullUsageField(cdMap, "reasoning_tokens") {
+				w.CompletionTokensDetails.ReasoningTokens = cd.ReasoningTokens
+			}
+			if nonNullUsageField(cdMap, "audio_tokens") {
+				w.CompletionTokensDetails.AudioTokens = cd.AudioTokens
+			}
+			if nonNullUsageField(cdMap, "accepted_prediction_tokens") {
+				w.CompletionTokensDetails.AcceptedPredictionTokens = cd.AcceptedPredictionTokens
+			}
+			if nonNullUsageField(cdMap, "rejected_prediction_tokens") {
+				w.CompletionTokensDetails.RejectedPredictionTokens = cd.RejectedPredictionTokens
+			}
+			if nonNullUsageField(cdMap, "text_tokens") {
+				w.CompletionTokensDetails.TextTokens = cd.TextTokens
+			}
+		}
+	}
+	out := convertUsage(*w)
+	d.usage = &out
+}
+
+func nonNullUsageRaw(m map[string]json.RawMessage, key string) json.RawMessage {
+	v, ok := m[key]
+	if !ok || len(v) == 0 || string(v) == "null" {
+		return nil
+	}
+	return v
+}
+
+func nonNullUsageField(m map[string]json.RawMessage, key string) bool {
+	return nonNullUsageRaw(m, key) != nil
 }
 
 func renderUsage(u ir.Usage) wireUsage {
