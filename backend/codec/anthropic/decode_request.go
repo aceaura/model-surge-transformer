@@ -415,8 +415,12 @@ func decodeBlock(b wireBlock, raw json.RawMessage) (ir.Block, bool, error) {
 		if b.Signature != nil {
 			sig = *b.Signature
 		}
+		thText := ""
+		if b.Thinking != nil {
+			thText = *b.Thinking
+		}
 		out.Thinking = &ir.Thinking{
-			Text:          b.Thinking,
+			Text:          thText,
 			Signature:     sig,
 			SignatureFrom: Name,
 		}

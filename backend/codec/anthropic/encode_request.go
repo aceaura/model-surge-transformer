@@ -378,7 +378,10 @@ func encodeBlock(b ir.Block) (wireBlock, bool, error) {
 			return out, true, nil
 		}
 		out.Type = blockThinking
-		out.Thinking = b.Thinking.Text
+		thText := b.Thinking.Text
+		// thinking 与 signature 在官方 ThinkingBlock / ThinkingBlockParam 中同为必填键：
+		// 签名非空而正文为空的合法思考块也必须写出 "thinking":""，不能随 omitempty 丢键。
+		out.Thinking = &thText
 		// 签名只在同族协议间有效：别家协议的签名发给 Anthropic 会被拒，
 		// 丢掉签名后该块作为纯文本推理仍可被接受。判定与有损诊断共用一处出处。
 		// 无论签名是否为空都写 signature 键（指针非 nil）：官方 ThinkingBlock 与
@@ -394,7 +397,7 @@ func encodeBlock(b ir.Block) (wireBlock, bool, error) {
 		// ——Anthropic 拒收无正文无签名的空思考块，整份请求/响应会因一个空块 400。
 		// 整块跳过，有损诊断报出。
 		// 空正文但签名可写回不是空壳：签名本身就是载荷，扩展思考续话的合法形态。
-		if out.Thinking == "" && sig == "" {
+		if thText == "" && sig == "" {
 			return out, false, nil
 		}
 	case ir.BlockServerToolUse:

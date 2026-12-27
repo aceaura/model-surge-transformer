@@ -138,7 +138,7 @@ type wireBlock struct {
 	// thinking。signature 用指针区分「思考块显式写空串」与「非思考块不写该键」：
 	// 官方 ThinkingBlock / ThinkingBlockParam 均把 signature 列为必填键（空串合法、
 	// 缺键被官方 SDK pydantic 校验拒收），而共享 wireBlock 其余块型不能多写 signature。
-	Thinking  string  `json:"thinking,omitempty"`
+	Thinking  *string `json:"thinking,omitempty"`
 	Signature *string `json:"signature,omitempty"`
 	// redacted_thinking 的载荷，本服务不解析只丢弃。
 	Data string `json:"data,omitempty"`
