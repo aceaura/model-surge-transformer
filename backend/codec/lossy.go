@@ -569,7 +569,11 @@ func describeBlocksLossy(blocks []ir.Block, name string, caps Capabilities, note
 			anthropicURLContainerOK := name == ProtocolAnthropic && b.Media != nil &&
 				b.Media.URL != "" && SniffMediaType(b.Media) == "" &&
 				(b.Type == ir.BlockImage || b.Type == ir.BlockDocument)
-			if (b.Media == nil || b.Media.HasPayload()) && !anthropicURLContainerOK && !caps.AcceptsMedia(SniffMediaType(b.Media)) {
+			geminiFilesURINoMIMEOK := name == ProtocolGemini && b.Media != nil &&
+				b.Media.URL != "" && b.Media.Data == "" &&
+				strings.HasPrefix(b.Media.URL, "https://generativelanguage.googleapis.com/") &&
+				strings.Contains(b.Media.URL, "/files/") && SniffMediaType(b.Media) == ""
+			if (b.Media == nil || b.Media.HasPayload()) && !anthropicURLContainerOK && !geminiFilesURINoMIMEOK && !caps.AcceptsMedia(SniffMediaType(b.Media)) {
 				note(string(b.Type)+" blocks", "unsupported media type, downgraded to text")
 			}
 			// 类型在白名单里（上面那条因此不报），但只带远程 URL、没有内联字节，

@@ -264,6 +264,17 @@ func encodeMessage(m ir.Message, names *toolNameCursor, keepToolID bool) ([]wire
 				continue
 			}
 			media := codec.SniffMediaType(b.Media)
+			// Gemini 开发者 API 对已上传的 /files/ 资源在服务端记录原始 MIME，
+			// fileData.mimeType 非必填（google-genai FileData.mime_type is_required=False）。
+			// 无扩展名、嗅不出 MIME 的 Files API fileData 不能降级成文本占位，
+			// 原样回写 fileUri 并省略 mimeType（与 Bifrost 同形）。
+			if media == "" && geminiFilesURINoMIME(b.Media) {
+				part := wirePart{FileData: &wireFileData{
+					FileURI: b.Media.URL, DisplayName: b.Media.Name}}
+				attachGeminiPartMediaMeta(&part, b.Media)
+				parts = append(parts, part)
+				continue
+			}
 			// 本协议对 mimeType 有白名单且它是必填项：类型不在白名单里
 			// 或压根嗅不出，发出去都会被上游拒收，只能降级为文本。
 			if !supportedMIME(media) {
@@ -424,6 +435,13 @@ func mergeSigIntoPrevText(parts *[]wirePart, sig string) bool {
 // 排查的人会照着诊断去找一个不存在的原因。
 func supportedMIME(media string) bool {
 	return outboundCodec{}.Caps().AcceptsMedia(media)
+}
+
+// geminiFilesURINoMIME 报告该媒体能否以省略 mimeType 的 Gemini Files API fileData 投递。
+func geminiFilesURINoMIME(m *ir.Media) bool {
+	return m != nil && m.URL != "" && m.Data == "" &&
+		strings.HasPrefix(m.URL, "https://generativelanguage.googleapis.com/") &&
+		strings.Contains(m.URL, "/files/") && codec.SniffMediaType(m) == ""
 }
 
 // wrapResponse 把工具结果包成 response 要求的对象形态。
