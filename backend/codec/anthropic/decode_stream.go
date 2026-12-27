@@ -295,7 +295,7 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		// stop_reason:null 的进度帧会把已确认的 stop_reason 洗回 None。
 		// 因此只把携带非空 stop_reason 的终止帧作为 EvMessageDelta 交出，
 		// 中段 usage 帧只更新内部缓存，合并进终止帧统一交付。
-		if ev.Delta == nil || ev.Delta.StopReason == "" {
+		if ev.Delta == nil || ev.Delta.StopReason == "" || d.sawStopReason {
 			return nil, nil
 		}
 		if n := stopReasonDecodeNote(ev.Delta.StopReason); n != "" {
