@@ -72,6 +72,19 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	// 所以按函数名维护一个待配对队列，结果到达时优先按显式 id 对齐，
 	// 否则按 FIFO 弹出同名最早的未应答调用。
 	pendingByName := map[string][]string{}
+	// pendingOwner 记录全部未应答调用 id → 所属函数名。FunctionResponse 显式携带的
+	// id 是匹配主键（Google 官方 FunctionResponse.id 定义），即便 name 写成了另一个
+	// 函数名也不能把结果改写到同名桶队首；只有 id 缺失或不是任何未应答 id 时才回退同名 FIFO。
+	pendingOwner := map[string]string{}
+	removePendingID := func(name, target string) {
+		list := pendingByName[name]
+		for i, v := range list {
+			if v == target {
+				pendingByName[name] = append(list[:i:i], list[i+1:]...)
+				return
+			}
+		}
+	}
 	seq := 0
 
 	for _, c := range w.Contents {
@@ -89,6 +102,7 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 					id = codec.SynthToolID("gemini-in", p.FunctionCall.Name, seq)
 				}
 				pendingByName[p.FunctionCall.Name] = append(pendingByName[p.FunctionCall.Name], id)
+				pendingOwner[id] = p.FunctionCall.Name
 				args := strings.TrimSpace(string(p.FunctionCall.Args))
 				if args == "" || args == "null" {
 					args = "{}"
@@ -106,21 +120,21 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 				q := pendingByName[fr.Name]
 				matched := false
 				if id != "" {
-					for i, pending := range q {
-						if pending == id {
-							pendingByName[fr.Name] = append(q[:i], q[i+1:]...)
-							matched = true
-							break
-						}
+					if realName, ok := pendingOwner[id]; ok {
+						// 显式 id 命中任意函数名下的未应答调用：全局按 id 对齐并摘除。
+						removePendingID(realName, id)
+						delete(pendingOwner, id)
+						matched = true
 					}
 				}
 				if !matched {
 					if len(q) > 0 {
-						// id 缺失，或携带了不在同名待配对队列中的外部/陈旧 id：
+						// id 缺失，或携带了不属于任何未应答调用的外部/陈旧 id：
 						// 按官方 name + sequential order 规则回退配对到队首调用，
 						// 避免 Sanitize 把有效结果与调用双双抹掉。
 						id = q[0]
 						pendingByName[fr.Name] = q[1:]
+						delete(pendingOwner, id)
 					} else if id == "" {
 						// 孤儿结果找不到同名未应答调用：用函数名兜底留痕，
 						// 后续 Sanitize 会按孤儿规则降级为文本，不静默蒸发内容。
