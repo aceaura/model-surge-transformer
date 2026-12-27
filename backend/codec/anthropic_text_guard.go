@@ -78,6 +78,35 @@ func shapeAnthropicMessageTextGuard(req *ir.Request, c *noteCollector) {
 		}
 		shapeAnthropicToolResultInnerContent(&req.Messages[i], c)
 	}
+	shapeAnthropicPrefillTrailingWhitespace(req)
+}
+
+// shapeAnthropicPrefillTrailingWhitespace 修剪末条 assistant 预填最后一个文本块的
+// 尾随 " \n\r\t"。Anthropic 对 assistant prefill 拒收尾随空白（400 "messages:
+// final assistant content cannot end with trailing whitespace"），Bifrost 在
+// chat.go 以 strings.TrimRight(text, " \n\r\t") 修剪同一槽位。调用点位于
+// shapeAnthropicMessageTextGuard 内、纯空白文本块已被清洗之后，因此修剪结果必非空；
+// 不改动末条文本块之后的块、不碰中间轮 assistant 或非 assistant 消息，也不改写调用方切片。
+func shapeAnthropicPrefillTrailingWhitespace(req *ir.Request) {
+	if len(req.Messages) == 0 {
+		return
+	}
+	m := &req.Messages[len(req.Messages)-1]
+	if m.Role != ir.RoleAssistant || len(m.Content) == 0 {
+		return
+	}
+	for j := len(m.Content) - 1; j >= 0; j-- {
+		if m.Content[j].Type != ir.BlockText {
+			continue
+		}
+		trimmed := strings.TrimRight(m.Content[j].Text, " \n\r\t")
+		if trimmed != m.Content[j].Text && trimmed != "" {
+			out := append([]ir.Block(nil), m.Content...)
+			out[j].Text = trimmed
+			m.Content = out
+		}
+		return
+	}
 }
 
 // shapeAnthropicToolResultInnerContent 清洗 tool_result.content 内层块。
