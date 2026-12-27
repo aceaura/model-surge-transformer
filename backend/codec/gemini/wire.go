@@ -1051,6 +1051,8 @@ type wireErrorDetail struct {
 	Type string `json:"@type,omitempty"`
 	// RetryDelay 是 google.protobuf.Duration 的 JSON 串（秒数加 s 后缀），形如 "0.201506475s" 或 "90s"。
 	RetryDelay string `json:"retryDelay,omitempty"`
+	// FieldViolations 是 google.rpc.BadRequest 的字段级违规列表。
+	FieldViolations []wireFieldViolation `json:"fieldViolations,omitempty"`
 }
 
 // retryInfoType 是 google.rpc.RetryInfo 的完整类型 URL。
@@ -1058,6 +1060,9 @@ type wireErrorDetail struct {
 // 全串比对而不是后缀匹配：details 数组里还有 ErrorInfo、QuotaFailure、
 // BadRequest 等成员，宽松匹配会把别人的字段读成到期时刻。
 const retryInfoType = "type.googleapis.com/google.rpc.RetryInfo"
+
+// badRequestDetailType 是 google.rpc.BadRequest 的完整类型 URL。
+const badRequestDetailType = "type.googleapis.com/google.rpc.BadRequest"
 
 type wireErrorEnvelope struct {
 	Error wireError `json:"error"`

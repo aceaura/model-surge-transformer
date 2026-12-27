@@ -1227,6 +1227,9 @@ func DecodeError(status int, header http.Header, body []byte) *ir.Error {
 	} else {
 		out = codec.SalvagedError(status, body, env.Error.Status)
 	}
+	if out != nil && out.Param == "" {
+		out.Param = fieldViolationParam(env.Error.Details)
+	}
 	// 本协议是四个里唯一把到期时刻放在体内的：google.rpc.RetryInfo。
 	// convertError 已把体内 RetryInfo 写进 out.RetryAfter，WithRetryAfter
 	// 再与头里的取更早者（本仓既有契约：头与体取更早）。
@@ -1278,6 +1281,65 @@ func geminiErrorMessage(e *wireError, status int) string {
 	return "upstream error"
 }
 
+// grpcCanonicalHTTP 按 google/rpc/code.proto 的官方 HTTP Mapping 注释把
+// gRPC 规范码（1–16）换算成 (status 串, HTTP 状态码)。
+// google.rpc.Status protojson 只有数值 code/message/details（没有 status
+// 字符串字段），gRPC-Gateway EnumsAsInts 与代理也直接下发裸数值码。
+func grpcCanonicalHTTP(code int) (string, int, bool) {
+	switch code {
+	case 1:
+		return "CANCELLED", 499, true
+	case 2:
+		return "UNKNOWN", 500, true
+	case 3:
+		return "INVALID_ARGUMENT", 400, true
+	case 4:
+		return "DEADLINE_EXCEEDED", 504, true
+	case 5:
+		return "NOT_FOUND", 404, true
+	case 6:
+		return "ALREADY_EXISTS", 409, true
+	case 7:
+		return "PERMISSION_DENIED", 403, true
+	case 8:
+		return "RESOURCE_EXHAUSTED", 429, true
+	case 9:
+		return "FAILED_PRECONDITION", 400, true
+	case 10:
+		return "ABORTED", 409, true
+	case 11:
+		return "OUT_OF_RANGE", 400, true
+	case 12:
+		return "UNIMPLEMENTED", 501, true
+	case 13:
+		return "INTERNAL", 500, true
+	case 14:
+		return "UNAVAILABLE", 503, true
+	case 15:
+		return "DATA_LOSS", 500, true
+	case 16:
+		return "UNAUTHENTICATED", 401, true
+	default:
+		return "", 0, false
+	}
+}
+
+// fieldViolationParam 从 google.rpc.BadRequest 明细里取第一个非空 field，
+// 与 renderErrorBody 把 err.Param 写进 fieldViolations[0].field 的出口对称。
+func fieldViolationParam(details []wireErrorDetail) string {
+	for _, d := range details {
+		if d.Type != badRequestDetailType {
+			continue
+		}
+		for _, fv := range d.FieldViolations {
+			if f := strings.TrimSpace(fv.Field); f != "" {
+				return f
+			}
+		}
+	}
+	return ""
+}
+
 func convertError(status int, e *wireError) *ir.Error {
 	if e == nil {
 		return ir.NewError(codec.KindForStatus(status, ""), status, "", "upstream error without detail")
@@ -1288,9 +1350,22 @@ func convertError(status int, e *wireError) *ir.Error {
 	// 不能当 HTTP StatusCode 外发）。details 里的 RetryInfo 流/非流同取，
 	// 否则流内限流错误帧的 retryDelay 会整段丢失（R8-07）。
 	retryAt := retryInfoAt(e.Details, time.Now())
+	finish := func(err *ir.Error) *ir.Error {
+		err.RetryAfter = retryAt
+		if err.Param == "" {
+			err.Param = fieldViolationParam(e.Details)
+		}
+		return err
+	}
 	if status == 0 || status == http.StatusOK {
 		if e.Code >= 100 {
 			status = e.Code
+		}
+		// 裸 gRPC 规范码（1–16，含 e.CodeStr 为 "8" 这类字符串数值的情形）
+		// 换算成官方 HTTP 映射，既防止 status 留 0/200，也防止裸码泄漏成 StatusCode。
+		grpcName, grpcHTTP, isGRPC := grpcCanonicalHTTP(e.Code)
+		if isGRPC {
+			status = grpcHTTP
 		}
 		// 流内帧优先按 status 串精确归类（CONTEXT_LENGTH_EXCEEDED / CONTENT_FILTER /
 		// DEADLINE_EXCEEDED 不会被数值 HTTP code 的 KindForStatus 粗化成普通 400/504 upstream）。
@@ -1303,9 +1378,19 @@ func convertError(status int, e *wireError) *ir.Error {
 					k = codec.KindForStatus(status, msg)
 				}
 			}
-			err := ir.NewError(k, status, e.Status, msg)
-			err.RetryAfter = retryAt
-			return err
+			return finish(ir.NewError(k, status, e.Status, msg))
+		}
+		if isGRPC {
+			// status 串缺失或无法识别时按规范码的标准名查表归类，
+			// 不再落进 KindFor(0, "", msg) 的 ErrUpstream 兜底。
+			k, ok := codec.KindForCode(grpcName)
+			if !ok {
+				k = codec.KindForStatus(grpcHTTP, msg)
+			}
+			if k == ir.ErrInvalidRequest && codec.IsContextOverflow(msg) {
+				k = ir.ErrContextExceeded
+			}
+			return finish(ir.NewError(k, status, grpcName, msg))
 		}
 	}
 	// OpenAI 兼容网关常把错误条件写进字符串 code（如 rate_limit_exceeded），
@@ -1316,18 +1401,14 @@ func convertError(status int, e *wireError) *ir.Error {
 			if outStatus == 0 || outStatus == http.StatusOK {
 				outStatus = codec.StatusForKind(k)
 			}
-			err := ir.NewError(k, outStatus, e.CodeStr, msg)
-			err.RetryAfter = retryAt
-			return err
+			return finish(ir.NewError(k, outStatus, e.CodeStr, msg))
 		}
 	}
 	// 消息位上可能是被字符串化的下游错误体，取出里面的真消息再归类：
 	// 上下文超限的判定要看消息文本，读到一串转义引号就判不出来了。
 	// 状态串（RESOURCE_EXHAUSTED 之类）是流内错误帧唯一的分类依据：
 	// 那里没有 HTTP 状态码，不看它限流就会被归成目标故障去冷却。
-	err := ir.NewError(codec.KindFor(status, e.Status, msg), status, e.Status, msg)
-	err.RetryAfter = retryAt
-	return err
+	return finish(ir.NewError(codec.KindFor(status, e.Status, msg), status, e.Status, msg))
 }
 
 // normalizeServiceTier 把 gemini 的档位回声归一进 IR 的原值口径。
