@@ -799,6 +799,9 @@ func budgetCache(req *ir.Request, caps Capabilities, c *noteCollector) {
 		// 不支持断点的协议由 DescribeLossy 统一报，避免同一件事报两条。
 		return
 	}
+	if c.name == ProtocolAnthropic {
+		alignTopCacheTTLWithLastBlock(req, c)
+	}
 	// 顶层 cache_control 的自动缓存断点同样占用 4 个断点槽位之一（官方
 	// prompt caching 规则：与块级混用时占 4 槽之一，4 块级已满再叠加会 400）。
 	// 保留顶层糖，从块级断点预算中预扣 1 个槽位。
@@ -819,6 +822,48 @@ func budgetCache(req *ir.Request, caps Capabilities, c *noteCollector) {
 		*marked[i] = ""
 	}
 	c.drop("cache_control", fmt.Sprintf("at most %d cache breakpoints, earliest ones dropped", caps.CacheBreakpoints))
+}
+
+func normCacheTTL(ttl string) string {
+	if ttl == "" {
+		return "5m"
+	}
+	return ttl
+}
+
+// alignTopCacheTTLWithLastBlock 处理官方自动缓存边界规则：顶层 cache_control 的自动
+// 断点落在最后一个可缓存块上，若该块已有同 TTL 显式断点则自动缓存为 no-op；若 TTL 不同
+// 上游直接返回 400。把末块显式断点的 TTL 对齐到顶层 TTL，既不删任何断点又消掉 400。
+func alignTopCacheTTLWithLastBlock(req *ir.Request, c *noteCollector) {
+	if req.TopCacheCtl == "" {
+		return
+	}
+	topTTL := normCacheTTL(req.TopCacheTTL)
+	for mi := len(req.Messages) - 1; mi >= 0; mi-- {
+		blocks := req.Messages[mi].Content
+		for bi := len(blocks) - 1; bi >= 0; bi-- {
+			b := &blocks[bi]
+			switch b.Type {
+			case ir.BlockText:
+				if b.Text == "" {
+					continue
+				}
+			case ir.BlockImage, ir.BlockDocument, ir.BlockToolUse, ir.BlockToolResult:
+			default:
+				// thinking / 不可缓存媒体等不作自动缓存断点目标，按官方规则向前回溯。
+				continue
+			}
+			if b.CacheCtl == "" {
+				return
+			}
+			if normCacheTTL(b.CacheTTL) != topTTL {
+				b.CacheTTL = topTTL
+				c.rewrite("cache_control", fmt.Sprintf(
+					"aligned trailing block cache_control ttl to %s to match the top-level automatic cache_control ttl (mismatched TTLs return HTTP 400; same TTL makes automatic caching a no-op)", topTTL))
+			}
+			return
+		}
+	}
 }
 
 // collectCacheMarks 按出现顺序收集所有带断点的块，返回可写指针。
