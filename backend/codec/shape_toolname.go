@@ -68,6 +68,75 @@ func uniqueRestrictedToolName(base, orig string, seen, reserved map[string]bool)
 	return base
 }
 
+func uniqueToolNameWithLimit(base, orig string, seen, reserved map[string]bool, maxLen int) string {
+	for salt := 0; salt < maxIDCollisionRetries; salt++ {
+		seed := orig
+		if salt > 0 {
+			seed = fmt.Sprintf("%s#%d", orig, salt)
+		}
+		sum := sha256.Sum256([]byte(seed))
+		suffix := "_" + hex.EncodeToString(sum[:])[:toolIDHashLen]
+		prefix := base
+		if len(prefix) > maxLen-len(suffix) {
+			prefix = prefix[:maxLen-len(suffix)]
+		}
+		cand := prefix + suffix
+		if !seen[cand] && !reserved[cand] {
+			return cand
+		}
+	}
+	return base
+}
+
+const geminiToolNameMaxLen = 128
+
+func isGeminiToolNameChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') ||
+		b == '_' || b == '.' || b == ':' || b == '-'
+}
+
+func validGeminiToolName(name string) bool {
+	if name == "" || len(name) > geminiToolNameMaxLen {
+		return false
+	}
+	first := name[0]
+	if !(first == '_' || (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')) {
+		return false
+	}
+	for i := 1; i < len(name); i++ {
+		if !isGeminiToolNameChar(name[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func cleanGeminiToolName(name string) string {
+	var b strings.Builder
+	b.Grow(len(name) + 1)
+	for i := 0; i < len(name); i++ {
+		if isGeminiToolNameChar(name[i]) {
+			b.WriteByte(name[i])
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	out := b.String()
+	if out == "" {
+		out = "_"
+	}
+	first := out[0]
+	if !(first == '_' || (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')) {
+		out = "_" + out
+	}
+	if len(out) <= geminiToolNameMaxLen {
+		return out
+	}
+	sum := sha256.Sum256([]byte(name))
+	suffix := "_" + hex.EncodeToString(sum[:])[:toolIDHashLen]
+	return out[:geminiToolNameMaxLen-len(suffix)] + suffix
+}
+
 // shapeToolNameCharset 把函数工具名收敛到 ^[a-zA-Z0-9_-]{1,64}$（R9-12a）。
 //
 // IR 的 Sanitize 刻意保留 . 供 Gemini 使用，而 Anthropic 与 OpenAI 三家都会
@@ -94,9 +163,13 @@ func shapeToolNameCharset(req *ir.Request, caps Capabilities, c *noteCollector) 
 		origs = append(origs, from)
 	}
 	// 稳定且低噪：一次整形汇总报一条 info，不拆成 N 条近似注记。
+	pattern := "^[a-zA-Z0-9_-]{1,64}$"
+	if caps.ToolNameGeminiPattern && !caps.ToolNameCharsetRestricted {
+		pattern = "^[a-zA-Z_][a-zA-Z0-9_.:-]{0,127}$"
+	}
 	c.rewrite("tool name", fmt.Sprintf(
-		"tool names %s were rewritten to %s to match ^[a-zA-Z0-9_-]{1,64}$ and synced to tool_choice and tool call history",
-		joinQuotedToolNames(origs, renames, false), joinQuotedToolNames(origs, renames, true)))
+		"tool names %s were rewritten to %s to match %s and synced to tool_choice and tool call history",
+		joinQuotedToolNames(origs, renames, false), joinQuotedToolNames(origs, renames, true), pattern))
 }
 
 // ToolNameRewrites 计算目标协议工具名清洗的 (forward, reverse) 映射。
@@ -108,12 +181,21 @@ func shapeToolNameCharset(req *ir.Request, caps Capabilities, c *noteCollector) 
 // 合法原名先全部进 reserved 占位，被改写的 wireName 绝不会撞上任何合法原名，
 // 因此 reverse 还原只会命中真正改过的名字（例如 foo_bar 不会误翻成 foo/bar）。
 func ToolNameRewrites(req *ir.Request, caps Capabilities) (forward, reverse map[string]string) {
-	if req == nil || !caps.ToolNameCharsetRestricted || len(req.Tools) == 0 {
+	if req == nil || len(req.Tools) == 0 || (!caps.ToolNameCharsetRestricted && !caps.ToolNameGeminiPattern) {
 		return nil, nil
+	}
+	geminiMode := caps.ToolNameGeminiPattern && !caps.ToolNameCharsetRestricted
+	validFn := validRestrictedToolName
+	cleanFn := cleanRestrictedToolName
+	maxLen := strictToolNameMaxLen
+	if geminiMode {
+		validFn = validGeminiToolName
+		cleanFn = cleanGeminiToolName
+		maxLen = geminiToolNameMaxLen
 	}
 	reserved := map[string]bool{}
 	for _, t := range req.Tools {
-		if t.ServerType == "" && validRestrictedToolName(t.Name) {
+		if t.ServerType == "" && validFn(t.Name) {
 			reserved[t.Name] = true
 		}
 	}
@@ -124,17 +206,17 @@ func ToolNameRewrites(req *ir.Request, caps Capabilities) (forward, reverse map[
 			continue
 		}
 		orig := t.Name
-		if validRestrictedToolName(orig) {
+		if validFn(orig) {
 			seen[orig] = true
 			continue
 		}
 		if _, done := renames[orig]; done {
 			continue
 		}
-		base := cleanRestrictedToolName(orig)
+		base := cleanFn(orig)
 		name := base
 		if seen[name] || reserved[name] {
-			name = uniqueRestrictedToolName(base, orig, seen, reserved)
+			name = uniqueToolNameWithLimit(base, orig, seen, reserved, maxLen)
 		}
 		seen[name] = true
 		renames[orig] = name

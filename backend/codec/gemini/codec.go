@@ -63,7 +63,8 @@ func (outboundCodec) Caps() codec.Capabilities {
 		Penalties:      true,
 		// functionCall / functionResponse 靠 name 配对，id 是可选字段：
 		// 本服务合成的 id 不写进请求体，交由上游按调用顺序消歧。
-		ToolIDOptional: true,
+		ToolIDOptional:        true,
+		ToolNameGeminiPattern: true,
 		// ThinkingExcludesForcedTools 留零值：无账号、无官方文档，
 		// 推理与强制工具是否互斥**未核实**。零值不等于已确认允许，
 		// 拿到能发请求的账号后要补实测，别把它当成已有结论。

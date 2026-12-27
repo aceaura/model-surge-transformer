@@ -314,6 +314,12 @@ type Capabilities struct {
 	// 收窄前改名并同步 tool_choice、AllowedTools 与历史 tool_use.name。
 	ToolNameCharsetRestricted bool
 
+	// ToolNameGeminiPattern 为真表示函数工具名须满足 Gemini 契约
+	// ^[a-zA-Z_][a-zA-Z0-9_.:-]{0,127}$（首字符字母或下划线，允许点/冒号/连字符，
+	// 最长 128 字节，见 google-genai types.FunctionDeclaration.name）。开启时
+	// ShapeRequest 与 ToolNameRewrites 用同源规则清洗并同步 tool_choice 与历史调用名。
+	ToolNameGeminiPattern bool
+
 	// MaxToolIDLen 是工具调用 id 的字节上限，0 表示不设限。
 	//
 	// 四协议当前全为 0：官方文档都没有明示上限，参考实现里也只有 Mistral
