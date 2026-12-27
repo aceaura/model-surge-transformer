@@ -582,9 +582,30 @@ func candidateCitations(c wireCandidate) []ir.Citation {
 		}
 	}
 	if c.GroundingMetadata != nil {
-		for _, ch := range c.GroundingMetadata.GroundingChunks {
+		citedIdx := map[int]bool{}
+		segText := map[int]string{}
+		for _, s := range c.GroundingMetadata.GroundingSupports {
+			for _, idx := range s.GroundingChunkIndices {
+				if idx >= 0 && idx < len(c.GroundingMetadata.GroundingChunks) {
+					citedIdx[idx] = true
+					if s.Segment != nil && s.Segment.Text != "" {
+						if _, ok := segText[idx]; !ok {
+							segText[idx] = s.Segment.Text
+						}
+					}
+				}
+			}
+		}
+		for i, ch := range c.GroundingMetadata.GroundingChunks {
 			if ch.Web != nil {
-				add(ch.Web.URI, ch.Web.Title, "")
+				if len(c.GroundingMetadata.GroundingSupports) > 0 {
+					if !citedIdx[i] {
+						continue
+					}
+					add(ch.Web.URI, ch.Web.Title, segText[i])
+				} else {
+					add(ch.Web.URI, ch.Web.Title, "")
+				}
 			}
 			if ch.RetrievedContext != nil {
 				add(ch.RetrievedContext.URI, ch.RetrievedContext.Title, ch.RetrievedContext.Text)

@@ -717,12 +717,22 @@ type wireCitationSource struct {
 	License    string `json:"license,omitempty"`
 }
 
-// wireGroundingMetadata 是检索接地元数据。只取 groundingChunks 里带 URI 的
-// 来源（web / retrievedContext）；searchEntryPoint、webSearchQueries、
-// groundingSupports 等是展示/查询/分段侧信息，IR 无对应槽位、也不属于「正文
-// 来源标注」的身份维，不在此保全。
+// wireGroundingMetadata 是检索接地元数据。取 groundingChunks 里带 URI 的
+// 来源（web / retrievedContext），并用 groundingSupports 的 segment.text
+// 补 CitedText、groundingChunkIndices 过滤未被引用的 web 块（不把字节偏移
+// 写入 Start/End）；searchEntryPoint、webSearchQueries 等不在此保全。
 type wireGroundingMetadata struct {
-	GroundingChunks []wireGroundingChunk `json:"groundingChunks,omitempty"`
+	GroundingChunks   []wireGroundingChunk   `json:"groundingChunks,omitempty"`
+	GroundingSupports []wireGroundingSupport `json:"groundingSupports,omitempty"`
+}
+
+type wireGroundingSupport struct {
+	Segment               *wireGroundingSegment `json:"segment,omitempty"`
+	GroundingChunkIndices []int                 `json:"groundingChunkIndices,omitempty"`
+}
+
+type wireGroundingSegment struct {
+	Text string `json:"text,omitempty"`
 }
 
 // wireGroundingChunk 一个接地来源块。web 是网页检索结果，retrievedContext 是
