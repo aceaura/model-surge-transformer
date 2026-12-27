@@ -51,6 +51,7 @@ type streamDecoder struct {
 	// closed 是已闭合块的槽位键。part 级 done 帧可能在块闭合后才到
 	// （迟到的终态帧），那时回补会把内容追加到已定稿的条目上。
 	closed map[string]struct{}
+	closedItemID map[int]string
 	// itemDoneSeen 记录已处理过 response.output_item.done 的 output_index：
 	// response.completed.output 快照只回补从未收到过 item.done 的条目，
 	// 避免对已有 done 的条目重复走一遍终态计数与闭合。
@@ -279,13 +280,18 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		switch ev.Part.Type {
 		case partOutputText, partRefusal:
 			kind := ir.BlockText
+			poi := d.callOutputIndex(ev)
+			pkey := partKey(poi, ev.ContentIndex)
+			if d.lateClosedPart(pkey, poi, ev.ItemID) {
+				return d.start(ev), nil
+			}
 			if ev.Part.Type == partRefusal {
 				// 拒绝正文自成一块：并入文本块会让客户端把拒绝渲染成
 				// 普通回答，只凭终止原因无法区分。
 				d.refused = true
 				kind = ir.BlockRefusal
 			}
-			idx, opened := d.slot(partKey(d.callOutputIndex(ev), ev.ContentIndex), kind)
+			idx, opened := d.slot(pkey, kind)
 			out := d.start(ev)
 			out = append(out, opened...)
 			// part 开启帧可能已带完整文本（非增量实现），带了就当一次 delta 发出。
@@ -305,6 +311,11 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		}
 
 	case evOutputTextDelta, evRefusalDelta:
+		toi := d.callOutputIndex(ev)
+		tkey := partKey(toi, ev.ContentIndex)
+		if d.lateClosedPart(tkey, toi, ev.ItemID) {
+			return d.start(ev), nil
+		}
 		bt := ir.BlockText
 		if kind == evRefusalDelta || ev.Type == evRefusalDelta {
 			// part 开启帧可能整个缺席（上游只发 delta），所以两处都要记。
@@ -312,7 +323,7 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 			d.refused = true
 			bt = ir.BlockRefusal
 		}
-		idx, opened := d.slot(partKey(d.callOutputIndex(ev), ev.ContentIndex), bt)
+		idx, opened := d.slot(tkey, bt)
 		out := append(d.start(ev), opened...)
 		d.accText(idx, ev.Delta)
 		return append(out, ir.Event{Type: ir.EvTextDelta, Index: idx, Text: ev.Delta}), nil
@@ -355,13 +366,17 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		return d.routeToolDelta(ev, ev.Input, true, true), nil
 
 	case evReasoningSummaryText, evReasoningTextDelta:
+		roi := d.callOutputIndex(ev)
+		rkey := reasoningKey(roi)
+		if d.lateClosedPart(rkey, roi, ev.ItemID) {
+			return d.start(ev), nil
+		}
 		// 推理摘要按 summary_index 分段，各段是同一块的续写：
 		// IR 的一个 thinking 块承载全部段落，段间不需要边界。
 		// summary_index>0 的段并进了第一段：正文保留但 part 边界变形，计数报出。
 		if kind == evReasoningSummaryText && ev.SummaryIndex > 0 {
 			d.mergedSummary++
 		}
-		rkey := reasoningKey(d.callOutputIndex(ev))
 		if kind == evReasoningTextDelta {
 			// content 通道增量：本块正文是 reasoning_text 而非摘要，记一次。
 			d.contentChannel[rkey] = struct{}{}
@@ -526,6 +541,12 @@ func (d *streamDecoder) itemDone(ev wireStreamEvent) []ir.Event {
 		d.itemDoneSeen = map[int]bool{}
 	}
 	d.itemDoneSeen[oi] = true
+	if ev.Item != nil && ev.Item.ID != "" {
+		if d.closedItemID == nil {
+			d.closedItemID = map[int]string{}
+		}
+		d.closedItemID[oi] = ev.Item.ID
+	}
 	prefix := fmt.Sprintf("%d:", oi)
 	reasoning := reasoningKey(oi)
 	out := d.start(ev)
@@ -939,6 +960,16 @@ func (d *streamDecoder) TerminalInfo() ir.TerminalInfo {
 		d.terminal.Usage = d.usage
 	}
 	return d.terminal.Clone()
+}
+
+// lateClosedPart 判定增量/part 帧是否落在已闭合的槽位上（同一 item 或身份缺省）。
+// 若上游复用同一 output_index 但携带了不同的非空 item_id，视为新条目放行。
+func (d *streamDecoder) lateClosedPart(key string, oi int, itemID string) bool {
+	if _, closed := d.closed[key]; !closed {
+		return false
+	}
+	closedID := d.closedItemID[oi]
+	return itemID == "" || closedID == "" || itemID == closedID
 }
 
 // slot 取键对应的块索引，首次出现时同时产出 block_start。
