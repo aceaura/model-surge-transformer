@@ -895,15 +895,49 @@ func errorEnvelope(err *ir.Error) (int, wireErrorEnvelope) {
 	}
 	status := err.StatusCode
 	if status < 400 {
+		// HTTP 状态默认走跨协议统一的 StatusForKind（TestKindStatusIsConsistentAcrossInbound
+		// 守卫同 Kind 跨协议一致），上游明确给过 529/502/503 时上面已原样保留；
+		// 过载语义同时由 error.type="overloaded_error" 精确传达。
 		status = codec.StatusForKind(err.Kind)
 	}
 	return status, wireErrorEnvelope{
 		Type:  "error",
-		Error: wireError{Type: errorTypeForKind(err.Kind), Message: err.Message},
+		Error: wireError{Type: anthropicErrorType(err), Message: err.Message},
 	}
 }
 
-// errorTypeForKind 用 Anthropic 的错误类型名，让客户端 SDK 能按自己的
+// anthropicErrorTypes 是官方 anthropic==0.105.2 ErrorType 的 9 值封闭 Literal
+// （types/shared/error_type.py）。只有落在这个集合里的 err.Code 才能直接写进
+// error.type（或原值保真），其余一律按 Kind 映射，绝不把上游内部 code 写进 type。
+var anthropicErrorTypes = map[string]bool{
+	"invalid_request_error": true, "authentication_error": true, "permission_error": true,
+	"not_found_error": true, "rate_limit_error": true, "timeout_error": true,
+	"overloaded_error": true, "api_error": true, "billing_error": true,
+}
+
+// anthropicErrorType 按 §20.6.5 映射 error.type：先保真合法 9 值 err.Code，
+// 再按 Kind / StatusCode / overloaded 特判（修复 overloaded_error 退化为 api_error）。
+func anthropicErrorType(err *ir.Error) string {
+	if anthropicErrorTypes[err.Code] {
+		return err.Code
+	}
+	switch err.Kind {
+	case ir.ErrAuth:
+		if err.StatusCode == 403 {
+			return "permission_error"
+		}
+	case ir.ErrTimeout:
+		return "timeout_error"
+	case ir.ErrUpstream:
+		if err.StatusCode == 529 {
+			return "overloaded_error"
+		}
+		return "api_error"
+	}
+	return errorTypeForKind(err.Kind)
+}
+
+// errorTypeForKind 用 Anthropic 的错误类型名兜底，让客户端 SDK 能按自己的
 // 分类处理，而不是看到一个陌生字符串。
 func errorTypeForKind(kind ir.ErrorKind) string {
 	switch kind {
@@ -915,7 +949,9 @@ func errorTypeForKind(kind ir.ErrorKind) string {
 		return "not_found_error"
 	case ir.ErrRateLimit:
 		return "rate_limit_error"
-	case ir.ErrUpstream, ir.ErrTimeout:
+	case ir.ErrTimeout:
+		return "timeout_error"
+	case ir.ErrUpstream:
 		return "api_error"
 	default:
 		return "api_error"

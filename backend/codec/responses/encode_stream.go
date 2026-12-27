@@ -599,13 +599,12 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 		return nil, nil
 
 	case ir.EvError:
-		// 先把已开的条目标成 incomplete 闭合，再发 error，最后补 response.failed。
-		//
-		// 本协议的失败终态是 response.failed：只发 error 帧客户端会一直等一个
-		// 终态事件。但绝不发 response.completed——那会把失败说成成功。
+		// §20.6.4 单帧终态原则：先闭合已开的条目标 incomplete（合法快照），
+		// 随后只发一条经实例 e.frame() 的 response.failed，不再发独立裸 error
+		// 事件（否则官方 responses.stream() 会先抛 APIError，掩盖 response.failed，
+		// 且双终态帧违背协议），也绝不发 response.completed 伪装成功。
 		out := e.closeAllAsIncomplete()
 		e.errored = true
-		out = append(out, RenderStreamError(ev.Err)...)
 		return append(out, e.failedFrames(ev.Err)...), nil
 
 	default:
@@ -914,7 +913,11 @@ func (e *streamEncoder) failedFrames(err *ir.Error) [][]byte {
 		CreatedAt: e.created,
 	}
 	_, env := errorEnvelope(err)
+	// response.failed 内嵌的是 ResponseError 模型：code 是 21 值封闭 Literal，
+	// 绝不能填 IR Kind（如 "upstream"）；param 有槽位则保留。
 	resp.Error = &env.Error
+	resp.Error.Code = responsesFailedErrorCode(err)
+	resp.Error.Type = ""
 	u := renderUsage(e.usage)
 	resp.Usage = &u
 	frames, frameErr := e.frame(evFailed, wireStreamEvent{Type: evFailed, Response: resp})
@@ -1285,10 +1288,101 @@ func errorEnvelope(err *ir.Error) (int, wireErrorEnvelope) {
 	}
 	return status, wireErrorEnvelope{Error: wireError{
 		Type:    errorTypeForKind(err.Kind),
-		Code:    string(err.Kind),
+		Code:    openErrorCode(err),
 		Message: err.Message,
 		Param:   err.Param,
 	}}
+}
+
+// openErrorCode 是 HTTP 非 2xx 顶层 error.code（开放字符串）的映射：
+// err.Code 非空优先保留，为空时按 Kind 给稳定线协议码（§20.6.5 第三表）。
+// 注意它与 response.failed 内嵌的 21 值封闭 code 严格分开，不可混用。
+func openErrorCode(err *ir.Error) string {
+	if err == nil {
+		return "internal_error"
+	}
+	if err.Code != "" {
+		return err.Code
+	}
+	switch err.Kind {
+	case ir.ErrContextExceeded:
+		return "context_length_exceeded"
+	case ir.ErrContentFilter:
+		return "content_filter"
+	case ir.ErrRateLimit:
+		return "rate_limit_exceeded"
+	case ir.ErrUpstream, ir.ErrTimeout, ir.ErrTransport:
+		return "server_error"
+	case ir.ErrInternal:
+		return "internal_error"
+	case ir.ErrAuth:
+		if err.StatusCode == 401 {
+			return "invalid_api_key"
+		}
+	}
+	return string(err.Kind)
+}
+
+// responsesFailedCodes 是官方 response_error.py ResponseError.code 的
+// 21 值封闭 Literal 集合（openai==3.76.1 model_fields 实测）。
+var responsesFailedCodes = map[string]bool{
+	"server_error": true, "rate_limit_exceeded": true, "invalid_prompt": true,
+	"data_residency_mismatch": true, "bio_policy": true, "misalignment_policy_violation": true,
+	"vector_store_timeout": true, "invalid_image": true, "invalid_image_format": true,
+	"invalid_base64_image": true, "invalid_image_url": true, "image_too_large": true,
+	"image_too_small": true, "image_parse_error": true, "image_content_policy_violation": true,
+	"invalid_image_mode": true, "image_file_too_large": true, "unsupported_image_media_type": true,
+	"empty_image_file": true, "failed_to_download_image": true, "image_file_not_found": true,
+}
+
+// responsesInvalidRequestCodes 是 21 值中 L1 归类为 ErrInvalidRequest 的
+// 细粒度原码（data_residency_mismatch 与图像输入错误码）。
+var responsesInvalidRequestCodes = map[string]bool{
+	"data_residency_mismatch": true, "invalid_image": true, "invalid_image_format": true,
+	"invalid_base64_image": true, "invalid_image_url": true, "image_too_large": true,
+	"image_too_small": true, "image_parse_error": true, "invalid_image_mode": true,
+	"image_file_too_large": true, "unsupported_image_media_type": true,
+	"empty_image_file": true, "failed_to_download_image": true, "image_file_not_found": true,
+}
+
+// responsesFailedErrorCode 按 §20.6.5 21 值表映射 response.failed 内嵌 code。
+// 只有语义与 IR Kind 一致的细粒度原码才原值保留（避免把向量库超时的码挂到
+// 普通模型超时、或把生物策略码挂到非内容过滤错误上造成 L1 误分类），其余按
+// Kind 落默认码：限流→rate_limit_exceeded，鉴权/不存在/上下文/通用非法与通用
+// 内容拦截→invalid_prompt（非重试码，防误触发换号重试风暴），其余→server_error。
+func responsesFailedErrorCode(err *ir.Error) string {
+	if err == nil {
+		return "server_error"
+	}
+	if responsesFailedCodes[err.Code] {
+		switch err.Kind {
+		case ir.ErrInvalidRequest:
+			if responsesInvalidRequestCodes[err.Code] {
+				return err.Code
+			}
+		case ir.ErrContentFilter:
+			if err.Code == "bio_policy" || err.Code == "misalignment_policy_violation" ||
+				err.Code == "image_content_policy_violation" {
+				return err.Code
+			}
+		case ir.ErrTimeout:
+			if err.Code == "vector_store_timeout" {
+				return err.Code
+			}
+		case ir.ErrRateLimit:
+			if err.Code == "rate_limit_exceeded" {
+				return err.Code
+			}
+		}
+	}
+	switch err.Kind {
+	case ir.ErrRateLimit:
+		return "rate_limit_exceeded"
+	case ir.ErrInvalidRequest, ir.ErrContextExceeded, ir.ErrAuth, ir.ErrNotFound, ir.ErrContentFilter:
+		return "invalid_prompt"
+	default:
+		return "server_error"
+	}
 }
 
 func errorTypeForKind(kind ir.ErrorKind) string {

@@ -904,7 +904,7 @@ func errorEnvelope(err *ir.Error) (int, wireErrorEnvelope) {
 	if status < 400 {
 		status = codec.StatusForKind(err.Kind)
 	}
-	code, _ := json.Marshal(string(err.Kind))
+	code, _ := json.Marshal(openChatErrorCode(err))
 	return status, wireErrorEnvelope{Error: wireError{
 		Message: err.Message,
 		Param:   err.Param,
@@ -914,6 +914,34 @@ func errorEnvelope(err *ir.Error) (int, wireErrorEnvelope) {
 }
 
 // errorTypeForKind 用 OpenAI 的错误类型名，让客户端 SDK 能按自己的分类处理。
+// openChatErrorCode 是 Chat error.code（开放字符串）的映射：err.Code 非空
+// 优先保留（如 overloaded_error、context_length_exceeded），为空时给稳定码。
+func openChatErrorCode(err *ir.Error) string {
+	if err == nil {
+		return "internal_error"
+	}
+	if err.Code != "" {
+		return err.Code
+	}
+	switch err.Kind {
+	case ir.ErrContextExceeded:
+		return "context_length_exceeded"
+	case ir.ErrContentFilter:
+		return "content_filter"
+	case ir.ErrRateLimit:
+		return "rate_limit_exceeded"
+	case ir.ErrUpstream, ir.ErrTimeout, ir.ErrTransport:
+		return "server_error"
+	case ir.ErrInternal:
+		return "internal_error"
+	case ir.ErrAuth:
+		if err.StatusCode == 401 {
+			return "invalid_api_key"
+		}
+	}
+	return string(err.Kind)
+}
+
 func errorTypeForKind(kind ir.ErrorKind) string {
 	switch kind {
 	case ir.ErrInvalidRequest, ir.ErrContextExceeded, ir.ErrContentFilter:
