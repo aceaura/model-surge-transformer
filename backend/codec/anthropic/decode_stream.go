@@ -43,8 +43,9 @@ type streamDecoder struct {
 	// 非规范代理会在 content_block_stop 后复用 index（每块都发 index:0），
 	// 直接透传 ev.Index 会让后一块覆盖前一块。nextIR 单调递增保证同一线索
 	// 索引先后承载多个块时 IR 索引互不冲突；正常递增流映射后索引不变。
-	wireToIR map[int]int
-	nextIR   int
+	wireToIR  map[int]int
+	nextIR    int
+	closedWire map[int]bool
 }
 
 func newStreamDecoder() *streamDecoder { return &streamDecoder{} }
@@ -199,6 +200,7 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		irIdx := d.nextIR
 		d.nextIR++
 		d.wireToIR[ev.Index] = irIdx
+		delete(d.closedWire, ev.Index)
 		out := []ir.Event{{Type: ir.EvBlockStart, Index: irIdx, Block: &block}}
 		if initText != "" {
 			out = append(out, ir.Event{Type: ir.EvTextDelta, Index: irIdx, Text: initText})
@@ -221,7 +223,7 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		return out, nil
 
 	case evContentBlockDelta:
-		if ev.Delta == nil {
+		if ev.Delta == nil || d.closedWire[ev.Index] {
 			return nil, nil
 		}
 		irIdx := d.lookupIRIndex(ev.Index)
@@ -268,8 +270,15 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		}
 
 	case evContentBlockStop:
+		if d.closedWire[ev.Index] {
+			return nil, nil
+		}
 		irIdx := d.lookupIRIndex(ev.Index)
 		delete(d.wireToIR, ev.Index)
+		if d.closedWire == nil {
+			d.closedWire = map[int]bool{}
+		}
+		d.closedWire[ev.Index] = true
 		return []ir.Event{{Type: ir.EvBlockStop, Index: irIdx}}, nil
 
 	case evMessageDelta:
