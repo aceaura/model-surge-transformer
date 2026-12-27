@@ -113,3 +113,41 @@ func GeminiRejectsSamplingParams(model string) bool {
 	}
 	return m == "gemini-nano-banana-3"
 }
+
+// GeminiIgnoresSamplingParams 判定通用 Gemini 模型是否会在上游静默忽略
+// temperature / topP / topK（不报错但采样不生效）。
+// 出处：Google Cloud 文档 content-generation-parameters（核对 2026-12-27）
+// “For Gemini 3.6 Flash and later models, custom values for token sampling
+// parameters (temperature, topP, and topK) aren't supported and are ignored if set.”
+// 仅圈定无争议的 Gemini 3.6+ 与 Gemini 4.x 通用模型；TTS / 图像 / Nano Banana 等
+// 专用模型与更早 3.x 型号 fail-open（TTS 由 GeminiRejectsSamplingParams 另行拦截）。
+func GeminiIgnoresSamplingParams(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	for _, prefix := range []string{"google/", "models/"} {
+		m = strings.TrimPrefix(m, prefix)
+	}
+	if !strings.HasPrefix(m, "gemini-") {
+		return false
+	}
+	for _, special := range []string{"tts", "image", "nano-banana", "audio", "live"} {
+		if strings.Contains(m, special) {
+			return false
+		}
+	}
+	if IsGemini4PlusModel(m) {
+		return true
+	}
+	if !strings.HasPrefix(m, "gemini-3.") {
+		return false
+	}
+	rest := m[len("gemini-3."):]
+	i := 0
+	for i < len(rest) && rest[i] >= '0' && rest[i] <= '9' {
+		i++
+	}
+	if i == 0 {
+		return false
+	}
+	minor, err := strconv.Atoi(rest[:i])
+	return err == nil && minor >= 6
+}
