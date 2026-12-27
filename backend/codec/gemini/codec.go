@@ -164,35 +164,41 @@ func (outboundCodec) EncodeRequestLossy(req *ir.Request) ([]byte, []string, erro
 // 返回空串表示这个模型名拼不出一个安全的 URL（见 modelPathSegment），
 // 由调用方把它变成一次可重试的失败：换目标会换 nativeModel。
 func (outboundCodec) Endpoint(baseURL, nativeModel string, stream bool) (string, map[string]string) {
-	seg, err := modelPathSegment(nativeModel)
+	// Gemini API ListModels 返回的模型资源名是 models/gemini-... 形态，
+	// google-genai SDK 同样剥掉这层前缀再拼 URL；只剥精确首段一次，
+	// 其余含斜杠的模型名仍由 modelPathSegment 拒绝。
+	seg, err := modelPathSegment(strings.TrimPrefix(nativeModel, "models/"))
 	if err != nil {
 		return "", nil
 	}
-	base := normalizeBaseURL(baseURL) + "/models/" + seg
-	if stream {
-		return base + ":streamGenerateContent?alt=sse", nil
+	// 必须先解析成 URL 再分别改 Path 与 RawQuery：在整串上 TrimRight/TrimSuffix
+	// 遇到 base_url?key=x 会把 /models/... 拼进 query 值里，路径与方法名全毁；
+	// 查询串也不能盲拼 "?alt=sse"（已有 key 参数时会产生两个 ?）。
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Scheme == "" || u.Host == "" || u.Opaque != "" {
+		return "", nil
 	}
-	return base + ":generateContent", nil
-}
-
-// normalizeBaseURL 去掉尾斜杠，并容忍配置里已经带上 /models 的 base_url。
-//
-// 只削一层：配成 /v1beta/models/models 的人要的就是那个路径，
-// 循环削到没有会把一个可能合法的上游路径改掉。
-func normalizeBaseURL(baseURL string) string {
-	base := strings.TrimRight(baseURL, "/")
-	return strings.TrimSuffix(base, "/models")
+	// /models 后缀只削一层：配成 /v1beta/models/models 的人要的就是那个路径。
+	method := ":generateContent"
+	if stream {
+		method = ":streamGenerateContent"
+	}
+	u.Path = strings.TrimSuffix(strings.TrimRight(u.Path, "/"), "/models") + "/models/" + seg + method
+	u.RawPath = ""
+	u.Fragment = ""
+	q := u.Query()
+	if stream {
+		q.Set("alt", "sse")
+	}
+	u.RawQuery = q.Encode()
+	return u.String(), nil
 }
 
 // modelPathSegment 把模型名变成一个安全的路径段。
 //
-// 转义而不是校验字符集：模型名的合法取值由上游定义，本服务列白名单只会在
-// 上游上新模型时误拒。而 ? # 空格这些字符直接拼进 URL 会被 URL 解析吃掉——
-// 探针实测 `m#x` 让整个 alt=sse 查询串消失，于是上游回整份 JSON 而不是 SSE，
-// 三个同名目标会连挂三次。
-//
-// 但路径分隔语义必须拒绝而不是转义：PathEscape 不编码 . 与 /，
-// 一个含 ../ 的模型名能把请求打到另一个端点上去。
+// 返回校验后的原始模型段（转义交给 url.URL.String 按路径段规则处理）：
+// 模型名的合法取值由上游定义，本服务列字符白名单只会在上游上新模型时误拒。
+// 路径分隔语义必须拒绝而不是转义：斜杠、反斜杠与整段 . / .. 都能改变端点。
 func modelPathSegment(nativeModel string) (string, error) {
 	if nativeModel == "" {
 		return "", fmt.Errorf("empty model name")
@@ -206,7 +212,7 @@ func modelPathSegment(nativeModel string) (string, error) {
 	if nativeModel == "." || nativeModel == ".." {
 		return "", fmt.Errorf("model name is a path traversal segment: %q", nativeModel)
 	}
-	return url.PathEscape(nativeModel), nil
+	return nativeModel, nil
 }
 
 func (outboundCodec) NewStreamDecoder() codec.StreamDecoder { return newStreamDecoder() }
