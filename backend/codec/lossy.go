@@ -1350,6 +1350,9 @@ func describeThinkingModernLossy(req *ir.Request, name string, caps Capabilities
 		if len(t.Mode) > 0 {
 			note("reasoning mode", "the target protocol's reasoning parameter takes only an effort level, reasoning runs in the upstream default mode")
 		}
+		if len(t.Experimental) > 0 {
+			note("reasoning experimental", "the target protocol's reasoning parameter has no experimental persistence field, reasoning experimental options such as persistence deadline are not forwarded")
+		}
 	}
 	if name != ProtocolAnthropic {
 		if caps.Thinking {

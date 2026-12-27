@@ -214,6 +214,9 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 		if string(w.Reasoning.Mode) != "null" {
 			th.Mode = w.Reasoning.Mode
 		}
+		if string(w.Reasoning.Experimental) != "null" {
+			th.Experimental = w.Reasoning.Experimental
+		}
 		out.Thinking = th
 	}
 	if w.User != "" {

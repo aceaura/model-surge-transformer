@@ -127,8 +127,9 @@ type wireReasoning struct {
 	GenerateSummary string `json:"generate_summary,omitempty"`
 	// Context 推理带多少会话上下文（auto/current_turn/all_turns）。
 	// Mode 推理模式（standard/pro）。两者值形态仍在演进，按原文透传不解析。
-	Context json.RawMessage `json:"context,omitempty"`
-	Mode    json.RawMessage `json:"mode,omitempty"`
+	Context      json.RawMessage `json:"context,omitempty"`
+	Mode         json.RawMessage `json:"mode,omitempty"`
+	Experimental json.RawMessage `json:"experimental,omitempty"`
 }
 
 // wireItem 是 input 与 output 数组的元素。各类型共用一个结构体：

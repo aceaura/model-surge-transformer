@@ -682,6 +682,10 @@ type ThinkingConfig struct {
 	// 就会凭空写出一个 context:null。
 	Context json.RawMessage `json:"context,omitempty"`
 	Mode    json.RawMessage `json:"mode,omitempty"`
+	// Experimental 推理实验参数原文（OpenAI Responses reasoning.experimental，
+	// 如 persistent.deadline="24h"）。内部结构仍在演进，按原文收下不解析，
+	// 仅 responses 一族能回写，跨族丢弃并报出。
+	Experimental json.RawMessage `json:"experimental,omitempty"`
 }
 
 // On 判定明确开启。nil 接收者与 nil Enabled 都算「没明确开启」。
