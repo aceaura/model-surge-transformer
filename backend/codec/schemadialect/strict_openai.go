@@ -38,7 +38,9 @@ const (
 //   - $ref 只在存在兄弟键（len>1）时内联本地引用（#/ 开头），兄弟键优先，
 //     带 DFS 环保护防自引用无限展开；
 //   - 剔除值为 null 的 default（与官方一致：strict 下无意义且非 null default 保留）；
-//   - 递归 $defs、definitions、properties、items、anyOf、allOf。
+//   - 递归 $defs、definitions、properties、items、anyOf、allOf；
+//   - oneOf 并入 anyOf（已有 anyOf 时排在既有分支之后），因 OpenAI Structured
+//     Outputs 不支持 oneOf（openai-agents-python strict_schema.py 同规）。
 func StrictOpenAI(raw []byte) (StrictOpenAIResult, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -150,6 +152,19 @@ func strictWalk(obj map[string]any, root map[string]any, depth int, seen map[str
 
 	if items, ok := obj["items"].(map[string]any); ok {
 		obj["items"] = strictWalk(items, root, depth+1, seen, st)
+	}
+	// oneOf 不在 OpenAI Structured Outputs 支持列表内（官方 SDK 只对极窄的
+	// 判别联合特判转 anyOf；openai-agents-python strict_schema.py 统一把
+	// oneOf 并入 anyOf，已有 anyOf 时排在既有分支之后）。先并入 anyOf 再走
+	// 下方 anyOf 递归，保证并入的分支同样完成 strict 归一。
+	if oneOf, ok := obj["oneOf"].([]any); ok {
+		existing, _ := obj["anyOf"].([]any)
+		merged := make([]any, 0, len(existing)+len(oneOf))
+		merged = append(merged, existing...)
+		merged = append(merged, oneOf...)
+		obj["anyOf"] = merged
+		delete(obj, "oneOf")
+		st.changed = true
 	}
 	if anyOf, ok := obj["anyOf"].([]any); ok {
 		for i, v := range anyOf {
