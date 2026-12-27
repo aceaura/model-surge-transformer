@@ -1357,15 +1357,25 @@ func DecodeError(status int, header http.Header, body []byte) *ir.Error {
 	// 解码器记下类型错误后仍会解完其余键——message 写成数字时，解得好的
 	// status 串与 RetryInfo 不能跟着一起丢：前者是归因，后者是退避依据。
 	_ = json.Unmarshal(body, &env)
-	if env.Error.Message == "" && env.Error.Status == "" && len(env.Error.Details) == 0 {
+	if !wireErrorPresent(&env.Error) {
 		// 不是本协议的错误结构：尽力从任意形状里挖消息，挖不到才回落状态码描述。
 		return codec.WithRetryAfter(codec.WithParam(codec.FallbackError(status, body), body), header)
 	}
 	var out *ir.Error
-	if env.Error.Message != "" {
+	if env.Error.Message != "" || ((status == 0 || status == http.StatusOK) &&
+		(env.Error.Code != 0 || env.Error.CodeStr != "" || env.Error.Status != "")) {
 		out = convertError(status, &env.Error)
 	} else {
-		out = codec.SalvagedError(status, body, env.Error.Status)
+		code := env.Error.Status
+		if code == "" {
+			code = env.Error.CodeStr
+		}
+		out = codec.SalvagedError(status, body, code)
+		if out != nil {
+			// 无 message 的 SalvagedError 同样保留体内 RetryInfo.retryDelay，
+			// 交由下方 WithRetryAfter 与响应头取更早者。
+			out.RetryAfter = retryInfoAt(env.Error.Details, time.Now())
+		}
 	}
 	if out != nil && out.Param == "" {
 		out.Param = fieldViolationParam(env.Error.Details)
@@ -1464,6 +1474,21 @@ func grpcCanonicalHTTP(code int) (string, int, bool) {
 	}
 }
 
+// grpcCanonicalByName 把 protojson 规范枚举名（严格大写形式，如 "PERMISSION_DENIED"）
+// 映射到 google/rpc/code.proto 的官方 HTTP 状态；OpenAI 风格小写字符串 code 不走此路。
+func grpcCanonicalByName(name string) (string, int, bool) {
+	if name == "" {
+		return "", 0, false
+	}
+	for code := 1; code <= 16; code++ {
+		n, h, _ := grpcCanonicalHTTP(code)
+		if name == n {
+			return n, h, true
+		}
+	}
+	return "", 0, false
+}
+
 // fieldViolationParam 从 google.rpc.BadRequest 明细里取第一个非空 field，
 // 与 renderErrorBody 把 err.Param 写进 fieldViolations[0].field 的出口对称。
 func fieldViolationParam(details []wireErrorDetail) string {
@@ -1531,6 +1556,19 @@ func convertError(status int, e *wireError) *ir.Error {
 				k = ir.ErrContextExceeded
 			}
 			return finish(ir.NewError(k, status, grpcName, msg))
+		}
+		// protojson 规范枚举串 code（如 "PERMISSION_DENIED"、"UNAVAILABLE"）与数值 gRPC
+		// 规范码同义：走同一官方 HTTP 映射，避免落进 StatusForKind 粗化成 401/500，
+		// 或未收录枚举名留下 StatusCode=0/200 与空 Code。
+		if grpcName, grpcHTTP, ok := grpcCanonicalByName(e.CodeStr); ok {
+			k, kok := codec.KindForCode(grpcName)
+			if !kok {
+				k = codec.KindForStatus(grpcHTTP, msg)
+			}
+			if k == ir.ErrInvalidRequest && codec.IsContextOverflow(msg) {
+				k = ir.ErrContextExceeded
+			}
+			return finish(ir.NewError(k, grpcHTTP, grpcName, msg))
 		}
 	}
 	// OpenAI 兼容网关常把错误条件写进字符串 code（如 rate_limit_exceeded），

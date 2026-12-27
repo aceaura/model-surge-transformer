@@ -655,6 +655,25 @@ type wireResponse struct {
 	Error          *wireError      `json:"error,omitempty"`
 }
 
+// UnmarshalJSON 兼容 protojson 双名：retryDelay/retry_delay、fieldViolations/field_violations，
+// camelCase 非 null 优先；出站 Marshal 仍只写 camelCase tag。
+func (d *wireErrorDetail) UnmarshalJSON(data []byte) error {
+	type alias wireErrorDetail
+	var a alias
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*d = wireErrorDetail(a)
+	if err := applyProtoJSONKey(raw, "retryDelay", "retry_delay", &d.RetryDelay); err != nil {
+		return err
+	}
+	return applyProtoJSONKey(raw, "fieldViolations", "field_violations", &d.FieldViolations)
+}
+
 // protoJSONRawKey 按 protojson 双名规则取值：camelCase 存在且非 null 时优先，
 // 否则回落 proto snake_case（显式 0 视为已设置，不被 snake_case 覆盖）。
 func protoJSONRawKey(m map[string]json.RawMessage, camel, snake string) (json.RawMessage, bool) {
