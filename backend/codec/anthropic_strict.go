@@ -1,0 +1,106 @@
+package codec
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/aceaura/model-surge-transformer/backend/codec/schemadialect"
+	"github.com/aceaura/model-surge-transformer/backend/ir"
+)
+
+// shapeAnthropicStrictSchemas 实现 R7-B2：Anthropic 的 strict 工具 input_schema 与
+// output_config.format.schema 共用一套语法编译器与全请求预算。原样发送未清洗 schema
+// 会触发上游 400（oneOf 不支持、minimum/maxLength 等关键字被拒、additionalProperties
+// 必须为 false、开放 map/循环 $ref/lookaround/超预算整单被拒）。
+//
+// 处置顺序：
+//  1. output_config.format.schema 恒严格，先做语法清洗（不可编译的约束移入 description 并记有损）。
+//  2. strict 工具逐个做可编译性预检：不可编译者剥离 strict（保留原 schema 与完整约束），记有损。
+//  3. 剩余 strict 工具连同 output_config schema 合并计算全请求语法预算；超预算则全部剥离 strict
+//     （保留原 schema），记一条有损说明，绝不因 strict 增强把原本能跑通的请求拖成 400。
+//  4. 只有最终保留 strict:true 的工具才写入清洗后的 schema。
+func shapeAnthropicStrictSchemas(req *ir.Request, c *noteCollector) {
+	// 1) output_config.format.schema
+	var rfMetrics schemadialect.AnthropicGrammarMetrics
+	if rf := req.ResponseFormat; rf != nil && rf.Kind == ir.ResponseFormatSchema && rf.Schema != "" {
+		sr := schemadialect.SanitizeAnthropicSchema([]byte(rf.Schema))
+		rfMetrics = sr.Metrics
+		if sr.Changed {
+			rf.Schema = string(sr.Out)
+		}
+		if sr.Relaxed {
+			c.replaceLoss("response_format schema", "constraints not compiled by Anthropic structured output grammar were relaxed: "+strings.Join(sr.RelaxReasons, "; "))
+		} else if len(sr.RewriteReasons) > 0 {
+			c.rewrite("response_format schema", "schema normalized for Anthropic structured output grammar: "+strings.Join(sr.RewriteReasons, "; "))
+		}
+	}
+
+	type strictCandidate struct {
+		idx int
+		sr  schemadialect.AnthropicSanitizeResult
+	}
+	var candidates []strictCandidate
+	for i := range req.Tools {
+		t := &req.Tools[i]
+		if t.ServerType != "" || t.Strict == nil || !*t.Strict {
+			continue
+		}
+		raw := t.Schema
+		if strings.TrimSpace(raw) == "" {
+			raw = emptyObjectSchema
+		}
+		if reason := schemadialect.AnthropicStrictUnfitReason([]byte(raw)); reason != "" {
+			t.Strict = nil
+			c.put(fmt.Sprintf("dropped strict flag on tool %q (%s cannot compile its schema in strict grammar: %s); tool schema is preserved in full but arguments are no longer guaranteed to validate", t.Name, ProtocolAnthropic, reason))
+			continue
+		}
+		candidates = append(candidates, strictCandidate{idx: i, sr: schemadialect.SanitizeAnthropicSchema([]byte(raw))})
+	}
+	if len(candidates) == 0 {
+		return
+	}
+
+	// 3) 合并预算核算（output_config schema 始终参与语法编译）。
+	toolsN := len(candidates)
+	opt, uni, branches := rfMetrics.Optional, rfMetrics.Union, rfMetrics.Branches
+	for _, cand := range candidates {
+		opt += cand.sr.Metrics.Optional
+		uni += cand.sr.Metrics.Union
+		branches += cand.sr.Metrics.Branches
+	}
+	overTools := toolsN > schemadialect.AnthropicMaxStrictTools
+	overOpt := opt > schemadialect.AnthropicMaxOptionalParams
+	overUni := uni > schemadialect.AnthropicMaxUnionParams
+	overBranch := branches > schemadialect.AnthropicMaxGrammarBranches
+	if overTools || overOpt || overUni || overBranch {
+		names := make([]string, 0, toolsN)
+		for _, cand := range candidates {
+			t := &req.Tools[cand.idx]
+			names = append(names, t.Name)
+			t.Strict = nil
+		}
+		c.put(fmt.Sprintf(
+			"dropped strict flag on %d tool(s) (%s: %s): combined strict tools plus output schema exceeded Anthropic grammar budget (strict tools %d/%d, optional params %d/%d, union params %d/%d, grammar branches %d/%d); tool schemas are preserved in full without strict validation",
+			toolsN, ProtocolAnthropic, strings.Join(names, ", "),
+			toolsN, schemadialect.AnthropicMaxStrictTools,
+			opt, schemadialect.AnthropicMaxOptionalParams,
+			uni, schemadialect.AnthropicMaxUnionParams,
+			branches, schemadialect.AnthropicMaxGrammarBranches,
+		))
+		return
+	}
+
+	// 4) 保留 strict 的工具应用清洗后 schema。
+	for _, cand := range candidates {
+		t := &req.Tools[cand.idx]
+		sr := cand.sr
+		if sr.Changed {
+			t.Schema = string(sr.Out)
+		}
+		if sr.Relaxed {
+			c.replaceLoss("tool schema", fmt.Sprintf("strict tool %q grammar constraints relaxed: %s (constraints moved to description still advise the model)", t.Name, strings.Join(sr.RelaxReasons, "; ")))
+		} else if len(sr.RewriteReasons) > 0 {
+			c.rewrite("tool schema", fmt.Sprintf("strict tool %q schema normalized: %s", t.Name, strings.Join(sr.RewriteReasons, "; ")))
+		}
+	}
+}

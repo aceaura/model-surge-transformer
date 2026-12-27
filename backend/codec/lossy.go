@@ -1094,7 +1094,7 @@ func describeParamsLossy(req *ir.Request, name string, caps Capabilities, note, 
 			if rf.Kind == ir.ResponseFormatSchema {
 				switch {
 				case caps.ResponseSchema:
-					// schema 约束原样送达（含 anthropic 的 output_config.format）。
+					// schema 约束送达（anthropic 的 output_config.format 会按语法口径清洗并另注记）。
 					// 例外：客户端选了 json_schema 却没带 schema 原文（OpenAI 两系会
 					// 解成 Kind=Schema、Schema 空）。没有结构可约束时，能退回纯 JSON
 					// 的目标（chat/responses 写 json_object、gemini 写 responseMimeType）

@@ -34,6 +34,9 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 	ensureNonEmptyMessages(req, c)
 	moveToolResultMedia(req, caps, c)
 	shapeTools(req, caps, c)
+	if name == ProtocolAnthropic {
+		shapeAnthropicStrictSchemas(req, c)
+	}
 	shapeParams(req, caps, c)
 	shapeSystem(req, caps, c)
 	budgetCache(req, caps, c)

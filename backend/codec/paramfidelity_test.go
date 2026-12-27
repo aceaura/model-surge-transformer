@@ -2,6 +2,7 @@ package codec_test
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -412,8 +413,18 @@ func TestChatSchemaSurvivesThroughAnthropic(t *testing.T) {
 	if back.ResponseFormat == nil || back.ResponseFormat.Kind != ir.ResponseFormatSchema {
 		t.Fatalf("往返后约束丢了：%+v", back.ResponseFormat)
 	}
-	if back.ResponseFormat.Schema != schema {
-		t.Errorf("往返后 schema 变了：%q", back.ResponseFormat.Schema)
+	// Anthropic 语法要求对象声明 additionalProperties:false，回解比声明口径多这一键属预期严格化。
+	wantSchema := map[string]any{}
+	gotSchema := map[string]any{}
+	if err := json.Unmarshal([]byte(schema), &wantSchema); err != nil {
+		t.Fatal(err)
+	}
+	wantSchema["additionalProperties"] = false
+	if err := json.Unmarshal([]byte(back.ResponseFormat.Schema), &gotSchema); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(gotSchema, wantSchema) {
+		t.Errorf("往返后 schema 变了：%q (want %v)", back.ResponseFormat.Schema, wantSchema)
 	}
 }
 
