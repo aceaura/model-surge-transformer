@@ -222,6 +222,7 @@ func (t *Transformer) NewBridge(in, out string, req *ir.Request) (*bridge.Stream
 		return nil, &UnknownProtocolError{Name: out, Direction: "outbound"}
 	}
 	s := bridge.New(oc.NewStreamDecoder(), ic.NewStreamEncoder(req))
+	s.SetProtocols(out, in)
 	// 出站协议若清洗了工具名（如 Anthropic 禁点号），响应侧经同一正反映射表
 	// 把上游回的清洗名还原为客户端原名，闭环 R9-12。
 	if req != nil {

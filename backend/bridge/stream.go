@@ -25,6 +25,10 @@ type Stream struct {
 	// toolNameReverse 是出站请求侧工具名清洗（wire→原名）的反表：
 	// 上游回的是清洗后的名字，发给客户端前还原成客户端原名。
 	toolNameReverse map[string]string
+	// notes/notesReady 缓存流末一次性抽取的双侧 lossy 注记。
+	// 底层编码器 Notes() 有抽干副作用（如清空 usage），流中途绝不调用。
+	notes      []string
+	notesReady bool
 }
 
 // SetToolNameReverse 设置工具名 wire→原名 还原表（nil/空表示不还原）。
@@ -54,6 +58,29 @@ func (s *Stream) Health() codec.StreamHealth {
 		ClientProtocol:   s.clientProto,
 		Finished:         s.finished,
 	}
+}
+
+// Notes 返回本流解码侧与编码侧汇总去重后的 lossy 注记（防御性副本）。
+// 仅在流结束（Finish/FinishEvents）后首次调用时抽取底层 StreamNotes：
+// 编码器 Notes() 可能重置内部 usage/标记位，提前调用会破坏收尾帧。
+func (s *Stream) Notes() []string {
+	if s.finished && !s.notesReady {
+		var raw []string
+		if sn, ok := s.dec.(codec.StreamNotes); ok {
+			raw = append(raw, sn.Notes()...)
+		}
+		if sn, ok := s.enc.(codec.StreamNotes); ok {
+			raw = append(raw, sn.Notes()...)
+		}
+		s.notes = codec.DedupeNotes(raw)
+		s.notesReady = true
+	}
+	return append([]string(nil), s.notes...)
+}
+
+// Diagnostics 把流末双侧注记升级为结构化流式诊断（From=上游，To=客户端）。
+func (s *Stream) Diagnostics() []codec.Diagnostic {
+	return codec.DiagnosticsFromNotes(s.Notes(), s.upstreamProto, s.clientProto, codec.StageStream)
 }
 
 // New 建桥。dec/enc 必须是本次 Attempt 独立的实例。
