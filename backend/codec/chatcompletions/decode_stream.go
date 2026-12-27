@@ -169,7 +169,7 @@ func (d *streamDecoder) Feed(event, data string) ([]ir.Event, error) {
 	return out, err
 }
 
-func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
+func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 	data = strings.TrimSpace(data)
 	if data == "" {
 		return nil, nil
@@ -195,6 +195,34 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 	if json.Unmarshal([]byte(data), &env) == nil && chatWireErrorPresent(&env.Error) {
 		d.done = true
 		return d.emitErrorOnce(codec.WithRetryAfter(convertError(0, &env.Error), nil)), nil
+	}
+	// 非标准流内错误帧：SSE event: error 平铺 {message,code,type} 体、或顶层非空字符串
+	// error（官方 openai SDK _streaming.py 对字符串 error 与 event=="error" 都会立即
+	// 抛错）。此前它们被当成无 content 的空 chunk 吞掉，随后 EOF/[DONE] 误报 premature_eof。
+	// 守卫 len(chunk.Choices)==0：携带真实 choices 的数据块绝不当错误帧处理。
+	var rawMap map[string]json.RawMessage
+	_ = json.Unmarshal([]byte(data), &rawMap)
+	rawErr, hasErrKey := rawMap["error"]
+	trimErr := strings.TrimSpace(string(rawErr))
+	errKeyNonEmpty := hasErrKey && trimErr != "" && trimErr != `""` && trimErr != "null" && trimErr != "{}" && trimErr != "0"
+	if (event == "error" || errKeyNonEmpty) && len(chunk.Choices) == 0 {
+		d.done = true
+		// 1) 字符串 error：包装成标准 message 信封走同源分类，保住原始错误文案。
+		var errStr string
+		if hasErrKey && json.Unmarshal(rawErr, &errStr) == nil && strings.TrimSpace(errStr) != "" {
+			synth, _ := json.Marshal(map[string]any{"error": map[string]any{"message": errStr}})
+			return d.emitErrorOnce(DecodeError(0, nil, synth)), nil
+		}
+		// 2) event == "error" 且为平铺 {message, code, type}：包成 {"error": ...} 复用精确分类。
+		if event == "error" && !hasErrKey {
+			if _, hasMsg := rawMap["message"]; hasMsg {
+				if wrapped, err := json.Marshal(map[string]json.RawMessage{"error": json.RawMessage(data)}); err == nil {
+					return d.emitErrorOnce(DecodeError(0, nil, wrapped)), nil
+				}
+			}
+		}
+		// 3) 其他形态走 DecodeError 的 SalvagedError/FallbackError 尽力挖消息归类。
+		return d.emitErrorOnce(DecodeError(0, nil, []byte(data))), nil
 	}
 
 	if chunk.ServiceTier != "" {
