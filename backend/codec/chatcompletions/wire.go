@@ -365,9 +365,13 @@ type wireChoice struct {
 }
 
 type wireUsage struct {
-	PromptTokens     int64 `json:"prompt_tokens,omitempty"`
-	CompletionTokens int64 `json:"completion_tokens,omitempty"`
-	TotalTokens      int64 `json:"total_tokens,omitempty"`
+	// prompt_tokens / completion_tokens / total_tokens 在官方 CompletionUsage 中
+	// 均必填（0 合法、缺键被 SDK 校验拒收），非流式与流式 chunk 的 usage 同模型。
+	// 安全拦截等场景输出 token 为 0，带 omitempty 会把 completion_tokens 吞掉，
+	// 让官方 ChatCompletion.model_validate 报 Field required。
+	PromptTokens     int64 `json:"prompt_tokens"`
+	CompletionTokens int64 `json:"completion_tokens"`
+	TotalTokens      int64 `json:"total_tokens"`
 	// PromptTokensDetails 是 OpenAI 报缓存命中的位置。
 	PromptTokensDetails *wirePromptDetails `json:"prompt_tokens_details,omitempty"`
 	// PromptCacheHitTokens 是 DeepSeek 的写法，与上面同义，取其一即可。
