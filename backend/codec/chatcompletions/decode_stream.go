@@ -562,6 +562,11 @@ const noteToolSlotRemap = "rewrote tool call slot position (remapped a reused or
 // announce 发出块开启帧并把缓冲的入参一次性放出。
 // id 到这一刻仍缺失就合成一个：另外三个协议都要靠它把结果回指到调用。
 func (d *streamDecoder) announce(slot *toolSlot) []ir.Event {
+	// 幂等守卫：同一 id 跨 index 合并后 toolSlots 会有多个键指向同一未宣告指针，
+	// 收尾批量宣告必须保证每个槽最多发一次 block_start，不抹掉已缓冲入参。
+	if slot.announced {
+		return nil
+	}
 	if slot.id == "" {
 		slot.id = d.synthCallID(slot.name)
 	}
@@ -638,8 +643,10 @@ func (d *streamDecoder) closeAll() []ir.Event {
 // 而上游其实已经决定调用工具了。
 func (d *streamDecoder) announcePending() []ir.Event {
 	pending := make([]*toolSlot, 0, len(d.toolSlots))
+	seen := make(map[*toolSlot]bool, len(d.toolSlots))
 	for _, slot := range d.toolSlots {
-		if !slot.announced {
+		if !slot.announced && !seen[slot] {
+			seen[slot] = true
 			pending = append(pending, slot)
 		}
 	}
