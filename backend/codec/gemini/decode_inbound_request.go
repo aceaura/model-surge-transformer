@@ -590,6 +590,22 @@ func lowerGeminiSchemaNode(m map[string]any) {
 			default:
 				if arr, ok := m["anyOf"].([]any); ok {
 					m["anyOf"] = append(arr, map[string]any{"type": "null"})
+				} else {
+					// $ref / properties / items 等未写显式 type 的节点：nullable:true
+					// 不能随删除键一起静默丢失。把当前全部约束收进首个分支，
+					// 追加 {"type":"null"} 分支组成标准 JSON Schema anyOf；后续步骤 6
+					// 会沿 anyOf 递归完成子 schema 小写化与关键字归一。出站 Gemini
+					// dialect 会把「单非空分支 + null 分支」还原为原字段 + nullable:true。
+					branch := make(map[string]any, len(m))
+					for k, v := range m {
+						if k != "anyOf" {
+							branch[k] = v
+						}
+					}
+					for k := range m {
+						delete(m, k)
+					}
+					m["anyOf"] = []any{branch, map[string]any{"type": "null"}}
 				}
 			}
 		}
