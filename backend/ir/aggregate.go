@@ -135,7 +135,7 @@ func (a *Aggregator) Add(ev Event) {
 			a.resp.ClientMetadata = ev.Metadata
 		}
 		if ev.Usage != nil {
-			a.mergeUsage(*ev.Usage)
+			a.mergeUsage(*ev.Usage, ev.DeltaPromptUsageMask)
 		}
 	case EvBlockStart:
 		b := Block{Type: BlockText}
@@ -258,7 +258,7 @@ func (a *Aggregator) Add(ev Event) {
 			a.resp.ClientMetadata = ev.Metadata
 		}
 		if ev.Usage != nil {
-			a.mergeUsage(*ev.Usage)
+			a.mergeUsage(*ev.Usage, ev.DeltaPromptUsageMask)
 		}
 	}
 }
@@ -349,7 +349,10 @@ func (a *Aggregator) materialize() {
 	}
 }
 
-func (a *Aggregator) mergeUsage(u Usage) { MergeUsage(&a.resp.Usage, u) }
+func (a *Aggregator) mergeUsage(u Usage, mask uint8) {
+	MergeUsage(&a.resp.Usage, u)
+	MergeDeltaPromptUsage(&a.resp.Usage, u, mask)
+}
 
 // mergeServiceTier 用「非空覆盖」，与 usage 的输入输出维度同口径：
 // 后到的那份更完整，而缺了这一维的帧不该把已收到的值清零。

@@ -181,6 +181,25 @@ func MergeUsage(into *Usage, u Usage) {
 	}
 }
 
+// MergeDeltaPromptUsage 把上游 Anthropic message_delta 显式携带（非 null）的
+// 提示侧计数按官方聚合器语义直接覆盖到 dst：出现即覆盖（含 0），未出现（mask=0）
+// 保持 MergeUsage 的非零/max 合并结果。官方 SDK 与 Bifrost 均以 presence 为准，
+// 因此只应作用于带 DeltaPromptUsageMask 的合并之后。
+func MergeDeltaPromptUsage(dst *Usage, u Usage, mask uint8) {
+	if dst == nil {
+		return
+	}
+	if mask&PromptDeltaInputTokens != 0 {
+		dst.InputTokens = u.InputTokens
+	}
+	if mask&PromptDeltaCacheRead != 0 {
+		dst.CacheReadTokens = u.CacheReadTokens
+	}
+	if mask&PromptDeltaCacheWrite != 0 {
+		dst.CacheWriteTokens = u.CacheWriteTokens
+	}
+}
+
 // StopDetails 拒绝停止的结构化分类（仅 anthropic：message_delta 与非流式
 // 响应的 stop_details，type 恒 "refusal"）。其余协议无槽位，跨族出站
 // 不投影也不注记——分类文本官方注明不稳定，价值止于同族回显。

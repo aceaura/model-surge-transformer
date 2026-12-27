@@ -331,6 +331,7 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 		// 不在这里收下就永远丢了。
 		if ev.Usage != nil {
 			ir.MergeUsage(&e.usage, *ev.Usage)
+			ir.MergeDeltaPromptUsage(&e.usage, *ev.Usage, ev.DeltaPromptUsageMask)
 			if ev.Usage.CacheWriteDetailsKnown {
 				e.droppedCacheDetails = true
 			}
@@ -592,6 +593,7 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 		}
 		if ev.Usage != nil {
 			ir.MergeUsage(&e.usage, *ev.Usage)
+			ir.MergeDeltaPromptUsage(&e.usage, *ev.Usage, ev.DeltaPromptUsageMask)
 			if ev.Usage.CacheWriteDetailsKnown {
 				e.droppedCacheDetails = true
 			}

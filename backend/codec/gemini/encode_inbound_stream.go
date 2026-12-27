@@ -296,6 +296,7 @@ func (e *inboundStreamEncoder) encodeEvent(ev ir.Event) ([][]byte, error) {
 func (e *inboundStreamEncoder) mergeMetaEvents(ev ir.Event) {
 	if ev.Usage != nil {
 		ir.MergeUsage(&e.usage, *ev.Usage)
+		ir.MergeDeltaPromptUsage(&e.usage, *ev.Usage, ev.DeltaPromptUsageMask)
 	}
 	if ev.ServiceTier != "" {
 		e.serviceTier = ev.ServiceTier
