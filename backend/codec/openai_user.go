@@ -2,6 +2,7 @@ package codec
 
 import (
 	"fmt"
+	"sort"
 
 	"github.com/aceaura/model-surge-transformer/backend/ir"
 )
@@ -10,6 +11,54 @@ import (
 // MaxUserFieldLength = 64：OpenAI Chat Completions 与 Responses 拒绝长度超过
 // 64 的 user 字段（400），Bifrost SanitizeUserField 超限直接置 nil 省略。
 const OpenAIMaxUserFieldLength = 64
+
+// OpenAI Chat Completions 与 Responses 的 metadata 官方上限：至多 16 对，
+// 键长 1..64、值长不超过 512（OpenAI Python SDK chat/completion_create_params.go
+// 与 responses/response_create_params.go metadata docstring）。超限上游返回 400。
+const (
+	OpenAIMaxMetadataEntries     = 16
+	OpenAIMaxMetadataKeyLength   = 64
+	OpenAIMaxMetadataValueLength = 512
+)
+
+// SanitizeOpenAIMetadata 丢弃非法键（空或超 64 字节）与超 512 字节的值，再按
+// 键排序确定性截取前 16 对。不改动入参 map；全被丢弃或入参为空时返回 nil 走
+// omitempty 省略。编码器直接调用以保证 EncodeRequest 与 EncodeRequestLossy
+// 出站字节一致，整形注记经同一函数判断丢弃条数。
+func SanitizeOpenAIMetadata(m map[string]string) map[string]string {
+	if len(m) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(m))
+	for k, v := range m {
+		if len(k) == 0 || len(k) > OpenAIMaxMetadataKeyLength || len(v) > OpenAIMaxMetadataValueLength {
+			continue
+		}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	if len(keys) > OpenAIMaxMetadataEntries {
+		keys = keys[:OpenAIMaxMetadataEntries]
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(keys))
+	for _, k := range keys {
+		out[k] = m[k]
+	}
+	return out
+}
+
+func shapeOpenAIMetadataBound(req *ir.Request, c *noteCollector) {
+	if len(req.ClientMetadata) == 0 {
+		return
+	}
+	if kept := len(SanitizeOpenAIMetadata(req.ClientMetadata)); kept != len(req.ClientMetadata) {
+		c.drop("metadata", fmt.Sprintf("OpenAI accepts at most %d metadata pairs with keys of 1-%d characters and values up to %d characters; omitted %d invalid or excess pair(s)",
+			OpenAIMaxMetadataEntries, OpenAIMaxMetadataKeyLength, OpenAIMaxMetadataValueLength, len(req.ClientMetadata)-kept))
+	}
+}
 
 // SanitizeOpenAIUserField 镜像 Bifrost SanitizeUserField：超过 64 字节返回空串
 // （出站 omitempty 省略），不截断成前缀以免把哈希/追踪 id 改成指向另一个端用户的

@@ -61,6 +61,7 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 	if name == ProtocolChatCompletions {
 		shapeChatMaxCompletionKey(req, c)
 		shapeOpenAIUserFieldBound(req, c)
+		shapeOpenAIMetadataBound(req, c)
 	}
 	if name == ProtocolGemini {
 		shapeGeminiAssistantPrefillGate(req, c)
@@ -78,6 +79,7 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 		shapeOpenAIReasoningContext(req, c)
 		shapeOpenAIReasoningSummary(req, c)
 		shapeOpenAIUserFieldBound(req, c)
+		shapeOpenAIMetadataBound(req, c)
 	}
 	shapeParams(req, caps, c)
 	shapeSystem(req, caps, c)

@@ -78,7 +78,7 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 	if req.IncludeObfuscation != nil {
 		w.StreamOptions = &wireStreamOptions{IncludeObfuscation: req.IncludeObfuscation}
 	}
-	w.Metadata = req.ClientMetadata
+	w.Metadata = codec.SanitizeOpenAIMetadata(req.ClientMetadata)
 	// 本族值集是 chat 的超集：只有 anthropic 方言 standard_only 需要翻译。
 	if tier, ok := codec.MapServiceTier(req.ServiceTier, Name); ok {
 		w.ServiceTier = tier

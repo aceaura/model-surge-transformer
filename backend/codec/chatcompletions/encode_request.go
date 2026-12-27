@@ -157,7 +157,7 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 	}
 	// metadata 同族回吐：客户端的关联数据通道，随响应回显。user_id 同时
 	// 落 user 字段（顶层字段是滥用追踪的官方槽位）。
-	w.Metadata = req.ClientMetadata
+	w.Metadata = codec.SanitizeOpenAIMetadata(req.ClientMetadata)
 	if id := req.Metadata["user_id"]; id != "" {
 		w.User = codec.SanitizeOpenAIUserField(id)
 	}
