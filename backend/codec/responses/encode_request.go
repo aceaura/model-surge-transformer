@@ -486,9 +486,10 @@ func encodeText(rf *ir.ResponseFormat, verbosity string) *wireText {
 	switch {
 	case rf == nil:
 	case rf.Kind == ir.ResponseFormatSchema && rf.Schema != "":
+		name, _ := codec.SanitizeOpenAIJSONSchemaName(rf.Name)
 		out.Format = &wireTextFormat{
 			Type:        "json_schema",
-			Name:        rf.Name,
+			Name:        name,
 			Description: rf.Description,
 			Schema:      json.RawMessage(rf.Schema),
 			Strict:      rf.Strict,

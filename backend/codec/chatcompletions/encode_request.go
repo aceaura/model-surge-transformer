@@ -475,10 +475,11 @@ func encodeResponseFormat(rf *ir.ResponseFormat) *wireResponseFormat {
 		return nil
 	}
 	if rf.Kind == ir.ResponseFormatSchema && rf.Schema != "" {
+		name, _ := codec.SanitizeOpenAIJSONSchemaName(rf.Name)
 		return &wireResponseFormat{
 			Type: "json_schema",
 			JSONSchema: &wireJSONSchema{
-				Name:        rf.Name,
+				Name:        name,
 				Description: rf.Description,
 				Schema:      json.RawMessage(rf.Schema),
 				Strict:      rf.Strict,

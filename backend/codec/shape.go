@@ -37,6 +37,9 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 	if name == ProtocolAnthropic {
 		shapeAnthropicStrictSchemas(req, c)
 	}
+	if name == ProtocolChatCompletions || name == ProtocolResponses {
+		shapeOpenAIJSONSchemaName(req, c)
+	}
 	shapeParams(req, caps, c)
 	shapeSystem(req, caps, c)
 	budgetCache(req, caps, c)
@@ -143,6 +146,33 @@ func (c *noteCollector) rewrite(field, why string) {
 // 由 noteVerb 映射为 ActionRewritten + SeverityLoss（F-05b，区别于无损 rewrite）。
 func (c *noteCollector) replaceLoss(field, why string) {
 	c.put(fmt.Sprintf("replaced %s: %s", field, why))
+}
+
+// fill 记录补齐上游必填缺省字段（filled in 前缀由 noteVerb 归为无损 info）。
+func (c *noteCollector) fill(field, why string) {
+	c.put(fmt.Sprintf("filled in %s (%s requires it: %s)", field, c.name, why))
+}
+
+// shapeOpenAIJSONSchemaName 在出站 OpenAI 两系前保证 json_schema.name 满足
+// ^[A-Za-z0-9_-]{1,64}$：Anthropic output_config.format 与 Gemini responseSchema
+// 入站都没有 schema 名，缺名会被 omitempty 省略触发上游 400。name 只是缓存/标签
+// 标识，不参与模型结构约束本身，清洗与补默认均判无损。
+func shapeOpenAIJSONSchemaName(req *ir.Request, c *noteCollector) {
+	rf := req.ResponseFormat
+	if rf == nil || rf.Kind != ir.ResponseFormatSchema || rf.Schema == "" {
+		return
+	}
+	orig := rf.Name
+	clean, changed := SanitizeOpenAIJSONSchemaName(orig)
+	if !changed {
+		return
+	}
+	rf.Name = clean
+	if strings.TrimSpace(orig) == "" {
+		c.fill("response_format json_schema name", "defaulted to "+DefaultOpenAIJSONSchemaName)
+		return
+	}
+	c.rewrite("response_format json_schema name", "OpenAI json_schema name must match ^[A-Za-z0-9_-]{1,64}$; sanitized to "+clean)
 }
 
 func (c *noteCollector) put(text string) {
