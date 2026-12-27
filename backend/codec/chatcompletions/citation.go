@@ -13,11 +13,11 @@ import (
 //   - 解码方向要把消息级标注落到某一个文本块上（attachCitations）；
 //   - 编码方向要把各块内的偏移量平移回拼接文本坐标系（shiftCitations）。
 
-// attachCitations 把一批标注挂到最后一个文本块上，返回挂不上的引用数。
+// attachCitations 把消息级标注按拼接文本范围落回所在文本块，返回挂不上的引用数。
 //
-// 选最后一个而不是第一个：本协议的标注随正文增量在消息尾部到达，
-// 多块正文时它描述的更可能是最近输出的那段。偏移量不重新解析——
-// 上游给的就是相对拼接文本的坐标，块内定位交给编码方向的 ResolveRange。
+// 带范围且能被某文本块完整容纳的标注换算成该块局部坐标（编码侧 shiftCitations
+// 会再加回前缀还原拼接坐标）；无范围或跨块/越界的标注维持原行为挂到最后一个
+// 文本块——本协议的标注随正文增量在消息尾部到达，无范围时描述的更可能是最近那段。
 // 没有任何文本块时整批丢弃：标注没有正文可依附，留着会让下游
 // 在一个不存在的块上找偏移量。这一丢弃不能静默——gemini 解码侧对
 // 「候选带了引用却没产出文本块」经 codec.DroppedCitationsNote 报出，本协议
@@ -26,13 +26,51 @@ func attachCitations(blocks []ir.Block, cs []ir.Citation) ([]ir.Block, int) {
 	if len(cs) == 0 {
 		return blocks, 0
 	}
-	for i := len(blocks) - 1; i >= 0; i-- {
-		if blocks[i].Type == ir.BlockText {
-			blocks[i].Citations = ir.DedupeCitations(append(blocks[i].Citations, cs...))
-			return blocks, 0
+	lastText := -1
+	var starts, lens []int
+	total := 0
+	for i, b := range blocks {
+		if b.Type == ir.BlockText {
+			lastText = i
+			n := utf8.RuneCountInString(b.Text)
+			starts = append(starts, total)
+			lens = append(lens, n)
+			total += n
 		}
 	}
-	return blocks, len(cs)
+	if lastText < 0 {
+		return blocks, len(cs)
+	}
+	var toLast []ir.Citation
+	for _, c := range cs {
+		if c.HasRange() {
+			placed := false
+			idx := 0
+			for i, b := range blocks {
+				if b.Type != ir.BlockText {
+					continue
+				}
+				off, n := starts[idx], lens[idx]
+				idx++
+				if c.Start >= off && c.End <= off+n {
+					lc := c
+					lc.Start = c.Start - off
+					lc.End = c.End - off
+					blocks[i].Citations = ir.DedupeCitations(append(blocks[i].Citations, lc))
+					placed = true
+					break
+				}
+			}
+			if placed {
+				continue
+			}
+		}
+		toLast = append(toLast, c)
+	}
+	if len(toLast) > 0 {
+		blocks[lastText].Citations = ir.DedupeCitations(append(blocks[lastText].Citations, toLast...))
+	}
+	return blocks, 0
 }
 
 // shiftCitations 把块内坐标的引用平移到消息拼接文本坐标系。
