@@ -1414,6 +1414,30 @@ func decodeErrorBody(status int, body []byte) *ir.Error {
 	return codec.WithParam(codec.FallbackError(status, body), body)
 }
 
+// backfillStreamDocumentedStatus 在流内错误帧（status==0，无真实 HTTP 状态）为官方文档的
+// 专属错误码补回 403/413/409，与 anthropic convertError 同口径；不覆盖真实 HTTP 状态或
+// 已确定的特殊码（如 529）。
+func backfillStreamDocumentedStatus(status int, effStatus int, rawCode, typ string) int {
+	if status != 0 || (effStatus != 0 && effStatus != status) {
+		return effStatus
+	}
+	for _, cand := range []string{strings.ToLower(strings.TrimSpace(rawCode)), strings.ToLower(strings.TrimSpace(typ))} {
+		var next int
+		switch cand {
+		case "permission_error":
+			next = 403
+		case "request_too_large":
+			next = 413
+		case "conflict_error":
+			next = 409
+		}
+		if next != 0 {
+			return next
+		}
+	}
+	return effStatus
+}
+
 func convertError(status int, e *wireError) *ir.Error {
 	if e == nil {
 		return ir.NewError(codec.KindForStatus(status, ""), status, "", "upstream error without detail")
@@ -1428,6 +1452,7 @@ func convertError(status int, e *wireError) *ir.Error {
 	// 上下文超限的判定要看消息文本，读到一串转义引号就判不出来了。
 	msg := codec.RefineMessage(e.Message)
 	kind, effStatus := codec.KindForCodeAndType(status, rawCode, e.Type, msg)
+	effStatus = backfillStreamDocumentedStatus(status, effStatus, rawCode, e.Type)
 	if msg == "" {
 		if outCode != "" {
 			msg = "upstream error: " + outCode
