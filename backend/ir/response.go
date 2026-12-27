@@ -33,6 +33,16 @@ const (
 	// max_tokens 会让 agent 客户端去加预算而非续跑，永远接不上被暂停的回合。
 	// 只有 anthropic 一族有此档，外族出站归「输出不完整」的最近档。
 	StopPauseTurn StopReason = "pause_turn"
+	// StopCompaction 上下文压缩边界停因（anthropic stop_reason "compaction"）。
+	// 它是正常回合边界而非安全拒答；anthropic 出站原值回写 "compaction"，
+	// 外族无对应取值，投成非安全的普通结束（stop/end_turn/completed）并报折叠注记。
+	StopCompaction StopReason = "compaction"
+	// StopIncomplete 通用非安全未完成（responses incomplete_details.reason 为
+	// 未识别枚举或 reasoning_deadline_exceeded 等已知非预算原因）。单列而不并进
+	// StopMaxTokens / StopContentFilter：既非输出 token 预算耗尽，也非内容审查拦截。
+	// responses 出站写 status:"incomplete" 且不伪造 incomplete_details.reason；
+	// 外族投影到各自通用「输出不完整」档（max_tokens / length）并报折叠注记。
+	StopIncomplete StopReason = "incomplete"
 )
 
 // Usage 是一次调用的 token 用量。

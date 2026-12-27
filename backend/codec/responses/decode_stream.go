@@ -672,6 +672,9 @@ func (d *streamDecoder) complete(ev wireStreamEvent) []ir.Event {
 			d.usage = &u
 		}
 		d.stopReason = stopReasonFor(ev.Response)
+		if n := incompleteReasonDecodeNote(ev.Response); n != "" {
+			d.notes = append(d.notes, n)
+		}
 		if ev.Response.ServiceTier != "" {
 			d.serviceTier = ev.Response.ServiceTier
 		}
@@ -1113,6 +1116,9 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		}
 	}
 	var notes []string
+	if n := incompleteReasonDecodeNote(&w); n != "" {
+		notes = append(notes, n)
+	}
 	if hosted > 0 {
 		notes = append(notes, codec.HostedOutputItemsNote(hosted))
 	}
@@ -1340,10 +1346,15 @@ func stopReasonFor(r *wireResponse) ir.StopReason {
 			// 用户中途转向在安全边界处截断，独立一档：加大输出预算对它毫无
 			// 意义（通常已有自动后继），塌进 max_tokens 会让客户端误判补救动作。
 			return ir.StopSteered
-		default:
-			// 上游已明说这次没完成，未识别的原因按安全侧兜底。
-			// 落到下面的分支会被判成正常结束，客户端就不知道内容是残的。
+		case "content_filter":
+			// 内容审查拦截必须显式命中，不能依赖 default。
 			return ir.StopContentFilter
+		default:
+			// 未识别的 reason（含 reasoning_deadline_exceeded 等）：上游明说没完成，
+			// 但既非安全拦截也非 max_output_tokens 预算——归通用非安全未完成
+			// StopIncomplete（Responses 出站仍报 status=incomplete 而不伪造原因），
+			// 原值由 incompleteReasonDecodeNote 回带。
+			return ir.StopIncomplete
 		}
 	}
 	// 拒答的判定排在工具调用之前：两者同时出现时拒答是更重要的那一维。
@@ -1420,10 +1431,30 @@ func renderStatus(s ir.StopReason) (status string, incomplete *wireIncomplete) {
 		return "incomplete", &wireIncomplete{Reason: "steered"}
 	case ir.StopContentFilter:
 		return "incomplete", &wireIncomplete{Reason: "content_filter"}
-	case ir.StopEndTurn, ir.StopToolUse, ir.StopStopSequence, "":
+	case ir.StopIncomplete:
+		// 通用非安全未完成：写 status=incomplete 但省略 reason（闭集 Literal
+		// 里也没有能诚实表达的取值，宁可不给原因也不伪造 content_filter /
+		// max_output_tokens）。
+		return "incomplete", nil
+	case ir.StopEndTurn, ir.StopToolUse, ir.StopStopSequence, ir.StopCompaction, "":
 		return "completed", nil
 	default:
-		// 认不出的 IR 取值不按正常结束报，理由同各 convert 的 default 分支。
-		return "incomplete", &wireIncomplete{Reason: "content_filter"}
+		// 认不出的 IR 取值按普通 incomplete 报（未完成、非安全拦截），不伪造
+		// 闭集 content_filter reason。
+		return "incomplete", nil
+	}
+}
+
+// incompleteReasonDecodeNote 为未识别/非预算非安全的 incomplete_details.reason
+// 回带原值注记；已知明确档位与 content_filter 不报。
+func incompleteReasonDecodeNote(r *wireResponse) string {
+	if r == nil || r.IncompleteDetails == nil {
+		return ""
+	}
+	switch r.IncompleteDetails.Reason {
+	case "", "max_output_tokens", "max_messages", "steered", "content_filter":
+		return ""
+	default:
+		return codec.FinishReasonNonSafetyNote(r.IncompleteDetails.Reason)
 	}
 }

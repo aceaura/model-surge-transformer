@@ -238,9 +238,9 @@ type responseBuildInfo struct {
 // functionCall 重新升格为 tool_use（非流式与流式同一机制）。
 func encodeFinishReason(reason ir.StopReason) string {
 	switch reason {
-	case ir.StopEndTurn, ir.StopToolUse, ir.StopStopSequence:
+	case ir.StopEndTurn, ir.StopToolUse, ir.StopStopSequence, ir.StopCompaction:
 		return "STOP"
-	case ir.StopMaxTokens:
+	case ir.StopMaxTokens, ir.StopIncomplete:
 		return "MAX_TOKENS"
 	case ir.StopContentFilter:
 		return "SAFETY"

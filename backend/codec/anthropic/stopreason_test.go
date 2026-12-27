@@ -20,10 +20,13 @@ func TestConvertStopReasonCoversFullEnumeration(t *testing.T) {
 		"pause_turn": ir.StopPauseTurn,
 		// 输入占满窗口挤断输出：独立档位，补救动作与 max_tokens 相反。
 		"model_context_window_exceeded": ir.StopContextWindow,
+		// 压缩边界独立档（同族回写 compaction），schema 校验失败是非安全停因。
+		"compaction":                ir.StopCompaction,
+		"schema_enforcement_failed": ir.StopEndTurn,
 		// 上游没给：留空由聚合层兜底。
 		"": "",
-		// 未知取值按安全侧兜底。
-		"some_future_reason": ir.StopContentFilter,
+		// 未知取值只有 refusal 才是安全拦截，其余按非安全普通结束处理。
+		"some_future_reason": ir.StopEndTurn,
 	}
 	for in, want := range cases {
 		if got := convertStopReason(in); got != want {
@@ -37,7 +40,7 @@ func TestRenderStopReasonCoversEveryIRValue(t *testing.T) {
 	for _, s := range []ir.StopReason{
 		ir.StopEndTurn, ir.StopMaxTokens, ir.StopStopSequence,
 		ir.StopToolUse, ir.StopContentFilter, ir.StopContextWindow,
-		ir.StopMaxMessages, ir.StopPauseTurn,
+		ir.StopMaxMessages, ir.StopPauseTurn, ir.StopSteered, ir.StopCompaction, ir.StopIncomplete,
 	} {
 		if got := renderStopReason(s); got == "" {
 			t.Errorf("renderStopReason(%q) returned empty", s)

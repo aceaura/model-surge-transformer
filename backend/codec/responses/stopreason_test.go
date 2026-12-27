@@ -23,10 +23,14 @@ func TestStopReasonForCoversEveryShape(t *testing.T) {
 			wireResponse{Status: "incomplete",
 				IncompleteDetails: &wireIncomplete{Reason: "content_filter"}},
 			ir.StopContentFilter},
-		{"unknown incomplete reason falls back to content_filter",
+		{"unknown incomplete reason maps to generic non-safety incomplete",
 			wireResponse{Status: "incomplete",
 				IncompleteDetails: &wireIncomplete{Reason: "some_future_reason"}},
-			ir.StopContentFilter},
+			ir.StopIncomplete},
+		{"reasoning_deadline_exceeded is non-safety incomplete, not content filter",
+			wireResponse{Status: "incomplete",
+				IncompleteDetails: &wireIncomplete{Reason: "reasoning_deadline_exceeded"}},
+			ir.StopIncomplete},
 		{"incomplete without a reason is a truncation",
 			wireResponse{Status: "incomplete", IncompleteDetails: &wireIncomplete{}},
 			ir.StopMaxTokens},
@@ -64,8 +68,12 @@ func TestRenderStatusKeepsToolUseDecidable(t *testing.T) {
 		// reason 取值，归 max_output_tokens/incomplete——是输出不完整、可续跑，
 		// 不落默认的 content_filter（那会把它伪装成被拦截）。
 		ir.StopPauseTurn: {"incomplete", "max_output_tokens"},
-		// 认不出的 IR 取值不说成正常结束。
-		"some_future_reason": {"incomplete", "content_filter"},
+		// 通用非安全未完成：写 incomplete 但不伪造闭集 reason（content_filter/max_output_tokens）。
+		ir.StopIncomplete: {"incomplete", ""},
+		// compaction 是上下文压缩边界，非安全拦截也非截断，本族投普通 completed。
+		ir.StopCompaction: {"completed", ""},
+		// 认不出的 IR 取值不说成正常结束，但也不伪造 content_filter reason。
+		"some_future_reason": {"incomplete", ""},
 	}
 	for in, want := range cases {
 		status, incomplete := renderStatus(in)

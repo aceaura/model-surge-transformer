@@ -934,7 +934,7 @@ func convertFinishReason(s string) ir.StopReason {
 // 归到 stop：客户端从 stop 也能正确判断回合结束。
 func renderFinishReason(s ir.StopReason) string {
 	switch s {
-	case ir.StopMaxTokens, ir.StopContextWindow, ir.StopMaxMessages, ir.StopSteered, ir.StopPauseTurn:
+	case ir.StopMaxTokens, ir.StopContextWindow, ir.StopMaxMessages, ir.StopSteered, ir.StopPauseTurn, ir.StopIncomplete:
 		// context_window 是输入占满窗口挤断输出，max_messages 是消息数上限，
 		// steered 是用户中途转向截断，pause_turn 是服务端工具暂停待续跑，
 		// 本协议都没有对应值。取 length 而非
@@ -945,7 +945,7 @@ func renderFinishReason(s ir.StopReason) string {
 		return "tool_calls"
 	case ir.StopContentFilter:
 		return "content_filter"
-	case ir.StopEndTurn, ir.StopStopSequence, "":
+	case ir.StopEndTurn, ir.StopStopSequence, ir.StopCompaction, "":
 		return "stop"
 	default:
 		// 认不出的 IR 取值不能一律说成正常结束：宁可让客户端知道

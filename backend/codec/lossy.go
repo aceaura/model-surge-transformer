@@ -2610,6 +2610,15 @@ func DescribeResponseStopReasonLoss(reason ir.StopReason, name string) []string 
 			return []string{StopReasonFoldNote(
 				"pause-turn (a long-running server-side tool paused mid-turn and the turn is resumable; the client should re-submit the partial turn as-is to let the model continue, not raise the output budget)")}
 		}
+	case ir.StopCompaction:
+		if name != ProtocolAnthropic {
+			return []string{"rewrote the stop reason: the upstream reported compaction (a context compaction boundary, not a policy refusal or token-budget cap), but this protocol has no matching stop value and rendered an ordinary end/stop; the compaction boundary semantics are lost"}
+		}
+	case ir.StopIncomplete:
+		if name != ProtocolResponses {
+			return []string{StopReasonFoldNote(
+				"an unspecified non-safety incomplete stop (the upstream reported incomplete without an output-token budget or safety-filter reason)")}
+		}
 	}
 	return nil
 }

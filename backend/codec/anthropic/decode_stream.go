@@ -233,6 +233,9 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		if ev.Delta == nil || ev.Delta.StopReason == "" {
 			return nil, nil
 		}
+		if n := stopReasonDecodeNote(ev.Delta.StopReason); n != "" {
+			d.notes = append(d.notes, n)
+		}
 		out := ir.Event{Type: ir.EvMessageDelta}
 		out.StopReason = convertStopReason(ev.Delta.StopReason)
 		out.StopSequence = adoptStopSequence(out.StopReason, ev.Delta.StopSequence)
@@ -481,13 +484,32 @@ func convertStopReason(s string) ir.StopReason {
 		// 截断回答伪装成被拦截，客户端的补救动作（压缩输入）与 max_tokens
 		// （抬输出配额）、refusal（换问法）都不同，须单列。
 		return ir.StopContextWindow
+	case "compaction":
+		// 上下文压缩边界：单列独立档，同族出站原值回写 compaction。
+		return ir.StopCompaction
+	case "schema_enforcement_failed":
+		// 结构化输出 schema 强校验失败：格式生成失败而非内容安全拦截，
+		// 映非安全停因（原枚举经 stopReasonDecodeNote 注记回带）。
+		return ir.StopEndTurn
 	case "":
 		// 上游没给：留空由聚合层兜底，不能当成被拦截。
 		return ""
 	default:
-		// 未识别的取值按安全侧兜底：把被拦截的回答当正常结束，
-		// 客户端会照着不完整的内容继续往下走。
-		return ir.StopContentFilter
+		// 未识别的新停因不应冒充 refusal/content_filter（本协议安全拦截只有
+		// refusal）：按非安全普通结束处理，并由 stopReasonDecodeNote 回带原值。
+		return ir.StopEndTurn
+	}
+}
+
+// stopReasonDecodeNote 为非标准/异常非安全 stop_reason（schema_enforcement_failed、
+// 未识别新枚举）回带原枚举注记；正常枚举、安全 refusal 与同族原值回写的 compaction 不报。
+func stopReasonDecodeNote(s string) string {
+	switch s {
+	case "", "end_turn", "max_tokens", "stop_sequence", "tool_use", "refusal",
+		"pause_turn", "model_context_window_exceeded", "compaction":
+		return ""
+	default:
+		return codec.FinishReasonNonSafetyNote(s)
 	}
 }
 
@@ -511,6 +533,14 @@ func renderStopReason(s ir.StopReason) string {
 		// 同族原值带回：pause_turn 是 anthropic 专属档，只有 anthropic 入站
 		// 的往返会走到这里；外族上游给不出，外族客户端出站由各自 render 折叠。
 		return "pause_turn"
+	case ir.StopCompaction:
+		// 同族原值回写 compaction 边界。
+		return "compaction"
+	case ir.StopIncomplete:
+		// 跨族投来的通用非安全未完成：本协议无免因由的 incomplete 取值，
+		// 取非安全的 max_tokens（客户端至少不会把残缺结果当最终答案），
+		// 成因未知由 DescribeResponseStopReasonLoss 注记报出。
+		return "max_tokens"
 	case ir.StopMaxMessages, ir.StopSteered:
 		// responses 的消息数上限档与用户转向截断档，本协议都无对应值。取
 		// max_tokens 而非 end_turn：两者都表示输出不完整，客户端至少不会把

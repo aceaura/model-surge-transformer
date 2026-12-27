@@ -56,7 +56,7 @@ func TerminalStateForStopReason(sr StopReason) TerminalState {
 	switch sr {
 	case StopMaxTokens, StopContextWindow, StopMaxMessages:
 		return TerminalIncompleteBudget
-	case StopContentFilter, StopSteered, StopPauseTurn:
+	case StopContentFilter, StopSteered, StopPauseTurn, StopIncomplete:
 		return TerminalIncompleteClient
 	default:
 		return TerminalCompleted
