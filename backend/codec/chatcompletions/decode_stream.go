@@ -349,10 +349,41 @@ func (d *streamDecoder) ensureStarted(chunk wireResponse) []ir.Event {
 func (d *streamDecoder) decodeDelta(delta wireMessage) ([]ir.Event, error) {
 	var out []ir.Event
 
+	// reasoning_details 中的 Anthropic 凭据（redacted_thinking 密文与 signature）
+	// 由 wireMessage.UnmarshalJSON 旁路提取；与非流式 chatThinkingBlocks 对齐，
+	// 在流式增量里同样下发，避免跨族 Chat→Anthropic 丢失多轮回放凭据。
+	for _, data := range delta.reasoningEncrypted {
+		if d.hasOpenSlot {
+			out = append(out, ir.Event{Type: ir.EvBlockStop, Index: d.openSlotIdx})
+			if d.closedIdx == nil {
+				d.closedIdx = map[int]bool{}
+			}
+			d.closedIdx[d.openSlotIdx] = true
+			d.hasOpenSlot = false
+			d.openSlotKey = ""
+		}
+		idx := d.allocIndex()
+		if d.closedIdx == nil {
+			d.closedIdx = map[int]bool{}
+		}
+		d.closedIdx[idx] = true
+		out = append(out,
+			ir.Event{Type: ir.EvBlockStart, Index: idx, Block: &ir.Block{Type: ir.BlockThinking, Thinking: &ir.Thinking{
+				Redacted: true, RedactedData: data, SignatureFrom: codec.ProtocolAnthropic,
+			}}},
+			ir.Event{Type: ir.EvBlockStop, Index: idx},
+		)
+	}
 	if delta.ReasoningContent != "" {
 		idx, opened := d.slot("reasoning", ir.BlockThinking)
 		out = append(out, opened...)
 		out = append(out, ir.Event{Type: ir.EvThinkingDelta, Index: idx, Text: delta.ReasoningContent})
+	}
+	if delta.reasoningSignature != "" {
+		// 纯签名帧复用仍开着的 reasoning 槽位，使 signature_delta 落在该思考块闭块之前。
+		idx, opened := d.slot("reasoning", ir.BlockThinking)
+		out = append(out, opened...)
+		out = append(out, ir.Event{Type: ir.EvSigDelta, Index: idx, Text: delta.reasoningSignature, SignatureFrom: codec.ProtocolAnthropic})
 	}
 	if delta.reasoningAltDropped {
 		d.droppedReasoningAlt++
