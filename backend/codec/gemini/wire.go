@@ -44,6 +44,10 @@ type wirePart struct {
 	FunctionResponse *wireFunctionResp `json:"functionResponse,omitempty"`
 	// ThoughtSignature 是 gemini 的推理签名，只对本族有效。
 	ThoughtSignature string `json:"thoughtSignature,omitempty"`
+	// VideoMetadata / MediaResolution 是官方 Part 级附属元数据：位于数据 oneof
+	// 之外，与 inlineData / fileData 同 part 并列出现（不单独构成一种 part）。
+	VideoMetadata   *wirePartVideoMetadata   `json:"videoMetadata,omitempty"`
+	MediaResolution *wirePartMediaResolution `json:"mediaResolution,omitempty"`
 	// unknownKeys 收下本结构没建模的 part 字段名（executableCode /
 	// codeExecutionResult / videoMetadata / 以及未来新增的种类）。gemini 的
 	// part 是「哪个字段非空」的判别式联合体，未建模的种类解完就凭空消失；
@@ -70,6 +74,39 @@ var knownPartKeys = map[string]bool{
 	"functionCall": true, "functionResponse": true, "thoughtSignature": true,
 	"inline_data": true, "file_data": true, "function_call": true,
 	"function_response": true, "thought_signature": true,
+	"videoMetadata": true, "mediaResolution": true, "media_resolution": true,
+}
+
+// wirePartVideoMetadata 对应官方 Part.videoMetadata（VideoMetadata）。
+// StartOffset/EndOffset 是 protobuf Duration：protojson 多为 "10s" 字符串，
+// 也允许 {"seconds":...,"nanos":...} 对象；用 RawMessage 两种形态原样保留回发。
+type wirePartVideoMetadata struct {
+	FPS         *float64        `json:"fps,omitempty"`
+	EndOffset   json.RawMessage `json:"endOffset,omitempty"`
+	StartOffset json.RawMessage `json:"startOffset,omitempty"`
+}
+
+// wirePartMediaResolution 对应官方 Part.mediaResolution（PartMediaResolution）。
+type wirePartMediaResolution struct {
+	Level     string `json:"level,omitempty"`
+	NumTokens *int32 `json:"numTokens,omitempty"`
+}
+
+// UnmarshalJSON 兼容内层 num_tokens 蛇形别名，camelCase 优先。
+func (m *wirePartMediaResolution) UnmarshalJSON(data []byte) error {
+	type plain wirePartMediaResolution
+	var aux struct {
+		plain
+		NumTokensSnake *int32 `json:"num_tokens"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*m = wirePartMediaResolution(aux.plain)
+	if m.NumTokens == nil {
+		m.NumTokens = aux.NumTokensSnake
+	}
+	return nil
 }
 
 // UnmarshalJSON 在按已建模字段解码之外，额外扫一遍顶层键挑出未建模的种类。
@@ -81,11 +118,12 @@ func (p *wirePart) UnmarshalJSON(data []byte) error {
 	type plain wirePart
 	var aux struct {
 		plain
-		InlineDataSnake       *wireBlob         `json:"inline_data"`
-		FileDataSnake         *wireFileData     `json:"file_data"`
-		FunctionCallSnake     *wireFunctionCall `json:"function_call"`
-		FunctionResponseSnake *wireFunctionResp `json:"function_response"`
-		ThoughtSigSnake       string            `json:"thought_signature"`
+		InlineDataSnake       *wireBlob                `json:"inline_data"`
+		FileDataSnake         *wireFileData            `json:"file_data"`
+		FunctionCallSnake     *wireFunctionCall        `json:"function_call"`
+		FunctionResponseSnake *wireFunctionResp        `json:"function_response"`
+		ThoughtSigSnake       string                   `json:"thought_signature"`
+		MediaResSnake         *wirePartMediaResolution `json:"media_resolution"`
 	}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
@@ -105,6 +143,9 @@ func (p *wirePart) UnmarshalJSON(data []byte) error {
 	}
 	if pl.ThoughtSignature == "" {
 		pl.ThoughtSignature = aux.ThoughtSigSnake
+	}
+	if pl.MediaResolution == nil {
+		pl.MediaResolution = aux.MediaResSnake
 	}
 	*p = wirePart(pl)
 	var raw map[string]json.RawMessage

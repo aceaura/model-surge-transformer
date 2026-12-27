@@ -271,12 +271,16 @@ func encodeMessage(m ir.Message, names *toolNameCursor, keepToolID bool) ([]wire
 				continue
 			}
 			if b.Media.URL != "" {
-				parts = append(parts, wirePart{FileData: &wireFileData{
-					MimeType: media, FileURI: b.Media.URL, DisplayName: b.Media.Name}})
+				part := wirePart{FileData: &wireFileData{
+					MimeType: media, FileURI: b.Media.URL, DisplayName: b.Media.Name}}
+				attachGeminiPartMediaMeta(&part, b.Media)
+				parts = append(parts, part)
 				continue
 			}
-			parts = append(parts, wirePart{InlineData: &wireBlob{
-				MimeType: media, Data: b.Media.Data, DisplayName: b.Media.Name}})
+			part := wirePart{InlineData: &wireBlob{
+				MimeType: media, Data: b.Media.Data, DisplayName: b.Media.Name}}
+			attachGeminiPartMediaMeta(&part, b.Media)
+			parts = append(parts, part)
 		case ir.BlockThinking:
 			if b.Thinking == nil {
 				continue
@@ -579,4 +583,24 @@ func responseSchemaLossNotes(rf *ir.ResponseFormat, model string) []string {
 		notes = append(notes, codec.ResponseSchemaDroppedKeysNote(Name, res.DroppedKeys))
 	}
 	return notes
+}
+
+// attachGeminiPartMediaMeta 仅在 media part（inlineData / fileData 非空）上回写
+// part 级 videoMetadata / mediaResolution，文本等其它 part 绝不携带（防 Google 400）。
+func attachGeminiPartMediaMeta(part *wirePart, m *ir.Media) {
+	if m == nil || (part.InlineData == nil && part.FileData == nil) {
+		return
+	}
+	if len(m.VideoMetadata) > 0 {
+		var vm wirePartVideoMetadata
+		if err := json.Unmarshal([]byte(m.VideoMetadata), &vm); err == nil {
+			part.VideoMetadata = &vm
+		}
+	}
+	if len(m.MediaResolution) > 0 {
+		var mr wirePartMediaResolution
+		if err := json.Unmarshal([]byte(m.MediaResolution), &mr); err == nil {
+			part.MediaResolution = &mr
+		}
+	}
 }

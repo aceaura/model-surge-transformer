@@ -168,6 +168,7 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 					Data:      p.InlineData.Data,
 					Name:      p.InlineData.DisplayName,
 				}
+				applyGeminiPartMediaMeta(m, p)
 				m.Data, m.MediaType = normalizeGeminiInline(m.Data, m.MediaType)
 				blocks = append(blocks, ir.Block{Type: codec.MediaKindFor(m.MediaType), Media: m})
 
@@ -177,6 +178,7 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 					URL:       p.FileData.FileURI,
 					Name:      p.FileData.DisplayName,
 				}
+				applyGeminiPartMediaMeta(m, p)
 				m = normalizeGeminiFile(m)
 				blocks = append(blocks, ir.Block{Type: codec.MediaKindFor(m.MediaType), Media: m})
 
@@ -654,4 +656,19 @@ func splitGeminiDataURI(s string) (mime, payload string, ok bool) {
 		mt = head[:j]
 	}
 	return mt, payload, true
+}
+
+// applyGeminiPartMediaMeta 把与 inlineData/fileData 同 part 的附属元数据规范化成
+// camelCase JSON 存进 IR.Media（只作用媒体块，与 Bifrost applyGeminiPart* 同口径）。
+func applyGeminiPartMediaMeta(m *ir.Media, p wirePart) {
+	if p.VideoMetadata != nil {
+		if raw, err := json.Marshal(p.VideoMetadata); err == nil {
+			m.VideoMetadata = string(raw)
+		}
+	}
+	if p.MediaResolution != nil {
+		if raw, err := json.Marshal(p.MediaResolution); err == nil {
+			m.MediaResolution = string(raw)
+		}
+	}
 }

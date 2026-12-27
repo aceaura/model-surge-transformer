@@ -291,6 +291,12 @@ type Media struct {
 	// 用指针而不是 bool：「键缺失」与「显式 false」语义不同——后者是客户端主动
 	// 关掉文档引用，压成 false 会把主动关闭与没表态混为一谈，同族往返也不再逐字。
 	CitationsEnabled *bool `json:"citations_enabled,omitempty"`
+	// VideoMetadata / MediaResolution 是 Gemini Part 级附属元数据的规范化 JSON 串
+	//（键已归一为 camelCase 的 videoMetadata / mediaResolution 内层结构），只随
+	// 媒体块入槽，Gemini→Gemini 同族往返原样写回媒体 part；其余目标无对应槽位，
+	// 由有损诊断报出。用 string 保持 Media 可比较（ir 测试有结构体等值比较）。
+	VideoMetadata   string `json:"video_metadata,omitempty"`
+	MediaResolution string `json:"media_resolution,omitempty"`
 }
 
 // HasPayload 是否有可投递的媒体载荷。

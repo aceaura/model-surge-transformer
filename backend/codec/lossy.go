@@ -522,6 +522,12 @@ func describeBlocksLossy(blocks []ir.Block, name string, caps Capabilities, note
 				note(string(b.Type)+" blocks", "no media input")
 				continue
 			}
+			// Gemini Part 级 videoMetadata / mediaResolution 只存在于 Gemini 媒体 part，
+			// 其余三家媒体 part 没有对应槽位；仅在该维度非空时按维度报出一次。
+			if name != ProtocolGemini && b.Media != nil &&
+				(len(b.Media.VideoMetadata) > 0 || len(b.Media.MediaResolution) > 0) {
+				note("part videoMetadata/mediaResolution", "per-part video clip metadata / media resolution has no media part slot on this target")
+			}
 			if b.Type == ir.BlockImage {
 				describeImageLossy(b.Media, caps, note)
 				if name != ProtocolAnthropic && b.Media != nil && b.Media.OversizedImage != "" &&
