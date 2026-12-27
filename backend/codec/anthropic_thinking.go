@@ -129,11 +129,46 @@ func anthropicSupportsAdaptiveThinking(m string) bool {
 	return strings.Contains(m, "opus") || strings.Contains(m, "sonnet")
 }
 
+// anthropicAdaptiveOnlyModel 镜像 Bifrost DefaultAdaptiveOnlyThinking：
+// Opus 4.7/4.8/5+、Sonnet 5+、Haiku 5+、Fable/Mythos（含 Mythos Preview）。
+func anthropicAdaptiveOnlyModel(m string) bool {
+	return anthropicIsOpus47Plus(m) || strings.Contains(m, "sonnet-5") ||
+		strings.Contains(m, "haiku-5") || anthropicIsFableFamily(m)
+}
+
 // anthropicRejectsEnabledThinking 镜像 Bifrost RejectsEnabledThinking（AdaptiveOnly && !MythosPreview）。
 func anthropicRejectsEnabledThinking(m string) bool {
-	adaptiveOnly := anthropicIsOpus47Plus(m) || strings.Contains(m, "sonnet-5") ||
-		strings.Contains(m, "haiku-5") || anthropicIsFableFamily(m)
-	return adaptiveOnly && !anthropicIsMythosPreview(m)
+	return anthropicAdaptiveOnlyModel(m) && !anthropicIsMythosPreview(m)
+}
+
+// shapeAnthropicAdaptiveSampling 剥离 adaptive-only 代际模型拒收的采样参数。
+//
+// Bifrost core/providers/anthropic/chat.go（以及上游 400 契约）：
+// “Opus 4.7+ and the Fable/Mythos family reject temperature, top_p, and top_k
+// with a 400 error.” 这一拒收不取决于调用方是否显式传了 thinking：这些模型的
+// 默认思考态就是 adaptive，即使请求里 thinking 缺席也照样拒收 temperature /
+// top_p / top_k（Mythos Preview 虽仍收 thinking.type="enabled"，同样属于
+// DefaultAdaptiveOnlyThinking 家族）。而通用 shapeParams 只在 thinking 开启时
+// 剥离 temperature/top_p，且从不剥离 top_k，因此需要按模型代际单独门控。
+// 未识别出 Claude 家族的模型名 fail-open，与既有整形纪律一致。
+func shapeAnthropicAdaptiveSampling(req *ir.Request, c *noteCollector) {
+	m := strings.ToLower(req.Model)
+	if !anthropicFamilyRecognized(m) || !anthropicAdaptiveOnlyModel(m) {
+		return
+	}
+	why := fmt.Sprintf("model %s rejects sampling parameters on its adaptive-only generation even when thinking is omitted, removed sampling parameter so the request is not rejected", req.Model)
+	if req.Temperature != nil {
+		req.Temperature = nil
+		c.drop("temperature", why)
+	}
+	if req.TopP != nil {
+		req.TopP = nil
+		c.drop("top_p", why)
+	}
+	if req.TopK != nil {
+		req.TopK = nil
+		c.drop("top_k", why)
+	}
 }
 
 func anthropicRejectsDisabledThinking(m string) bool {
