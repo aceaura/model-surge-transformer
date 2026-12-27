@@ -45,9 +45,23 @@ func ExtractMessage(body []byte) string {
 // 不是 JSON 就原样返回。
 func RefineMessage(message string) string {
 	if inner := unwrapJSONString(message, 0); inner != "" {
+		// 代理常把下游整张 HTML 错误页字符串化塞进 JSON 的 message 字段。
+		if looksLikeHTML(inner) {
+			if title := htmlTitleText(inner); title != "" {
+				return title
+			}
+			return "upstream returned an HTML error page"
+		}
 		return inner
 	}
-	return strings.TrimSpace(message)
+	trimmed := strings.TrimSpace(message)
+	if looksLikeHTML(trimmed) {
+		if title := htmlTitleText(trimmed); title != "" {
+			return title
+		}
+		return "upstream returned an HTML error page"
+	}
+	return trimmed
 }
 
 // FallbackError 在协议自家的错误结构解析不出消息时兜底。
@@ -56,10 +70,16 @@ func RefineMessage(message string) string {
 // 错误对象，那在流水里查不出任何东西。
 func FallbackError(status int, body []byte) *ir.Error {
 	message := ExtractMessage(body)
+	var raw string
 	if message == "" {
 		message = StatusMessage(status, body)
+		if len(strings.TrimSpace(string(body))) > 0 {
+			raw = string(body)
+		}
 	}
-	return ir.NewError(KindForStatus(status, message), status, "", message)
+	err := ir.NewError(KindForStatus(status, message), status, "", message)
+	err.RawBody = raw
+	return err
 }
 
 // SalvagedError 是消息解不出、但同一 error 对象的其余字段解出来了的出口。
@@ -74,10 +94,16 @@ func FallbackError(status int, body []byte) *ir.Error {
 // KindForStatus 等价，零时（流内帧）才按救回来的 code 归类。
 func SalvagedError(status int, body []byte, code string) *ir.Error {
 	message := ExtractMessage(body)
+	var raw string
 	if message == "" {
 		message = StatusMessage(status, body)
+		if len(strings.TrimSpace(string(body))) > 0 {
+			raw = string(body)
+		}
 	}
-	return ir.NewError(KindFor(status, code, message), status, code, message)
+	err := ir.NewError(KindFor(status, code, message), status, code, message)
+	err.RawBody = raw
+	return err
 }
 
 // WithParam 给已归一的错误补上出问题的字段名，已有值时不覆盖。

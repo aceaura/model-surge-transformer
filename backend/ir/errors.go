@@ -88,6 +88,10 @@ type Error struct {
 	// 而中间隔着三层调用与五条终止分支，多传一个参数意味着五条分支都要
 	// 跟改，漏一条不会变红。
 	ForwardHeaders http.Header `json:"-"`
+	// RawBody 是非 JSON（典型为网关 HTML 错误页）原始体的留档。
+	// Message 只放可读摘要（<title> 或状态文案），不把标签原文塞给客户端；
+	// 本字段供进程内诊断查看，与 ForwardHeaders 一样不序列化、不外发。
+	RawBody string `json:"-"`
 }
 
 func (e *Error) Error() string {

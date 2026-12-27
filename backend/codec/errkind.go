@@ -2,6 +2,7 @@ package codec
 
 import (
 	"fmt"
+	"html"
 	"net/http"
 	"strconv"
 	"strings"
@@ -216,8 +217,67 @@ func StatusMessage(status int, body []byte) string {
 	if text == "" {
 		return fmt.Sprintf("upstream returned %d", status)
 	}
+	// HTML 错误页（Cloudflare / 反代 502、413 等）：标签原文塞进 message 既难读，
+	// 又可能污染下游按关键词做的上下文超限判定。改取 <title> 摘要，无标题给纯状态文案。
+	if looksLikeHTML(text) {
+		if title := htmlTitleText(text); title != "" {
+			return fmt.Sprintf("upstream returned %d: %s", status,
+				textsafe.Truncate(title, maxLen))
+		}
+		return fmt.Sprintf("upstream returned %d", status)
+	}
 	return fmt.Sprintf("upstream returned %d: %s", status,
 		textsafe.Truncate(text, maxLen))
+}
+
+// looksLikeHTML 判断一段文本是否是 HTML 文档片段而非普通文本或 JSON。
+func looksLikeHTML(s string) bool {
+	t := strings.ToLower(strings.TrimSpace(s))
+	if strings.HasPrefix(t, "<!doctype html") || strings.HasPrefix(t, "<html") {
+		return true
+	}
+	// 允许前面带 XML 声明、注释或少量空白后紧跟 <head>/<title>/<body>。
+	return strings.HasPrefix(t, "<") && (strings.Contains(t, "</html>") ||
+		strings.HasPrefix(t, "<head") || strings.HasPrefix(t, "<title") ||
+		strings.HasPrefix(t, "<body"))
+}
+
+// htmlTitleText 提取 <title> 纯文本并解常见 HTML 实体；无标题返回空串。
+func htmlTitleText(s string) string {
+	lower := strings.ToLower(s)
+	start := strings.Index(lower, "<title")
+	if start < 0 {
+		return ""
+	}
+	gt := strings.IndexByte(lower[start:], '>')
+	if gt < 0 {
+		return ""
+	}
+	contentStart := start + gt + 1
+	endRel := strings.Index(lower[contentStart:], "</title>")
+	if endRel < 0 {
+		return ""
+	}
+	inner := strings.TrimSpace(stripAngleTags(s[contentStart : contentStart+endRel]))
+	return strings.Join(strings.Fields(html.UnescapeString(inner)), " ")
+}
+
+func stripAngleTags(s string) string {
+	var b strings.Builder
+	inTag := false
+	for _, r := range s {
+		switch r {
+		case '<':
+			inTag = true
+		case '>':
+			inTag = false
+		default:
+			if !inTag {
+				b.WriteRune(r)
+			}
+		}
+	}
+	return b.String()
 }
 
 // StatusForKind 是 KindForStatus 的反向映射，供入站 codec 决定响应状态码。
