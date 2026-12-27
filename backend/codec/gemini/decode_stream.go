@@ -53,8 +53,8 @@ type streamDecoder struct {
 	malformedFinishMsg string
 
 	stopReason ir.StopReason
-	usage     *ir.Usage
-	usageWire wireUsage
+	usage      *ir.Usage
+	usageWire  wireUsage
 	// serviceTier 记上游回显的实际执行档位（随 usageMetadata 到达，通常只在
 	// 收尾帧带一次）。非空覆盖，经终止 EvMessageDelta 带回，与非流式同口径。
 	serviceTier string
@@ -122,11 +122,7 @@ func mergeGeminiUsageSnapshot(dst *wireUsage, cur wireUsage, rawData string) {
 	var top map[string]json.RawMessage
 	var um map[string]json.RawMessage
 	if json.Unmarshal([]byte(rawData), &top) == nil && top != nil {
-		raw, ok := top["usageMetadata"]
-		if !ok {
-			raw = top["usage_metadata"]
-		}
-		if len(raw) > 0 {
+		if raw, ok := protoJSONRawKey(top, "usageMetadata", "usage_metadata"); ok {
 			_ = json.Unmarshal(raw, &um)
 		}
 	}
@@ -134,41 +130,41 @@ func mergeGeminiUsageSnapshot(dst *wireUsage, cur wireUsage, rawData string) {
 		*dst = cur
 		return
 	}
-	has := func(key string) bool {
-		v, ok := um[key]
-		return ok && string(v) != "null"
+	has := func(camel, snake string) bool {
+		_, ok := protoJSONRawKey(um, camel, snake)
+		return ok
 	}
-	if has("promptTokenCount") {
+	if has("promptTokenCount", "prompt_token_count") {
 		dst.PromptTokenCount = cur.PromptTokenCount
 	}
-	if has("candidatesTokenCount") {
+	if has("candidatesTokenCount", "candidates_token_count") {
 		dst.CandidatesTokenCount = cur.CandidatesTokenCount
 	}
-	if has("cachedContentTokenCount") {
+	if has("cachedContentTokenCount", "cached_content_token_count") {
 		dst.CachedContentTokens = cur.CachedContentTokens
 	}
-	if has("thoughtsTokenCount") {
+	if has("thoughtsTokenCount", "thoughts_token_count") {
 		dst.ThoughtsTokenCount = cur.ThoughtsTokenCount
 	}
-	if has("toolUsePromptTokenCount") {
+	if has("toolUsePromptTokenCount", "tool_use_prompt_token_count") {
 		dst.ToolUsePromptTokenCount = cur.ToolUsePromptTokenCount
 	}
-	if has("totalTokenCount") {
+	if has("totalTokenCount", "total_token_count") {
 		dst.TotalTokenCount = cur.TotalTokenCount
 	}
-	if has("promptTokensDetails") {
+	if has("promptTokensDetails", "prompt_tokens_details") {
 		dst.PromptTokensDetails = cur.PromptTokensDetails
 	}
-	if has("candidatesTokensDetails") {
+	if has("candidatesTokensDetails", "candidates_tokens_details") {
 		dst.CandidatesTokensDetails = cur.CandidatesTokensDetails
 	}
-	if has("responseTokensDetails") {
+	if has("responseTokensDetails", "response_tokens_details") {
 		dst.ResponseTokensDetails = cur.ResponseTokensDetails
 	}
-	if has("cacheTokensDetails") {
+	if has("cacheTokensDetails", "cache_tokens_details") {
 		dst.CacheTokensDetails = cur.CacheTokensDetails
 	}
-	if has("toolUsePromptTokensDetails") {
+	if has("toolUsePromptTokensDetails", "tool_use_prompt_tokens_details") {
 		dst.ToolUsePromptTokensDetails = cur.ToolUsePromptTokensDetails
 	}
 }

@@ -614,6 +614,41 @@ type wireResponse struct {
 	Error          *wireError      `json:"error,omitempty"`
 }
 
+// protoJSONRawKey 按 protojson 双名规则取值：camelCase 存在且非 null 时优先，
+// 否则回落 proto snake_case（显式 0 视为已设置，不被 snake_case 覆盖）。
+func protoJSONRawKey(m map[string]json.RawMessage, camel, snake string) (json.RawMessage, bool) {
+	if v, ok := m[camel]; ok && string(v) != "null" {
+		return v, true
+	}
+	if v, ok := m[snake]; ok && string(v) != "null" {
+		return v, true
+	}
+	return nil, false
+}
+
+// UnmarshalJSON 支持响应侧 protojson snake_case 别名（usage_metadata），
+// camelCase 优先；出站 Marshal 仍只写 camelCase tag。
+func (r *wireResponse) UnmarshalJSON(data []byte) error {
+	type plain wireResponse
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if v, ok := protoJSONRawKey(raw, "usageMetadata", "usage_metadata"); ok {
+		var u wireUsage
+		if err := json.Unmarshal(v, &u); err != nil {
+			return err
+		}
+		p.UsageMetadata = &u
+	}
+	*r = wireResponse(p)
+	return nil
+}
+
 type wireCandidate struct {
 	Content      *wireContent `json:"content,omitempty"`
 	FinishReason string       `json:"finishReason,omitempty"`
@@ -778,6 +813,66 @@ type wireUsage struct {
 type wireModalityTokenCount struct {
 	Modality   string `json:"modality,omitempty"`
 	TokenCount int64  `json:"tokenCount,omitempty"`
+}
+
+// UnmarshalJSON 兼容 ModalityTokenCount.tokenCount / token_count 双名。
+func (m *wireModalityTokenCount) UnmarshalJSON(data []byte) error {
+	type plain wireModalityTokenCount
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if v, ok := protoJSONRawKey(raw, "tokenCount", "token_count"); ok {
+		if err := json.Unmarshal(v, &p.TokenCount); err != nil {
+			return err
+		}
+	}
+	*m = wireModalityTokenCount(p)
+	return nil
+}
+
+// UnmarshalJSON 兼容 UsageMetadata 全部计数字段、档位与模态明细的 proto snake_case
+// 名（protojson 规范允许 lowerCamelCase 与原始 snake_case），camelCase 非 null 优先。
+// 只改反序列化，不改变出站 camelCase 编码字节。
+func (w *wireUsage) UnmarshalJSON(data []byte) error {
+	type plain wireUsage
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	for _, item := range []struct {
+		camel, snake string
+		dst          any
+	}{
+		{"promptTokenCount", "prompt_token_count", &p.PromptTokenCount},
+		{"candidatesTokenCount", "candidates_token_count", &p.CandidatesTokenCount},
+		{"cachedContentTokenCount", "cached_content_token_count", &p.CachedContentTokens},
+		{"thoughtsTokenCount", "thoughts_token_count", &p.ThoughtsTokenCount},
+		{"toolUsePromptTokenCount", "tool_use_prompt_token_count", &p.ToolUsePromptTokenCount},
+		{"totalTokenCount", "total_token_count", &p.TotalTokenCount},
+		{"serviceTier", "service_tier", &p.ServiceTier},
+		{"promptTokensDetails", "prompt_tokens_details", &p.PromptTokensDetails},
+		{"candidatesTokensDetails", "candidates_tokens_details", &p.CandidatesTokensDetails},
+		{"responseTokensDetails", "response_tokens_details", &p.ResponseTokensDetails},
+		{"cacheTokensDetails", "cache_tokens_details", &p.CacheTokensDetails},
+		{"toolUsePromptTokensDetails", "tool_use_prompt_tokens_details", &p.ToolUsePromptTokensDetails},
+	} {
+		if v, ok := protoJSONRawKey(raw, item.camel, item.snake); ok {
+			if err := json.Unmarshal(v, item.dst); err != nil {
+				return err
+			}
+		}
+	}
+	*w = wireUsage(p)
+	return nil
 }
 
 type wireError struct {
