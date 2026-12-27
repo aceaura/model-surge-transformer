@@ -671,6 +671,18 @@ func (e *streamEncoder) openBlockItems(index int, kind ir.BlockType, block *ir.B
 	}
 	if block != nil && block.Thinking != nil {
 		item.itemID = block.Thinking.ItemID
+		// 上游 reasoning 条目可能在 output_item.added 就带全量 encrypted_content
+		// 而 output_item.done 不再重复（解码器把这种形态放在 EvBlockStart 骨架的
+		// Thinking.Signature 上、不再补 EvSigDelta）。与 EvSigDelta 同一门控收下：
+		// 同族写进条目的 signature（added/done/completed 的 item.wire 共用），
+		// 异族记 note 丢弃而不是静默蒸发。
+		if sig := block.Thinking.Signature; sig != "" {
+			if note, drop := codec.ForeignEventSignature(sig, block.Thinking.SignatureFrom, Name); drop {
+				e.notes = append(e.notes, note)
+			} else {
+				item.signature = sig
+			}
+		}
 		// 投影路径的 content 通道推理块：骨架上 ContentChannel=true，本编码器
 		// 一律渲染成 summary 通道（reasoning_summary_text.delta），通道语义丢失。
 		// openBlock 每个块索引只进一次（顶部 items[index] 已存在即返回），故此处
