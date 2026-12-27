@@ -550,9 +550,11 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 		if e.skipDelta(ev.Index) {
 			return nil, nil
 		}
-		// R9-11 空白增量不删 toolPending、不发空 arguments 分片：
-		// 否则全是空分片时关块不会补 "{}"，客户端拿到 "" 报缺参 400。
-		if strings.TrimSpace(ev.Text) == "" {
+		// R9-11 纯空白且此前没有任何非空白参数分片时不删 toolPending、不发空
+		// arguments 分片：否则全是空分片时关块不会补 "{}"，客户端拿到 "" 报缺参 400。
+		// 但 JSON token 之间的空白（如冒号后空格、字符串内分块空格）是合法参数
+		// 正文的一部分，一旦已有非空白前缀就必须原样转发，否则拼出粘连的非法参数。
+		if strings.TrimSpace(ev.Text) == "" && strings.TrimSpace(string(e.toolArgs[ev.Index])) == "" {
 			return nil, nil
 		}
 		n := e.toolSlot(ev.Index)

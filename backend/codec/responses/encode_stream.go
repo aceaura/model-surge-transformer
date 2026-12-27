@@ -536,8 +536,9 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		// R9-11 非 custom 的空白增量不发出也不污染终态 arguments。
-		if item.toolKind != ir.ToolCustom && strings.TrimSpace(ev.Text) == "" {
+		// R9-11 非 custom 且整块仍为空白的空白增量不发出也不污染终态 arguments；
+		// 已有非空白入参后，JSON 内部（含字符串值内）的空白分片属于参数正文，必须转发。
+		if item.toolKind != ir.ToolCustom && strings.TrimSpace(ev.Text) == "" && strings.TrimSpace(item.args) == "" {
 			return out, nil
 		}
 		item.args += ev.Text
