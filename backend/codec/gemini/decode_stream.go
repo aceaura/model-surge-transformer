@@ -38,6 +38,15 @@ type streamDecoder struct {
 	// 也报 STOP，不单独记就会把 tool_use 降级成 end_turn，
 	// 客户端会以为回合结束而不去执行工具。
 	sawCall bool
+	// sawUsableTool 记录本次流里有没有名字非空的函数调用块：MALFORMED_*
+	// 只有带着可用工具块时才是「该执行工具」的正常回合，否则是上游坏回合。
+	sawUsableTool bool
+	// sawCandidateOutput 记录候选是否已产出过非空 parts。promptFeedback.blockReason
+	// 只有在候选始终无输出时才是「输入侧整轮拦截」，否则可能只是候选附带的评级。
+	sawCandidateOutput bool
+	// malformedReason 记录候选 0 最近一次非空 finishReason 若为 MALFORMED_* 时的原值。
+	malformedReason    string
+	malformedFinishMsg string
 
 	stopReason ir.StopReason
 	usage      *ir.Usage
@@ -215,16 +224,18 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 			d.serviceTier = t
 		}
 	}
-	// 整个请求被安全策略拒了：candidates 为空，只能从 promptFeedback 读出原因。
+	// 整个请求被安全策略拒了（无候选输出）：从 promptFeedback 读出原因。
+	// 若本帧或更早的帧已经给了候选 parts，blockReason 只作参考，不覆盖停因。
 	if frame.PromptFeedback != nil {
-		if frame.PromptFeedback.BlockReason != "" {
+		if br := frame.PromptFeedback.BlockReason; isPromptBlockReason(br) &&
+			!d.sawCandidateOutput && !candidatesHaveParts(frame.Candidates) {
 			d.stopReason = ir.StopContentFilter
 			d.sawBusinessStop = true
 			d.terminal.SawTerminalSignal = true
 			d.terminal.StopReason = d.stopReason
 			d.terminal.State = ir.TerminalStateForStopReason(d.stopReason)
 			// 停因只说「被内容过滤挡了」，具体哪条策略命中在原文串里，带出。
-			d.notes = append(d.notes, codec.BlockReasonNote(frame.PromptFeedback.BlockReason))
+			d.notes = append(d.notes, codec.BlockReasonNote(br))
 		}
 		// prompt 级按类别安全评级：与候选级同维、异源（评的是 prompt 本身），IR 无
 		// 结构化槽位，累计计数经 Notes() 用 prompt 专属措辞报出。不以 blockReason 为
@@ -245,6 +256,9 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 			d.notes = append(d.notes, codec.FinishDetailNote(cand.FinishMessage))
 		}
 		if cand.Content != nil {
+			if len(cand.Content.Parts) > 0 {
+				d.sawCandidateOutput = true
+			}
 			events, err := d.decodeParts(cand.Content.Parts)
 			if err != nil {
 				return nil, err
@@ -275,17 +289,24 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 		d.droppedCitationLicenses += countCitationLicenses(cand)
 		if cand.FinishReason != "" {
 			sr := convertFinishReason(cand.FinishReason)
-			d.stopReason = sr
+			if isGeminiMalformedFinishReason(cand.FinishReason) {
+				d.malformedReason = cand.FinishReason
+				d.malformedFinishMsg = cand.FinishMessage
+			} else {
+				d.malformedReason = ""
+				d.malformedFinishMsg = ""
+			}
 			if sr != "" {
+				d.stopReason = sr
 				d.sawBusinessStop = true
 				d.terminal.SawTerminalSignal = true
 				d.terminal.StopReason = sr
 				d.terminal.State = ir.TerminalStateForStopReason(sr)
 			}
-			// 折进 content_filter 且失真（MALFORMED_FUNCTION_CALL / 未识别枚举）：
-			// 把原枚举回带报出，别把「重试即可」的失真标签静默贴给客户端。
-			if sr == ir.StopContentFilter && finishReasonMisfold(cand.FinishReason) {
-				d.notes = append(d.notes, codec.FinishReasonMisfoldNote(cand.FinishReason))
+			// 非安全拦截类原枚举（OTHER / LANGUAGE / 未识别新枚举 / 有工具块兜底
+			// 的 MALFORMED_*）：原值回带报出，避免客户端误读成普通 end_turn。
+			if finishReasonNeedsNonSafetyNote(cand.FinishReason) {
+				d.notes = append(d.notes, codec.FinishReasonNonSafetyNote(cand.FinishReason))
 			}
 		}
 	}
@@ -612,6 +633,9 @@ func (d *streamDecoder) closeCurrent() []ir.Event {
 func (d *streamDecoder) emitCall(call *wireFunctionCall, signature string) ([]ir.Event, error) {
 	out := d.closeCurrent()
 	d.sawCall = true
+	if call != nil && call.Name != "" {
+		d.sawUsableTool = true
+	}
 
 	index := d.nextIndex
 	d.nextIndex++
@@ -660,6 +684,15 @@ func (d *streamDecoder) Finish() []ir.Event {
 	if !d.sawBusinessStop && d.stopReason == "" {
 		d.terminal.State = ir.TerminalPrematureEOF
 		return d.emitErrorOnce(codec.PrematureEOFError())
+	}
+	// MALFORMED_* 且没有可用工具块：半段文本/空回合不能按 end_turn 成功收尾，
+	// 发一次可重试 ErrUpstream（502），让客户端/重试器走重试而非继续执行半截回答。
+	if d.malformedReason != "" && !d.sawUsableTool {
+		out := d.closeCurrent()
+		d.terminal.SawTerminalSignal = false
+		d.terminal.StopReason = ""
+		d.terminal.State = ir.TerminalFailed
+		return append(out, d.emitErrorOnce(malformedFinishError(d.malformedReason, d.malformedFinishMsg))...)
 	}
 	out := d.closeCurrent()
 	delta := ir.Event{Type: ir.EvMessageDelta, StopReason: d.stopReason, Usage: d.usage, ServiceTier: d.serviceTier}
@@ -747,10 +780,10 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		out.ServiceTier = normalizeServiceTier(w.UsageMetadata.ServiceTier)
 	}
 	if w.PromptFeedback != nil {
-		if w.PromptFeedback.BlockReason != "" {
+		if br := w.PromptFeedback.BlockReason; isPromptBlockReason(br) && !candidatesHaveParts(w.Candidates) {
 			out.StopReason = ir.StopContentFilter
 			// 与流式同一处置：具体阻断原因串带出，不只留一个 content_filter 停因。
-			notes = append(notes, codec.BlockReasonNote(w.PromptFeedback.BlockReason))
+			notes = append(notes, codec.BlockReasonNote(br))
 		}
 		// prompt 级按类别安全评级：与流式同一处置、同一措辞。不以 blockReason 为前提，
 		// 未拦截时的信息性评级同样报出。非流式 promptFeedback 只到达一次，直接就地报，
@@ -761,6 +794,7 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	}
 
 	var calls int
+	var malformedReason, malformedFinishMsg string
 	var droppedCitations int
 	var logprobs int
 	var safetyRatings int
@@ -777,10 +811,20 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		}
 		if cand.FinishReason != "" {
 			sr := convertFinishReason(cand.FinishReason)
-			out.StopReason = sr
-			// 与流式同一处置、同一措辞：失真折叠把原枚举回带报出。
-			if sr == ir.StopContentFilter && finishReasonMisfold(cand.FinishReason) {
-				notes = append(notes, codec.FinishReasonMisfoldNote(cand.FinishReason))
+			if isGeminiMalformedFinishReason(cand.FinishReason) {
+				malformedReason = cand.FinishReason
+				malformedFinishMsg = cand.FinishMessage
+			} else {
+				malformedReason = ""
+				malformedFinishMsg = ""
+			}
+			// sr 为空（FINISH_REASON_UNSPECIFIED）时不覆盖已判出的输入侧 blockReason 停因。
+			if sr != "" {
+				out.StopReason = sr
+			}
+			// 与流式同一处置、同一措辞：非安全类原枚举回带报出。
+			if finishReasonNeedsNonSafetyNote(cand.FinishReason) {
+				notes = append(notes, codec.FinishReasonNonSafetyNote(cand.FinishReason))
 			}
 		}
 		// 来源标注（grounding/citation metadata）在候选级到达，映射成 ir.Citation
@@ -867,6 +911,9 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		}
 		// 按类别内容安全评级：IR 无结构化槽位，探测计数报出（与流式同判据）。
 		safetyRatings += len(cand.SafetyRatings)
+	}
+	if malformedReason != "" && !hasUsableToolBlock(out.Content) {
+		return nil, notes, malformedFinishError(malformedReason, malformedFinishMsg)
 	}
 	if calls > 0 && (out.StopReason == "" || out.StopReason == ir.StopEndTurn) {
 		out.StopReason = ir.StopToolUse
@@ -1056,40 +1103,69 @@ func convertFinishReason(s string) ir.StopReason {
 		return ir.StopEndTurn
 	case "MAX_TOKENS":
 		return ir.StopMaxTokens
-	case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII":
-		return ir.StopContentFilter
-	// 这四个都是「回答没能正常产出」：OTHER 是本协议的兜底拦截原因，
-	// MALFORMED_FUNCTION_CALL 是模型生成的工具调用不合法而被丢弃，
-	// LANGUAGE 与 IMAGE_SAFETY 是语言与图片两类内容策略。
-	case "OTHER", "MALFORMED_FUNCTION_CALL", "LANGUAGE", "IMAGE_SAFETY":
+	// 精确的安全拦截枚举列表（与 google-genai FinishReason 的安全族对齐）：
+	// 只有这 8 个折成 content_filter，其余「模型/工具异常收尾」不得伪装成内容审查。
+	case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII",
+		"IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION":
 		return ir.StopContentFilter
 	case "FINISH_REASON_UNSPECIFIED", "":
 		// 上游没给：留空由聚合层兜底，不能当成被拦截。
 		return ""
 	default:
-		// 未识别的取值按安全侧兜底：把被拦截的回答当正常结束，
-		// 客户端会照着不完整的内容继续往下走。
-		return ir.StopContentFilter
+		// OTHER / LANGUAGE / MALFORMED_* / IMAGE_OTHER / 未识别新枚举：非安全停因。
+		// 若伴随可用工具块，Finish/非流式末尾会提升为 tool_use；MALFORMED_* 无可用
+		// 工具块则由 malformedFinishError 直接报可重试 ErrUpstream。
+		return ir.StopEndTurn
 	}
 }
 
-// finishReasonMisfold 判 finishReason 折进 content_filter 时是否**失真**（须报
-// FinishReasonMisfoldNote）。必须与 convertFinishReason 的枚举集保持同步：
-//   - 不折进 content_filter 的（STOP / MAX_TOKENS / 未指定 / 空）：无从失真，false；
-//   - 货真价实的内容策略拦截（SAFETY / RECITATION / LANGUAGE / OTHER / BLOCKLIST /
-//     PROHIBITED_CONTENT / SPII / IMAGE_SAFETY / IMAGE_PROHIBITED_CONTENT /
-//     IMAGE_RECITATION）：content_filter 忠实表达，false（另有 finishMessage 时
-//     由 FinishDetailNote 带原文）；
-//   - MALFORMED_FUNCTION_CALL：根本不是拦截，是模型工具调用不合法被丢弃，补救=重试
-//     而非改措辞，折进 content_filter 会误导 → true；
-//   - 任何未识别的新枚举：无从判断成因，折进 content_filter 可能失真 → true（把原
-//     枚举回带，宁可见真值也不静默贴错标签）。
-func finishReasonMisfold(s string) bool {
+// isGeminiMalformedFinishReason 判模型输出结构不合法族（MALFORMED_FUNCTION_CALL /
+// MALFORMED_RESPONSE 等）。这类原因是可重试的上游生成异常而非内容审查。
+func isGeminiMalformedFinishReason(s string) bool {
+	return strings.HasPrefix(s, "MALFORMED_")
+}
+
+// malformedFinishError 构造 MALFORMED_* 无可用工具块时的可重试上游错误
+// （对齐 Bifrost MalformedOutputError：502 + 小写枚举 code + finishMessage 原文）。
+func malformedFinishError(reason, finishMessage string) *ir.Error {
+	msg := "gemini returned " + reason + " with no usable output"
+	if finishMessage != "" {
+		msg += ": " + finishMessage
+	}
+	return ir.NewError(ir.ErrUpstream, 502, strings.ToLower(reason), msg)
+}
+
+func hasUsableToolBlock(blocks []ir.Block) bool {
+	for _, b := range blocks {
+		if b.Type == ir.BlockToolUse && b.ToolUse != nil && b.ToolUse.Name != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// isPromptBlockReason 判 promptFeedback.blockReason 是否是真实输入侧拦截值
+// （BLOCK_REASON_UNSPECIFIED 只是占位空值，不算拦截）。
+func isPromptBlockReason(br string) bool {
+	return br != "" && br != "BLOCK_REASON_UNSPECIFIED"
+}
+
+func candidatesHaveParts(cands []wireCandidate) bool {
+	for _, c := range cands {
+		if c.Content != nil && len(c.Content.Parts) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// finishReasonNeedsNonSafetyNote 判是否要为非安全类 finishReason 回带原枚举注记
+// （FinishReasonNonSafetyNote）：正常 STOP / MAX_TOKENS / 空 / 8 个精确安全枚举不报。
+func finishReasonNeedsNonSafetyNote(s string) bool {
 	switch s {
-	case "STOP", "MAX_TOKENS", "FINISH_REASON_UNSPECIFIED", "",
-		"SAFETY", "RECITATION", "LANGUAGE", "OTHER", "BLOCKLIST",
-		"PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY",
-		"IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION":
+	case "", "FINISH_REASON_UNSPECIFIED", "STOP", "MAX_TOKENS",
+		"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII",
+		"IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION":
 		return false
 	default:
 		return true
