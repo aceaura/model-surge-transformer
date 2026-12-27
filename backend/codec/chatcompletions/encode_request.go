@@ -83,6 +83,23 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 	w.N = req.Candidates
 	w.LogProbs = req.LogProbs
 	w.TopLogProbs = req.TopLogProbs
+	if req.TopLogProbs != nil {
+		// OpenAI Chat 官方契约：top_logprobs 取值 0–20，且「使用本参数时
+		// logprobs 必须设为 true」。跨协议来源（如 Responses 只有 top_logprobs
+		// 没有 logprobs 布尔键）或客户端漏给/错给开关时，裸发 top_logprobs
+		// 会被上游 400；超上限或负计数同样必拒。这里夹紧到 20、补齐开关
+		// true、省略负计数；只改局部副本指针，不回写调用方 IR。
+		if n := *req.TopLogProbs; n >= 0 {
+			if n > 20 {
+				n = 20
+			}
+			on := true
+			w.LogProbs = &on
+			w.TopLogProbs = &n
+		} else {
+			w.TopLogProbs = nil
+		}
+	}
 	w.LogitBias = req.LogitBias
 	// anthropic 方言 standard_only 翻译成 default；ultrafast 是 responses
 	// 专属，本族值集 provably 装不下——丢弃由 DescribeLossy 报出。
