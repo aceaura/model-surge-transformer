@@ -154,12 +154,30 @@ type wireBlock struct {
 }
 
 // MarshalJSON 有原文的不透明块整块原样写出，其余按字段序列化。
+//
+// text 块的 text 在官方 TextBlock / TextBlockParam 中均为必填（空串合法）：
+// Text 带 omitempty 会在空串时把键吞成 {"type":"text"}，被官方 anthropic SDK
+// 响应模型（Message）与请求模型（MessageCreateParams）双双拒收。非流式响应与
+// 出站请求直接 json.Marshal([]wireBlock) 不经流式 marshalStartBlock，故在
+// MarshalJSON 内补齐；非空 text 与非 text 块字节完全不变，只在尾部追键不重排。
 func (b wireBlock) MarshalJSON() ([]byte, error) {
 	if len(b.Raw) > 0 {
 		return b.Raw, nil
 	}
 	type plain wireBlock
-	return json.Marshal(plain(b))
+	data, err := json.Marshal(plain(b))
+	if err != nil || b.Type != blockText || b.Text != "" {
+		return data, err
+	}
+	sep := ","
+	if len(data) == 2 {
+		sep = ""
+	}
+	out := make([]byte, 0, len(data)+len(`,"text":""`))
+	out = append(out, data[:len(data)-1]...)
+	out = append(out, sep...)
+	out = append(out, `"text":""}`...)
+	return out, nil
 }
 
 // citationIn text 块 citations 数组元素的解码形状：官方 union 五种形态的字段并集。
