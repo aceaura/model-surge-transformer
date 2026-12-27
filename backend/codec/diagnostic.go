@@ -100,6 +100,8 @@ func noteVerb(note string) (Action, string, bool) {
 		return ActionEstimated, strings.TrimPrefix(note, "estimated "), false
 	case strings.HasPrefix(note, "filled in "):
 		return ActionFilled, strings.TrimPrefix(note, "filled in "), false
+	case strings.HasPrefix(note, "replaced "):
+		return ActionRewritten, trimFieldSubject(strings.TrimPrefix(note, "replaced ")), true
 	case strings.HasPrefix(note, "rewrote "):
 		return ActionRewritten, strings.TrimPrefix(note, "rewrote "), false
 	case strings.HasPrefix(note, "ignored override of "):

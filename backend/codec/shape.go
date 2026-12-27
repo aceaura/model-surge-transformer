@@ -132,6 +132,12 @@ func (c *noteCollector) rewrite(field, why string) {
 	c.put(fmt.Sprintf("rewrote %s (%s cannot express it: %s)", field, c.name, why))
 }
 
+// replaceLoss 记录「形状被改写但语义有损」的动作：输出 "replaced " 前缀，
+// 由 noteVerb 映射为 ActionRewritten + SeverityLoss（F-05b，区别于无损 rewrite）。
+func (c *noteCollector) replaceLoss(field, why string) {
+	c.put(fmt.Sprintf("replaced %s: %s", field, why))
+}
+
 func (c *noteCollector) put(text string) {
 	if c.seen == nil {
 		c.seen = map[string]bool{}
@@ -245,12 +251,23 @@ func shapeToolSchema(t *ir.Tool, caps Capabilities, c *noteCollector) {
 	// 合法性判定不走 Normalize：方言为空时它直接原样返回，坏字节会一路
 	// 送到编码器里炸成不可重试的错。schema 坏了不等于这轮对话没救，
 	// 把工具降级成「无参数可调用」比整轮 400 对用户更有用。
-	if raw != "" && !json.Valid([]byte(raw)) {
-		c.rewrite("tool schema", "schema is not valid JSON, replaced with an empty object schema")
-		t.Schema = emptyObjectSchema
-		return
+	if raw != "" {
+		if !json.Valid([]byte(raw)) {
+			c.replaceLoss("tool schema", "schema is not valid JSON, replaced with an empty object schema (tool parameter constraints lost)")
+			t.Schema = emptyObjectSchema
+			return
+		}
+		// 合法 JSON 但根不是 object（如 [1,2]、"abc"、42）同样不能当对象参数 schema
+		// 发给上游：原样替换为空对象壳，但必须报 loss 而非 info（F-05b①）。
+		var rootObj map[string]any
+		if err := json.Unmarshal([]byte(raw), &rootObj); err != nil || rootObj == nil {
+			c.replaceLoss("tool schema", "schema root is not a JSON object, replaced with an empty object schema (tool parameter constraints lost)")
+			t.Schema = emptyObjectSchema
+			return
+		}
 	}
 	if raw == "" {
+		// 客户端本就没提供 schema：补空对象壳属兜底，不报有损。
 		t.Schema = emptyObjectSchema
 		raw = emptyObjectSchema
 	} else if filled, ok := fillObjectType(raw); ok {
@@ -264,7 +281,7 @@ func shapeToolSchema(t *ir.Tool, caps Capabilities, c *noteCollector) {
 
 	res, err := schemadialect.Normalize([]byte(raw), caps.SchemaDialect)
 	if err != nil {
-		c.rewrite("tool schema", "schema is not valid JSON, replaced with an empty object schema")
+		c.replaceLoss("tool schema", "schema is not valid JSON, replaced with an empty object schema (tool parameter constraints lost)")
 		t.Schema = emptyObjectSchema
 		return
 	}
@@ -288,16 +305,32 @@ func shapeToolSchema(t *ir.Tool, caps Capabilities, c *noteCollector) {
 	}
 }
 
-// fillObjectType 在 schema 顶层缺 type 时补上 object，返回补齐后的字节。
-// 已有 type、或根不是 JSON 对象时返回 ok=false，调用方照原样使用。
-//
-// 只看顶层：子 schema 缺 type 上游多能容忍，顶层缺则一定被拒。
+// fillObjectType 在 schema 顶层缺 type 时谨慎补 object（F-05b②）：
+// 仅当根是 JSON 对象、不含任何 type/组合/$ref/not/const/enum 关键字，且确实带有
+// 非空 properties 或 required 时才补。纯 anyOf/oneOf/$ref/not 组合根绝不硬塞
+// type:"object"（否则会与非对象分支冲突产生永不匹配的 schema）。
 func fillObjectType(raw string) (string, bool) {
 	var obj map[string]any
-	if err := json.Unmarshal([]byte(raw), &obj); err != nil {
+	if err := json.Unmarshal([]byte(raw), &obj); err != nil || obj == nil {
 		return "", false
 	}
 	if _, ok := obj["type"]; ok {
+		return "", false
+	}
+	for _, k := range []string{"anyOf", "oneOf", "allOf", "$ref", "not", "const", "enum"} {
+		if _, exists := obj[k]; exists {
+			return "", false
+		}
+	}
+	hasProps := false
+	if props, ok := obj["properties"].(map[string]any); ok && len(props) > 0 {
+		hasProps = true
+	}
+	hasReq := false
+	if reqList, ok := obj["required"].([]any); ok && len(reqList) > 0 {
+		hasReq = true
+	}
+	if !hasProps && !hasReq {
 		return "", false
 	}
 	obj["type"] = "object"
@@ -328,8 +361,9 @@ func shapeToolChoice(req *ir.Request, c *noteCollector) {
 		}
 	}
 	// 指向未声明的工具同样是不可重试的 400。降级 auto 而非丢弃：
-	// 客户端的意图是「要用工具」，auto 比完全不给保留得更多。
-	c.rewrite("tool_choice", "the named tool is not declared in this request, downgraded to auto")
+	// 客户端的意图是「要用工具」，auto 比完全不给保留得更多；但「必须调指定
+	// 工具」的保证确实丢了，必须报 loss 让 Strict 拒绝（F-05b③）。
+	c.replaceLoss("tool_choice", "the named tool is not declared in this request, downgraded to auto (forced tool constraint lost)")
 	req.ToolChoice = &ir.ToolChoice{Mode: ir.ToolChoiceAuto}
 }
 
