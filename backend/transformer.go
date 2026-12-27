@@ -188,15 +188,25 @@ func (t *Transformer) EncodeRequestFrom(inbound string, req *ir.Request, target 
 		return EncodeResult{}, err
 	}
 	diags := append(preDiags, codec.DiagnosticsFromNotes(notes, inbound, target.Protocol, codec.StageEncodeRequest)...)
-	if t.strict && codec.HasLoss(diags) {
-		return EncodeResult{}, &UnsupportedSemanticError{Diagnostics: diags}
-	}
 
-	body, paramNotes, err := wireparam.Apply(body, target.Defaults, target.Overrides)
+	// wireparam 覆盖也属于编码 Attempt 的一部分：先做带分级守卫与 wire
+	// 不变量回退的 ApplySafe，再对全量诊断跑 Strict 终检（F-04），杜绝
+	// Overrides 在 Strict 检查之后制造 max_tokens/budget_tokens 冲突或
+	// 覆写结构容器。Policy 取目标协议 Caps，与 Shape 判定同源。
+	caps := c.Caps()
+	body, paramNotes, err := wireparam.ApplySafe(body, target.Defaults, target.Overrides, wireparam.Policy{
+		Protocol:                 target.Protocol,
+		MinThinkingBudget:        caps.MinThinkingBudget,
+		MaxTemperature:           caps.MaxTemperature,
+		ThinkingExcludesSampling: caps.ThinkingExcludesSampling,
+	})
 	if err != nil {
 		return EncodeResult{}, err
 	}
 	diags = append(diags, codec.DiagnosticsFromNotes(paramNotes, inbound, target.Protocol, codec.StageEncodeRequest)...)
+	if t.strict && codec.HasLoss(diags) {
+		return EncodeResult{}, &UnsupportedSemanticError{Diagnostics: diags}
+	}
 	return EncodeResult{Body: body, Diagnostics: diags}, nil
 }
 

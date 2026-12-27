@@ -28,14 +28,14 @@ const (
 type Action string
 
 const (
-	ActionDropped    Action = "dropped"
-	ActionRewritten  Action = "rewritten"
-	ActionTruncated  Action = "truncated"
+	ActionDropped     Action = "dropped"
+	ActionRewritten   Action = "rewritten"
+	ActionTruncated   Action = "truncated"
 	ActionSynthesized Action = "synthesized"
-	ActionEstimated  Action = "estimated"
-	ActionRejected   Action = "rejected"
-	ActionForwarded  Action = "forwarded"
-	ActionFilled     Action = "filled"
+	ActionEstimated   Action = "estimated"
+	ActionRejected    Action = "rejected"
+	ActionForwarded   Action = "forwarded"
+	ActionFilled      Action = "filled"
 )
 
 // Diagnostic 是结构化有损诊断：Code 稳定可聚合，Path 定位字段，
@@ -71,6 +71,10 @@ func noteVerb(note string) (Action, string) {
 		return ActionForwarded, strings.TrimPrefix(note, "forwarded ")
 	case strings.HasPrefix(note, "rewrote "):
 		return ActionRewritten, strings.TrimPrefix(note, "rewrote ")
+	case strings.HasPrefix(note, "ignored override of "):
+		return ActionRejected, trimFieldSubject(strings.TrimPrefix(note, "ignored override of "))
+	case strings.HasPrefix(note, "ignored default of "):
+		return ActionRejected, trimFieldSubject(strings.TrimPrefix(note, "ignored default of "))
 	case strings.HasPrefix(note, "prefixed "):
 		return ActionRewritten, strings.TrimPrefix(note, "prefixed ")
 	case strings.HasPrefix(note, "truncated "):
@@ -78,6 +82,14 @@ func noteVerb(note string) (Action, string) {
 	default:
 		return ActionRewritten, note
 	}
+}
+
+// trimFieldSubject 去掉 "ignored override of model: ..." 里的原因尾巴，只留键名。
+func trimFieldSubject(s string) string {
+	if i := strings.IndexByte(s, ':'); i > 0 {
+		return s[:i]
+	}
+	return s
 }
 
 // fieldKey 把注记主语归一成稳定键：截到第一个 " (" 之前，去掉序号与空白。
