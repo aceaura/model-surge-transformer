@@ -38,6 +38,7 @@ func (m *wireMessage) UnmarshalJSON(data []byte) error {
 	m.ReasoningContent = text
 	m.reasoningAltDropped = altDropped
 	m.reasoningEncrypted, m.reasoningSignature = reasoningArtifactsFromRD(aux.RD, m.ReasoningContent)
+	m.reasoningSignedDetails = signedReasoningDetailsFromRD(aux.RD, m.ReasoningContent)
 	return nil
 }
 
@@ -184,6 +185,60 @@ func isAnthropicThinkingSignature(sig string) bool {
 	return !codec.ForeignSignature(&ir.Thinking{Signature: sig, SignatureFrom: codec.ProtocolAnthropic}, codec.ProtocolAnthropic)
 }
 
+type signedReasoningDetail struct{ text, sig string }
+
+// signedReasoningDetailsFromRD 提取多段各自带 Anthropic 签名的思考块。
+// 保守门控：至少两段签名条目、全部签名校验通过、且各段 text 按序拼接恰好等于
+// 合并后的 ReasoningContent（保证 reasoning_details 正文就是胜出正文，没有更高优先级
+// 的 reasoning_content / reasoning 覆盖，也没有混入未配签名的额外正文或摘要）。
+// 不满足任一条件返回 nil，走原有单块合并路径。
+func signedReasoningDetailsFromRD(rdRaw json.RawMessage, mergedText string) []signedReasoningDetail {
+	if mergedText == "" {
+		return nil
+	}
+	trimmed := bytes.TrimSpace(rdRaw)
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		return nil
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(trimmed, &items); err != nil {
+		return nil
+	}
+	var out []signedReasoningDetail
+	var joined strings.Builder
+	for _, raw := range items {
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+			return nil
+		}
+		var typ, text, sig string
+		if r, ok := obj["type"]; ok {
+			_ = json.Unmarshal(r, &typ)
+		}
+		if strings.Contains(strings.ToLower(typ), "encrypted") {
+			continue
+		}
+		if r, ok := obj["text"]; ok {
+			_ = json.Unmarshal(r, &text)
+		}
+		if r, ok := obj["signature"]; ok {
+			_ = json.Unmarshal(r, &sig)
+		}
+		if text == "" && sig == "" {
+			continue
+		}
+		if text == "" || sig == "" || !isAnthropicThinkingSignature(sig) {
+			return nil
+		}
+		out = append(out, signedReasoningDetail{text: text, sig: sig})
+		joined.WriteString(text)
+	}
+	if len(out) < 2 || joined.String() != mergedText {
+		return nil
+	}
+	return out
+}
+
 // chatThinkingBlocks 把消息的思考凭据与合并思考正文转成 IR 思考块序列：
 // redacted_thinking 在前，签名/正文思考块紧随其后，调用方统一放在正文与工具块之前。
 func chatThinkingBlocks(m *wireMessage) []ir.Block {
@@ -192,6 +247,14 @@ func chatThinkingBlocks(m *wireMessage) []ir.Block {
 		out = append(out, ir.Block{Type: ir.BlockThinking, Thinking: &ir.Thinking{
 			Redacted: true, RedactedData: data, SignatureFrom: codec.ProtocolAnthropic,
 		}})
+	}
+	if len(m.reasoningSignedDetails) >= 2 {
+		for _, d := range m.reasoningSignedDetails {
+			out = append(out, ir.Block{Type: ir.BlockThinking, Thinking: &ir.Thinking{
+				Text: d.text, Signature: d.sig, SignatureFrom: codec.ProtocolAnthropic,
+			}})
+		}
+		return out
 	}
 	if m.ReasoningContent != "" {
 		th := &ir.Thinking{Text: m.ReasoningContent, SignatureFrom: Name}

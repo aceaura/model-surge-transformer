@@ -144,6 +144,10 @@ type wireMessage struct {
 	// 单条 thinking 签名，供 IR 还原 redacted_thinking / thinking.signature。
 	reasoningEncrypted []string
 	reasoningSignature string
+	// reasoningSignedDetails 在 reasoning_details 含 >=2 段各自带合法 Anthropic 签名的
+	// 思考正文、且这些正文与最终合并思考正文完全一致时，按原顺序保留每段正文与签名，
+	// 避免合并成单个思考块后只能挂一段签名而丢掉其余签名。
+	reasoningSignedDetails []signedReasoningDetail
 }
 
 // annotation 是消息级来源标注。type 目前只有 url_citation 一种，
