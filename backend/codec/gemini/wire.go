@@ -530,7 +530,7 @@ type wireError struct {
 // 没有行为差异的分支。
 type wireErrorDetail struct {
 	Type string `json:"@type,omitempty"`
-	// RetryDelay 是 Go duration 串，形如 "0.201506475s"。
+	// RetryDelay 是 google.protobuf.Duration 的 JSON 串（秒数加 s 后缀），形如 "0.201506475s" 或 "90s"。
 	RetryDelay string `json:"retryDelay,omitempty"`
 }
 

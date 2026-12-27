@@ -5,6 +5,7 @@
 package ratelimit
 
 import (
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -56,6 +57,7 @@ func ResetAt(h http.Header, now time.Time) time.Time {
 	}
 
 	consider(parseRetryAfter(h.Get("Retry-After"), now))
+	consider(parseRetryAfterMs(h.Get("Retry-After-Ms"), now))
 	for _, name := range resetHeaders {
 		consider(epochOrOffset(h.Get(name), now))
 	}
@@ -90,6 +92,23 @@ func parseRetryAfter(raw string, now time.Time) time.Time {
 		return t
 	}
 	return time.Time{}
+}
+
+// parseRetryAfterMs 解析非标准的 retry-after-ms（毫秒数值，允许小数）。
+//
+// 官方 anthropic 与 openai SDK 都把它排在 Retry-After 之前（精度更高，Azure
+// OpenAI 等上游会同时回 retry-after-ms: 2500 与 Retry-After: 30）。这里不抬
+// minOffset 下限，与 parseRetryAfter 秒数支保持一致；可信与否仍由地平线闸门统一判。
+func parseRetryAfterMs(raw string, now time.Time) time.Time {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return time.Time{}
+	}
+	ms, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return time.Time{}
+	}
+	return offsetFrom(ms/1000, now)
 }
 
 // epoch 边界：1e9 ≈ 2001-09-09，1e11 ≈ 5138 年。
@@ -172,11 +191,20 @@ func HeaderSeconds(t, now time.Time) (string, bool) {
 	return strconv.FormatInt(secs, 10), true
 }
 
-// offsetFrom 把相对秒数加到当下。非正数返回零值——「0 秒后重试」
+// offsetFrom 把相对秒数加到当下。非正数（含 NaN）返回零值——「0 秒后重试」
 // 与「没说」无从区分，而当成没说是保守的那一侧。
 func offsetFrom(secs float64, now time.Time) time.Time {
-	if secs <= 0 {
+	// 写成 !(secs > 0) 而非 secs <= 0：NaN 与任何数比较都返回 false，
+	// 只有前者能把 NaN 一并挡在门外。±Inf 同样不是有效时长，直接判零。
+	if !(secs > 0) || math.IsInf(secs, 0) {
 		return time.Time{}
+	}
+	// time.Duration 上限约 292 年。超出这个量级的秒数乘 1e9 后若直接转 int64
+	// 会依赖架构相关的溢出行为；这里钉到一个确定落在 24h 地平线之外的时刻，
+	// 交由 ResetAt 的可信性闸门统一判掉，语义等价于「值不可信」。
+	const maxDurationSecs = float64(math.MaxInt64) / float64(time.Second)
+	if secs >= maxDurationSecs {
+		return now.Add(maxResetHorizon + time.Second)
 	}
 	return now.Add(time.Duration(secs * float64(time.Second)))
 }

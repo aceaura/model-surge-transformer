@@ -2,6 +2,8 @@ package gemini
 
 import (
 	"encoding/json"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/aceaura/model-surge-transformer/backend/codec"
@@ -152,7 +154,7 @@ func renderErrorBody(err *ir.Error, forStream bool) (int, []byte) {
 	if !err.RetryAfter.IsZero() {
 		if d := time.Until(err.RetryAfter); d > 0 {
 			details = append(details, wireErrDetailOut{
-				Type: retryInfoType, RetryDelay: d.Round(time.Millisecond).String(),
+				Type: retryInfoType, RetryDelay: protoDurationSeconds(d.Round(time.Millisecond)),
 			})
 		}
 	}
@@ -168,6 +170,24 @@ func renderErrorBody(err *ir.Error, forStream bool) (int, []byte) {
 // RenderError 渲染面向 Gemini 客户端的非流式错误响应。
 func RenderError(err *ir.Error) (int, []byte) {
 	return renderErrorBody(err, false)
+}
+
+// protoDurationSeconds 把非负时长格式化成 google.protobuf.Duration 的 JSON 形态。
+//
+// 规范（protojson）只认「十进制秒 + s 后缀」，如 "90s"、"1.25s"；Go 的
+// Duration.String() 对 ≥1 分钟的时长会产出 "1m30s"，protojson 解析器会直接拒收。
+func protoDurationSeconds(d time.Duration) string {
+	if d < 0 {
+		d = -d
+	}
+	secs := int64(d / time.Second)
+	ms := int64((d % time.Second) / time.Millisecond)
+	if ms == 0 {
+		return strconv.FormatInt(secs, 10) + "s"
+	}
+	frac := strconv.FormatInt(ms+1000, 10)[1:]
+	frac = strings.TrimRight(frac, "0")
+	return strconv.FormatInt(secs, 10) + "." + frac + "s"
 }
 
 // RenderStreamError 渲染面向 Gemini 客户端的流内错误帧（alt=sse data 帧，
