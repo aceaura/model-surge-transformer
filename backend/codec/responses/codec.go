@@ -199,7 +199,7 @@ func (outboundCodec) Caps() codec.Capabilities {
 		// 图片走 input_image，wav/mp3 走 input_audio，其余走 input_file。
 		MediaTypes: []string{
 			"image/png", "image/jpeg", "image/gif", "image/webp",
-			"audio/wav", "audio/mpeg",
+			"audio/wav", "audio/mpeg", "audio/ogg", "audio/mp4", "audio/webm",
 			"application/pdf", "text/plain", "text/csv", "application/json",
 		},
 	}

@@ -392,13 +392,18 @@ func joinText(blocks []ir.Block) string {
 // encodeMediaPart 把媒体块编成本协议的原生 part。
 // 返回 ok=false 表示本协议表达不了，交由调用方降级为文本。
 func encodeMediaPart(b ir.Block) (wirePart, bool) {
+	media := codec.SniffMediaType(b.Media)
 	if b.Media.FileID != "" && !b.Media.HasPayload() {
+		// 音频引用原生走扁平 input_audio.file_id，不能错投成文档 input_file。
+		// 容器音频可省略 format（官方 EncodedAudioFormatParam 非必填）；
+		// audio/pcm 无采样率无法自解释，仍走原回退。
+		if b.Type == ir.BlockAudio && media != "audio/pcm" {
+			return wirePart{Type: partInputAudio, FileID: b.Media.FileID}, true
+		}
 		// input_file 原生收 file_id：同族往返原样带回，不代取内容。
-		// 这一支不看媒体类型——引用形态本来就不带字节，类型无从嗅起。
 		return wirePart{Type: partInputFile, Filename: b.Media.Name,
 			FileID: b.Media.FileID}, true
 	}
-	media := codec.SniffMediaType(b.Media)
 	// 白名单判定与有损诊断共用 Caps，避免两处漂移。
 	if !(outboundCodec{}.Caps().AcceptsMedia(media)) {
 		return wirePart{}, false
@@ -409,14 +414,26 @@ func encodeMediaPart(b ir.Block) (wirePart, bool) {
 		return encodeImagePart(b.Media)
 
 	case strings.HasPrefix(media, "audio/"):
-		// input_audio 只接受内联 base64 与它认得的格式名。
-		format := audioFormat(media)
-		if b.Media.Data == "" || format == "" {
-			return wirePart{}, false
+		// wav/mp3 保持本仓锁定的经典嵌套 input_audio 形态。
+		if format := audioFormat(media); b.Media.Data != "" && format != "" {
+			return wirePart{Type: partInputAudio, InputAudio: &wireInputAudio{
+				Data: b.Media.Data, Format: format,
+			}}, true
 		}
-		return wirePart{Type: partInputAudio, InputAudio: &wireInputAudio{
-			Data: b.Media.Data, Format: format,
-		}}, true
+		// ogg/mp4/webm 容器音频走官方扁平 input_audio（audio_url data URL + format 对象）。
+		// 官方扁平 audio_url 只支持 data URL、不支持远程链接；URL-only 仍降级并报注记。
+		if b.Media.Data != "" {
+			switch media {
+			case "audio/ogg", "audio/mp4", "audio/webm":
+				formatJSON, _ := json.Marshal(struct {
+					Type string `json:"type"`
+				}{Type: media})
+				return wirePart{Type: partInputAudio,
+					AudioURL:    "data:" + media + ";base64," + b.Media.Data,
+					AudioFormat: formatJSON}, true
+			}
+		}
+		return wirePart{}, false
 
 	case b.Media.Data != "" && media != "":
 		return wirePart{Type: partInputFile, Filename: codec.DefaultInlineFileName(b.Media.Name, media),
