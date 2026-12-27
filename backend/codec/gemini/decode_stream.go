@@ -1261,6 +1261,16 @@ func normalizeServiceTier(s string) string {
 }
 
 func convertUsage(u wireUsage) (ir.Usage, int) {
+	// 吸收 LiteLLM is_candidate_token_count_inclusive：部分上游把 thoughtsTokenCount
+	// 包含在 candidatesTokenCount 内（此时 totalTokenCount == prompt + candidates + toolUse，
+	// 不再单列加 thoughts）。满足该恒等式（且 total>0、0 < thoughts <= candidates）时
+	// 不再二次加 thoughts，避免输出 token 与 total 重复计入；否则按官方四项和口径相加。
+	outputTokens := u.CandidatesTokenCount + u.ThoughtsTokenCount
+	if u.TotalTokenCount > 0 && u.ThoughtsTokenCount > 0 &&
+		u.ThoughtsTokenCount <= u.CandidatesTokenCount &&
+		u.TotalTokenCount == u.PromptTokenCount+u.CandidatesTokenCount+u.ToolUsePromptTokenCount {
+		outputTokens = u.CandidatesTokenCount
+	}
 	out := ir.Usage{
 		// 官方 toolUsePromptTokenCount 是「工具执行结果回喂模型作为输入」的
 		// token（types.py 原文：results from tool executions, which are provided
@@ -1271,7 +1281,7 @@ func convertUsage(u wireUsage) (ir.Usage, int) {
 		// promptTokenCount + toolUsePromptTokenCount。IR 无独立工具输入槽位，
 		// 按设计文档 §20.7.1 方案 A 并入新鲜输入 InputTokens。
 		InputTokens:     u.PromptTokenCount + u.ToolUsePromptTokenCount,
-		OutputTokens:    u.CandidatesTokenCount + u.ThoughtsTokenCount,
+		OutputTokens:    outputTokens,
 		ReasoningTokens: u.ThoughtsTokenCount,
 		CacheReadTokens: u.CachedContentTokens,
 	}
