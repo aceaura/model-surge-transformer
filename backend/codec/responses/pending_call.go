@@ -35,10 +35,14 @@ func pendValue(p *pendingCall) string {
 }
 
 // callOutputIndex 优先用 item_id 二级索引把增量帧路由到所属条目槽：
-// 官方 delta/done 帧必带 item_id，少数上游 output_index 会漂或复用。
+// 官方 delta/done 帧必带 item_id（item.done 在 ev.Item.ID 上），少数上游 output_index 会漂或复用。
 func (d *streamDecoder) callOutputIndex(ev wireStreamEvent) int {
-	if ev.ItemID != "" {
-		if oi, ok := d.itemIDOutput[ev.ItemID]; ok {
+	id := ev.ItemID
+	if id == "" && ev.Item != nil {
+		id = ev.Item.ID
+	}
+	if id != "" {
+		if oi, ok := d.itemIDOutput[id]; ok {
 			return oi
 		}
 	}

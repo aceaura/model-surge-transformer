@@ -271,7 +271,7 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 				d.refused = true
 				kind = ir.BlockRefusal
 			}
-			idx, opened := d.slot(partKey(ev.OutputIndex, ev.ContentIndex), kind)
+			idx, opened := d.slot(partKey(d.callOutputIndex(ev), ev.ContentIndex), kind)
 			out := d.start(ev)
 			out = append(out, opened...)
 			// part 开启帧可能已带完整文本（非增量实现），带了就当一次 delta 发出。
@@ -297,7 +297,7 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 			d.refused = true
 			kind = ir.BlockRefusal
 		}
-		idx, opened := d.slot(partKey(ev.OutputIndex, ev.ContentIndex), kind)
+		idx, opened := d.slot(partKey(d.callOutputIndex(ev), ev.ContentIndex), kind)
 		out := append(d.start(ev), opened...)
 		d.accText(idx, ev.Delta)
 		return append(out, ir.Event{Type: ir.EvTextDelta, Index: idx, Text: ev.Delta}), nil
@@ -316,7 +316,7 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		if len(cs) == 0 {
 			return nil, nil
 		}
-		key := partKey(ev.OutputIndex, ev.ContentIndex)
+		key := partKey(d.callOutputIndex(ev), ev.ContentIndex)
 		idx, ok := d.lookup(key)
 		if !ok {
 			return nil, nil
@@ -346,11 +346,12 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		if kind == evReasoningSummaryText && ev.SummaryIndex > 0 {
 			d.mergedSummary++
 		}
+		rkey := reasoningKey(d.callOutputIndex(ev))
 		if kind == evReasoningTextDelta {
 			// content 通道增量：本块正文是 reasoning_text 而非摘要，记一次。
-			d.contentChannel[reasoningKey(ev.OutputIndex)] = struct{}{}
+			d.contentChannel[rkey] = struct{}{}
 		}
-		idx, opened := d.slot(reasoningKey(ev.OutputIndex), ir.BlockThinking)
+		idx, opened := d.slot(rkey, ir.BlockThinking)
 		out := append(d.start(ev), opened...)
 		d.accText(idx, ev.Delta)
 		return append(out, ir.Event{Type: ir.EvThinkingDelta, Index: idx, Text: ev.Delta}), nil
@@ -361,13 +362,13 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 	case evOutputTextDone:
 		// 完整终态在这一帧。此前整个事件落到 default 被丢掉，只发终态
 		// 不发增量的 done-only 上游整段正文一个字都到不了客户端。
-		return d.backfill(partKey(ev.OutputIndex, ev.ContentIndex), ir.BlockText,
+		return d.backfill(partKey(d.callOutputIndex(ev), ev.ContentIndex), ir.BlockText,
 			ev.Text, ir.EvTextDelta), nil
 
 	case evRefusalDone:
 		// 终态帧携带完整拒绝正文：done-only 上游全靠这一帧。块型与
 		// delta 路径一致（refusal 独立块），backfill 只补缺失后缀。
-		return d.backfill(partKey(ev.OutputIndex, ev.ContentIndex), ir.BlockRefusal,
+		return d.backfill(partKey(d.callOutputIndex(ev), ev.ContentIndex), ir.BlockRefusal,
 			ev.Refusal, ir.EvTextDelta), nil
 
 	case evContentPartDone:
@@ -383,10 +384,9 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 			if ev.Part.Type == partRefusal {
 				kind = ir.BlockRefusal
 			}
-			out := d.backfill(partKey(ev.OutputIndex, ev.ContentIndex), kind,
-				partText(ev.Part), ir.EvTextDelta)
-			return append(out, d.doneCitations(
-				partKey(ev.OutputIndex, ev.ContentIndex), ev.Part)...), nil
+			key := partKey(d.callOutputIndex(ev), ev.ContentIndex)
+			out := d.backfill(key, kind, partText(ev.Part), ir.EvTextDelta)
+			return append(out, d.doneCitations(key, ev.Part)...), nil
 		}
 		return nil, nil
 
@@ -396,11 +396,11 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		if kind == evReasoningSummaryTextDone && ev.SummaryIndex > 0 {
 			d.mergedSummary++
 		}
+		rkey := reasoningKey(d.callOutputIndex(ev))
 		if kind == evReasoningTextDone {
-			d.contentChannel[reasoningKey(ev.OutputIndex)] = struct{}{}
+			d.contentChannel[rkey] = struct{}{}
 		}
-		return d.backfill(reasoningKey(ev.OutputIndex), ir.BlockThinking,
-			ev.Text, ir.EvThinkingDelta), nil
+		return d.backfill(rkey, ir.BlockThinking, ev.Text, ir.EvThinkingDelta), nil
 
 	case evReasoningSummaryPartDone:
 		// 有的网关只发这一帧推理终态。
@@ -410,7 +410,7 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		if ev.SummaryIndex > 0 {
 			d.mergedSummary++
 		}
-		return d.backfill(reasoningKey(ev.OutputIndex), ir.BlockThinking,
+		return d.backfill(reasoningKey(d.callOutputIndex(ev)), ir.BlockThinking,
 			ev.Part.Text, ir.EvThinkingDelta), nil
 
 	case evCompleted, evIncomplete, evFailed:
@@ -471,6 +471,11 @@ func (d *streamDecoder) itemAdded(ev wireStreamEvent) ([]ir.Event, error) {
 	if ev.Item == nil {
 		return out, nil
 	}
+	// message / reasoning 也登记 item_id → output_index 二级索引，与工具一致：
+	// 后续 part/reasoning 增量若 output_index 漂移或省略，仍归回原条目槽。
+	if ev.Item.ID != "" && (ev.Item.Type == itemMessage || ev.Item.Type == itemReasoning) {
+		d.itemIDOutput[ev.Item.ID] = ev.OutputIndex
+	}
 	switch ev.Item.Type {
 	case itemFunctionCall:
 		return d.addToolCallItem(out, ev, false), nil
@@ -497,8 +502,9 @@ func (d *streamDecoder) itemAdded(ev wireStreamEvent) ([]ir.Event, error) {
 
 // itemDone 闭合该条目下的全部块。
 func (d *streamDecoder) itemDone(ev wireStreamEvent) []ir.Event {
-	prefix := fmt.Sprintf("%d:", ev.OutputIndex)
-	reasoning := reasoningKey(ev.OutputIndex)
+	oi := d.callOutputIndex(ev)
+	prefix := fmt.Sprintf("%d:", oi)
+	reasoning := reasoningKey(oi)
 	var out []ir.Event
 	if ev.Item != nil {
 		// 条目级 status 未完成标记（in_progress/incomplete）没有 IR 槽位，且同族
@@ -511,7 +517,7 @@ func (d *streamDecoder) itemDone(ev wireStreamEvent) []ir.Event {
 		switch ev.Item.Type {
 		case itemMessage:
 			// done-only 上游的整条正文只在 item.content 里，前面一帧增量都没有。
-			out = append(out, d.completeItemParts(ev.OutputIndex, ev.Item.Content)...)
+			out = append(out, d.completeItemParts(oi, ev.Item.Content)...)
 			// phase 是上游给该 output message 的阶段标记（commentary|final_answer）：
 			// IR 响应模型扁平无消息级槽位，解码即丢，计数经 Notes() 报出。只在
 			// done 终态帧计一次（added 帧的 message 走 default 不处理，且 phase 以
