@@ -2,6 +2,7 @@ package gemini
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -150,6 +151,7 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 					Data:      p.InlineData.Data,
 					Name:      p.InlineData.DisplayName,
 				}
+				m.Data, m.MediaType = normalizeGeminiInline(m.Data, m.MediaType)
 				blocks = append(blocks, ir.Block{Type: codec.MediaKindFor(m.MediaType), Media: m})
 
 			case p.FileData != nil:
@@ -158,6 +160,7 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 					URL:       p.FileData.FileURI,
 					Name:      p.FileData.DisplayName,
 				}
+				m = normalizeGeminiFile(m)
 				blocks = append(blocks, ir.Block{Type: codec.MediaKindFor(m.MediaType), Media: m})
 
 			case p.Text != "":
@@ -247,6 +250,7 @@ func functionResponseContent(text string, parts []wireFunctionResponsePart) []ir
 				Data:      rp.InlineData.Data,
 				Name:      rp.InlineData.DisplayName,
 			}
+			m.Data, m.MediaType = normalizeGeminiInline(m.Data, m.MediaType)
 			media = append(media, ir.Block{Type: codec.MediaKindFor(m.MediaType), Media: m})
 		}
 		if rp.FileData != nil && rp.FileData.FileURI != "" {
@@ -255,6 +259,7 @@ func functionResponseContent(text string, parts []wireFunctionResponsePart) []ir
 				URL:       rp.FileData.FileURI,
 				Name:      rp.FileData.DisplayName,
 			}
+			m = normalizeGeminiFile(m)
 			media = append(media, ir.Block{Type: codec.MediaKindFor(m.MediaType), Media: m})
 		}
 	}
@@ -564,4 +569,67 @@ func lowerGeminiSchemaNode(m map[string]any) {
 			}
 		}
 	}
+}
+
+// normalizeGeminiInline 剥掉 data 里误带的 base64 data URI 头（头 mime 在 mimeType 为空时补上），
+// 并把折行/无填充 base64 规范成标准 StdEncoding 字符串；非 base64 原文不动。
+func normalizeGeminiInline(data, mediaType string) (string, string) {
+	if dt, payload, ok := splitGeminiDataURI(data); ok {
+		if mediaType == "" {
+			mediaType = dt
+		}
+		data = payload
+	}
+	if enc := canonicalB64(data); enc != "" {
+		return enc, mediaType
+	}
+	return data, mediaType
+}
+
+func normalizeGeminiFile(m *ir.Media) *ir.Media {
+	if dt, payload, ok := splitGeminiDataURI(m.URL); ok {
+		if m.MediaType == "" {
+			m.MediaType = dt
+		}
+		if enc := canonicalB64(payload); enc != "" {
+			m.Data = enc
+			m.URL = ""
+		}
+	}
+	return m
+}
+
+func canonicalB64(s string) string {
+	compact := strings.Map(func(r rune) rune {
+		if r == ' ' || r == '\t' || r == '\r' || r == '\n' {
+			return -1
+		}
+		return r
+	}, s)
+	for _, e := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		if raw, err := e.DecodeString(compact); err == nil {
+			return base64.StdEncoding.EncodeToString(raw)
+		}
+	}
+	return ""
+}
+
+func splitGeminiDataURI(s string) (mime, payload string, ok bool) {
+	rest, found := strings.CutPrefix(s, "data:")
+	if !found {
+		return "", "", false
+	}
+	head, payload, found := strings.Cut(rest, ",")
+	if !found {
+		return "", "", false
+	}
+	i := strings.LastIndex(head, ";")
+	if i < 0 || !strings.EqualFold(head[i+1:], "base64") {
+		return "", "", false
+	}
+	mt := head
+	if j := strings.Index(head, ";"); j >= 0 {
+		mt = head[:j]
+	}
+	return mt, payload, true
 }
