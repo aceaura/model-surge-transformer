@@ -268,7 +268,7 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		return []ir.Event{{Type: ir.EvMessageStop}}, nil
 
 	case evError:
-		return d.emitErrorOnce(convertError(0, ev.Error)), nil
+		return d.emitErrorOnce(codec.WithRetryAfter(convertError(0, ev.Error), nil)), nil
 
 	default:
 		// 未知事件型：跳过而非报错（上游新增事件不该让整个流失败），

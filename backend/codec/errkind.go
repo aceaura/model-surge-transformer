@@ -138,6 +138,20 @@ var codeKinds = map[string]ir.ErrorKind{
 	"internal":          ir.ErrUpstream,
 	"deadline_exceeded": ir.ErrTimeout,
 	"timeout":           ir.ErrTimeout,
+	// Codex / OpenAI 细分错误码（codex-rs codex-api error.rs 与 responses_error.rs）：
+	// slow_down 与 rate_limit_exceeded 同属可重试限流；spend_limit / credit_balance
+	// 与 insufficient_quota 同属额度耗尽（换号而非烧同一把 key）；
+	// server_is_overloaded / policy_capacity_unavailable 是容量过载，需退避换连而
+	// 不是当 429 扣配额；invalid_prompt 在流内 status=0 时落到 ErrUpstream 会被当成
+	// 可重试 500 重发一个永远非法的提示词。
+	"slow_down":                         ir.ErrRateLimit,
+	"credit_balance_exhausted":          ir.ErrRateLimit,
+	"api_key_spend_limit_exceeded":      ir.ErrRateLimit,
+	"project_spend_limit_exceeded":      ir.ErrRateLimit,
+	"organization_spend_limit_exceeded": ir.ErrRateLimit,
+	"invalid_prompt":                    ir.ErrInvalidRequest,
+	"server_is_overloaded":              ir.ErrUpstream,
+	"policy_capacity_unavailable":       ir.ErrUpstream,
 }
 
 // KindForCode 按错误码/状态串归类，未知码返回 false 交回调用方。
@@ -166,6 +180,12 @@ func KindForCodeAndType(status int, code, typ, message string) (ir.ErrorKind, in
 	if kind, ok := KindForCode(code); ok {
 		if kind == ir.ErrInvalidRequest && IsContextOverflow(message) {
 			return ir.ErrContextExceeded, effStatus
+		}
+		if (effStatus == 0 || effStatus == http.StatusOK) &&
+			(strings.EqualFold(code, "server_is_overloaded") || strings.EqualFold(code, "policy_capacity_unavailable")) {
+			// 流内过载错误帧没有 HTTP 状态码：补 529 过载码（而非默认 0→500），
+			// 让 Anthropic 出站能渲染 529 overloaded_error，OpenAI 系出站也按 >=500 重试。
+			effStatus = 529
 		}
 		return kind, effStatus
 	}

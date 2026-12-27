@@ -7,6 +7,7 @@ package ratelimit
 import (
 	"math"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -92,6 +93,51 @@ func parseRetryAfter(raw string, now time.Time) time.Time {
 		return t
 	}
 	return time.Time{}
+}
+
+// retryMessageRe 匹配错误文案里的重试等待提示（OpenAI / Codex 常见
+// "Please try again in 1.234s." / "try again in 120ms" / "retry after 30s"）。
+var retryMessageRe = regexp.MustCompile(
+	`(?i)\b(?:try again in|retry after)\s+([0-9]+(?:\.[0-9]+)?)\s*(milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|m)\b`,
+)
+
+// FromMessage 从错误消息文案中解析「最早可以再来」的绝对时刻，拿不到可信值时返回零值。
+//
+// Codex 的 codex-api/src/sse/responses_error.rs 在 Retry-After 头缺失时会用正则从
+// message 里匹配 "try again in Xs/ms" 作为退避依据——上游限流/过载帧常带这句文案而
+// 不带限流头。这里与 ResetAt 同口径：多处匹配取最早、过 24h 地平线闸门，并把不足
+// 1 秒的短提示抬到 minOffset（与 reset 头时长支一致，避免一次注定再被拒的立即重发）。
+func FromMessage(message string, now time.Time) time.Time {
+	if message == "" {
+		return time.Time{}
+	}
+	matches := retryMessageRe.FindAllStringSubmatch(message, -1)
+	var best time.Time
+	for _, m := range matches {
+		v, err := strconv.ParseFloat(m[1], 64)
+		if err != nil {
+			continue
+		}
+		unit := strings.ToLower(m[2])
+		secs := v
+		switch {
+		case strings.HasPrefix(unit, "ms") || strings.HasPrefix(unit, "milli"):
+			secs = v / 1000
+		case strings.HasPrefix(unit, "m"):
+			secs = v * 60
+		}
+		t := offsetFrom(secs, now)
+		if t.IsZero() {
+			continue
+		}
+		if d := t.Sub(now); d < minOffset {
+			t = now.Add(minOffset)
+		}
+		if trustworthy(t, now) && (best.IsZero() || t.Before(best)) {
+			best = t
+		}
+	}
+	return best
 }
 
 // parseRetryAfterMs 解析非标准的 retry-after-ms（毫秒数值，允许小数）。

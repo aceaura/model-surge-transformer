@@ -910,7 +910,7 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 			return nil, nil, ir.NewError(ir.ErrUpstream, 0, "",
 				"upstream response "+w.Status)
 		}
-		return nil, nil, convertError(0, w.Error)
+		return nil, nil, codec.WithRetryAfter(convertError(0, w.Error), nil)
 	}
 	// queued/in_progress 等非终态：上游还没生成完。解下去会得到一份
 	// 内容残缺的「正常」响应，按可重试的上游错误处理，让调用方换目标
@@ -1212,7 +1212,7 @@ func streamError(ev wireStreamEvent, fallbackMsg string) *ir.Error {
 	if b.Message == "" {
 		b.Message = fallbackMsg
 	}
-	return convertError(0, &b)
+	return codec.WithRetryAfter(convertError(0, &b), nil)
 }
 
 func convertUsage(u wireUsage) ir.Usage {

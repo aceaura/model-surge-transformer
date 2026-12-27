@@ -202,7 +202,7 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 	// 错误可能以流内帧的形式出现，而非 HTTP 状态码。
 	if frame.Error != nil {
 		d.done = true
-		return d.emitErrorOnce(convertError(0, frame.Error)), nil
+		return d.emitErrorOnce(codec.WithRetryAfter(convertError(0, frame.Error), nil)), nil
 	}
 
 	var out []ir.Event

@@ -179,7 +179,7 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 	var env wireErrorEnvelope
 	if json.Unmarshal([]byte(data), &env) == nil && chatWireErrorPresent(&env.Error) {
 		d.done = true
-		return d.emitErrorOnce(convertError(0, &env.Error)), nil
+		return d.emitErrorOnce(codec.WithRetryAfter(convertError(0, &env.Error), nil)), nil
 	}
 
 	if chunk.ServiceTier != "" {
@@ -772,7 +772,7 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	// 都和流式错误帧同源（feedOne / DecodeError），口径不另起一份。
 	var env wireErrorEnvelope
 	if json.Unmarshal(body, &env) == nil && chatWireErrorPresent(&env.Error) {
-		return nil, nil, convertError(0, &env.Error)
+		return nil, nil, codec.WithRetryAfter(convertError(0, &env.Error), nil)
 	}
 	out := &ir.Response{ID: w.ID, Model: w.Model, Content: []ir.Block{},
 		ServiceTier: w.ServiceTier, SystemFingerprint: w.SystemFingerprint,
