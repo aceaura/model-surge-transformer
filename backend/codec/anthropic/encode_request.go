@@ -113,7 +113,7 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 		}
 		w.Tools = append(w.Tools, tool)
 	}
-	w.ToolChoice = encodeToolChoice(req.ToolChoice)
+	w.ToolChoice = encodeToolChoice(codec.GateForcedToolChoice(req.ToolChoice, req.Model))
 	// 禁止并行工具调用：anthropic 把这一维嵌在 tool_choice 里（disable_parallel_tool_use），
 	// 与顶层 parallel_tool_calls 反相。只在客户端明确禁止（ParallelToolCalls=false）且确有
 	// 工具时写——没有工具时 tool_choice 无意义，合成一个会被上游拒。客户端没给 tool_choice

@@ -57,7 +57,7 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 		}
 		w.Tools = append(w.Tools, tool)
 	}
-	choice, err := encodeToolChoice(req.ToolChoice)
+	choice, err := encodeToolChoice(codec.GateForcedToolChoice(req.ToolChoice, req.Model))
 	if err != nil {
 		return nil, fmt.Errorf("responses: tool_choice: %w", err)
 	}

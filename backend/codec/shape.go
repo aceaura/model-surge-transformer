@@ -38,11 +38,13 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 		shapeAnthropicStrictSchemas(req, c)
 		shapeAnthropicThinkingModelCaps(req, caps, c)
 		shapeAnthropicAdaptiveSampling(req, c)
+		shapeUnsupportedForcedToolChoice(req, c)
 	}
 	if name == ProtocolChatCompletions || name == ProtocolResponses {
 		shapeOpenAIJSONSchemaName(req, c)
 		shapeOpenAIReasoningSampling(req, c)
 		shapeOpenAIEffortLadder(req, c)
+		shapeUnsupportedForcedToolChoice(req, c)
 	}
 	if name == ProtocolChatCompletions {
 		shapeChatMaxCompletionKey(req, c)

@@ -71,7 +71,7 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 		}
 		w.Tools = append(w.Tools, wireTool{Type: "function", Function: def})
 	}
-	choice, err := encodeToolChoice(req.ToolChoice)
+	choice, err := encodeToolChoice(codec.GateForcedToolChoice(req.ToolChoice, req.Model))
 	if err != nil {
 		return nil, fmt.Errorf("chatcompletions: tool_choice: %w", err)
 	}
