@@ -7,17 +7,22 @@ import (
 	"github.com/aceaura/model-surge-transformer/backend/ir"
 )
 
-// ModelRejectsForcedToolChoice 镜像 Bifrost DefaultSupportsForcedToolChoice 的
-// 模型名回退（取反）：Fable 5.1 / Mythos 5.1 与 Opus 5.5 上游会直接 400 拒绝
-// 强制工具选择（Anthropic 的 "any"/"tool"，OpenAI 的 "required"/指定函数），
-// 但允许 auto / none。模型名无法识别时 fail-open 返回 false。
+// ModelRejectsForcedToolChoice 镜像 Bifrost DefaultSupportsForcedToolChoice 与
+// Anthropic 官方 define-tools「Forcing tool use」名单：Fable/Mythos 5.1/5.2、
+// Opus 5.5/5.6 与 Sonnet 5.6 上游会直接 400 拒绝强制工具选择（Anthropic 的
+// "any"/"tool"，OpenAI 的 "required"/指定函数），但允许 auto / none。
+// 模型名无法识别时 fail-open 返回 false。
 func ModelRejectsForcedToolChoice(model string) bool {
 	m := strings.ToLower(model)
-	isFable51 := (strings.Contains(m, "fable") || strings.Contains(m, "mythos")) &&
-		(strings.Contains(m, "5-1") || strings.Contains(m, "5.1"))
-	isOpus55 := strings.Contains(m, "opus") &&
-		(strings.Contains(m, "5-5") || strings.Contains(m, "5.5"))
-	return isFable51 || isOpus55
+	isFableMythos51Plus := (strings.Contains(m, "fable") || strings.Contains(m, "mythos")) &&
+		(strings.Contains(m, "5-1") || strings.Contains(m, "5.1") ||
+			strings.Contains(m, "5-2") || strings.Contains(m, "5.2"))
+	isOpus55Plus := strings.Contains(m, "opus") &&
+		(strings.Contains(m, "5-5") || strings.Contains(m, "5.5") ||
+			strings.Contains(m, "5-6") || strings.Contains(m, "5.6"))
+	isSonnet56 := strings.Contains(m, "sonnet") &&
+		(strings.Contains(m, "5-6") || strings.Contains(m, "5.6"))
+	return isFableMythos51Plus || isOpus55Plus || isSonnet56
 }
 
 // GateForcedToolChoice 在目标模型拒收强制 tool_choice 且调用方给了强制模式
