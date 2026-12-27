@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/aceaura/model-surge-transformer/backend/codec"
 	"github.com/aceaura/model-surge-transformer/backend/ir"
@@ -357,6 +358,21 @@ func decodeBlock(b wireBlock, raw json.RawMessage) (ir.Block, bool, error) {
 			// 投给 anthropic 自身则由出站跳过并报损，绝不伪造 source.type=file。
 			FileID: b.Source.FileID,
 		}
+		if b.Source.Type != "text" { // text 源是原始 UTF-8，交给下方 R127 分支处理
+			if b.Source.Type == "url" && media.URL != "" {
+				// 客户端把内联 data URI 放进了 url 源：拆回 base64 Data 槽，清空伪 URL。
+				if mt, payload, ok := splitAnthropicDataURI(media.URL); ok {
+					if media.MediaType == "" {
+						media.MediaType = mt
+					}
+					media.Data = normalizeAnthropicBase64(payload)
+					media.URL = ""
+				}
+			} else if media.Data != "" {
+				// base64 源 data 槽若被误塞了完整 data URI 头或折行，统一归一为纯标准 base64。
+				media.Data = normalizeAnthropicBase64(media.Data)
+			}
+		}
 		// transformations.oversized_image 是图片块专属的渲染指令（官方只在
 		// image_block_param 上有此键），故仅图片块读入：同族逐字往返，跨族由有损
 		// 诊断报出。此前 wireBlock 未建模该键，逐字段重建的 image 块把它静默丢掉。
@@ -545,4 +561,43 @@ func serverParamsOf(t wireTool) *ir.ServerParams {
 func wrapField(field string, err error) error {
 	return ir.NewError(ir.ErrInvalidRequest, 400, "invalid_request_error",
 		fmt.Sprintf("%s: %v", field, err))
+}
+
+func splitAnthropicDataURI(s string) (mime, payload string, ok bool) {
+	rest, found := strings.CutPrefix(s, "data:")
+	if !found {
+		return "", "", false
+	}
+	head, payload, found := strings.Cut(rest, ",")
+	if !found {
+		return "", "", false
+	}
+	i := strings.LastIndex(head, ";")
+	if i < 0 || !strings.EqualFold(head[i+1:], "base64") {
+		return "", "", false // data:text/plain,hello 等非 base64 data URI 不拆
+	}
+	mt := head
+	if j := strings.Index(head, ";"); j >= 0 {
+		mt = head[:j]
+	}
+	return mt, payload, true
+}
+
+func normalizeAnthropicBase64(s string) string {
+	orig := s
+	if _, d, ok := splitAnthropicDataURI(s); ok {
+		s = d
+	}
+	compact := strings.Map(func(r rune) rune {
+		if r == ' ' || r == '\t' || r == '\r' || r == '\n' {
+			return -1
+		}
+		return r
+	}, s)
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		if raw, err := enc.DecodeString(compact); err == nil {
+			return base64.StdEncoding.EncodeToString(raw)
+		}
+	}
+	return orig
 }
