@@ -1181,6 +1181,16 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	if mergedSummary > 0 {
 		notes = append(notes, codec.ResponseMergedSummaryNote(mergedSummary))
 	}
+	// 上游同时省略 call_id 与条目 id 时 ToolUse.ID 为空：合成配对用 ID（仅 IR 槽，
+	// 不发明 ItemID），否则跨族编码 Anthropic/Chat 出站工具 id 为空串被 SDK 拒收。
+	synthSeq := 0
+	for i := range out.Content {
+		b := &out.Content[i]
+		if b.Type == ir.BlockToolUse && b.ToolUse != nil && b.ToolUse.ID == "" {
+			synthSeq++
+			b.ToolUse.ID = codec.SynthToolID(out.ID, b.ToolUse.Name, synthSeq)
+		}
+	}
 	if callIDRewrites > 0 {
 		notes = append(notes, noteToolCallIDFallback)
 	}
