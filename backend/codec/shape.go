@@ -54,7 +54,7 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 		shapeOpenAIJSONSchemaModelGate(req, c)
 		shapeOpenAIJSONSchemaName(req, c)
 		shapeOpenAIResponseSchema(req, c)
-		shapeOpenAIReasoningSampling(req, c)
+		shapeOpenAIReasoningSampling(req, name, c)
 		shapeOpenAIEffortLadder(req, c)
 		shapeUnsupportedForcedToolChoice(req, c)
 	}

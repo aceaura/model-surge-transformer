@@ -21,7 +21,7 @@ import (
 //
 // 只在目标协议为 chat_completions 或 responses 时由 ShapeRequest 调用；模型名识别
 // 不出上述 OpenAI 推理家族时 fail-open，不动非 OpenAI 兼容端点上的同名参数。
-func shapeOpenAIReasoningSampling(req *ir.Request, c *noteCollector) {
+func shapeOpenAIReasoningSampling(req *ir.Request, name string, c *noteCollector) {
 	m := openAIBareModelLower(req.Model)
 	if !openAIReasoningRejectsSampling(m) {
 		return
@@ -48,6 +48,24 @@ func shapeOpenAIReasoningSampling(req *ir.Request, c *noteCollector) {
 	if req.TopLogProbs != nil {
 		req.TopLogProbs = nil
 		c.drop("top_logprobs", why)
+	}
+	// Responses 的 include:["message.output_text.logprobs"] 是逐 token 概率的
+	// 等价开关，与 top_logprobs 受同一采样拒收契约约束（Bifrost responses.go 同条件
+	// 一并剔除）。只精准移除该项、保留其余 include 元素；构建新切片避免原地改共享数组。
+	if name == ProtocolResponses {
+		var kept []string
+		removed := false
+		for _, inc := range req.Include {
+			if inc == "message.output_text.logprobs" {
+				removed = true
+				continue
+			}
+			kept = append(kept, inc)
+		}
+		if removed {
+			req.Include = kept
+			c.drop("include", "reasoning model rejects message.output_text.logprobs while reasoning is enabled; removed logprobs entry from include")
+		}
 	}
 }
 
