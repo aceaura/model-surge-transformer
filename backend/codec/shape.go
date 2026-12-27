@@ -794,8 +794,18 @@ func budgetCache(req *ir.Request, caps Capabilities, c *noteCollector) {
 		// 不支持断点的协议由 DescribeLossy 统一报，避免同一件事报两条。
 		return
 	}
+	// 顶层 cache_control 的自动缓存断点同样占用 4 个断点槽位之一（官方
+	// prompt caching 规则：与块级混用时占 4 槽之一，4 块级已满再叠加会 400）。
+	// 保留顶层糖，从块级断点预算中预扣 1 个槽位。
+	budget := caps.CacheBreakpoints
+	if req.TopCacheCtl != "" {
+		budget--
+	}
+	if budget < 0 {
+		budget = 0
+	}
 	marked := collectCacheMarks(req)
-	excess := len(marked) - caps.CacheBreakpoints
+	excess := len(marked) - budget
 	if excess <= 0 {
 		return
 	}
