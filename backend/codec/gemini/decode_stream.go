@@ -868,7 +868,22 @@ func (d *streamDecoder) handleStreamFunctionCall(p wirePart, frameSigs map[strin
 		// 签名从 part 上取而不是从 thought part 上取（同 emitCall）。
 		d.emittedText.Reset()
 		out := d.closeCurrent()
-		out = append(out, d.closeAllPartialTools()...)
+		// 同 id 槽位已在打开（上游在分片上重复携带 name+id）：归入原块续写，
+		// 不重复开块，也不打断其他并行打开的渐进工具。
+		if call.ID != "" {
+			if pos := d.findPartialSlotByID(call.ID); pos >= 0 {
+				slot := d.partialStack[pos]
+				if hasPartial {
+					if delta := slot.acc.processPartialArgs(call.PartialArgs); delta != "" {
+						out = append(out, ir.Event{Type: ir.EvToolInput, Index: slot.blockIndex, Text: delta})
+					}
+					if !willContinue && allPartialArgsDone(call.PartialArgs) {
+						out = append(out, d.closePartialSlot(pos)...)
+					}
+				}
+				return out
+			}
+		}
 
 		index := d.nextIndex
 		d.nextIndex++
@@ -883,9 +898,13 @@ func (d *streamDecoder) handleStreamFunctionCall(p wirePart, frameSigs map[strin
 			ToolUse: use,
 		}})
 
+		// 新命名渐进调用不再强制 closeAllPartialTools：并行 progressive 工具允许
+		// 交错下发 partialArgs，各自槽位按 id 或无名栈顶续写直至各自完成。
 		slot := &partialToolSlot{
 			blockIndex: index,
 			name:       call.Name,
+			wireID:     call.ID,
+			blockID:    use.ID,
 			acc:        newGeminiJSONAccumulator(),
 		}
 		d.partialStack = append(d.partialStack, slot)
@@ -900,19 +919,25 @@ func (d *streamDecoder) handleStreamFunctionCall(p wirePart, frameSigs map[strin
 		return out
 
 	case isStreamingChunk:
-		// 无名 partialArgs 续片：喂给当前打开的渐进工具槽位；无槽位则是孤儿分片。
+		// 无名 partialArgs 续片：带 id 时优先路由到对应槽位，否则喂给栈顶
+		// 当前打开的渐进工具槽位；无槽位则是孤儿分片。
 		if len(d.partialStack) == 0 {
 			d.notes = append(d.notes, noteGeminiOrphanPartialArgs)
 			return nil
 		}
-		top := len(d.partialStack) - 1
-		slot := d.partialStack[top]
+		pos := len(d.partialStack) - 1
+		if call.ID != "" {
+			if matched := d.findPartialSlotByID(call.ID); matched >= 0 {
+				pos = matched
+			}
+		}
+		slot := d.partialStack[pos]
 		var out []ir.Event
 		if delta := slot.acc.processPartialArgs(call.PartialArgs); delta != "" {
 			out = append(out, ir.Event{Type: ir.EvToolInput, Index: slot.blockIndex, Text: delta})
 		}
 		if !willContinue && allPartialArgsDone(call.PartialArgs) {
-			out = append(out, d.closePartialSlot(top)...)
+			out = append(out, d.closePartialSlot(pos)...)
 		}
 		return out
 
@@ -920,7 +945,14 @@ func (d *streamDecoder) handleStreamFunctionCall(p wirePart, frameSigs map[strin
 		if len(d.partialStack) == 0 {
 			return nil
 		}
-		return d.closeAllPartialTools()
+		// 无名终止空壳按栈语义只 pop 栈顶（对齐 Vercel
+		// finishActiveStreamingToolCall），带 id 时只收口对应槽位。
+		if call.ID != "" {
+			if pos := d.findPartialSlotByID(call.ID); pos >= 0 {
+				return d.closePartialSlot(pos)
+			}
+		}
+		return d.closePartialSlot(len(d.partialStack) - 1)
 
 	default:
 		// Gemini alt=sse 累计 parts 快照或代理重发会跨帧重复携带同一非空 functionCall.id。
@@ -948,6 +980,18 @@ func (d *streamDecoder) handleStreamFunctionCall(p wirePart, frameSigs map[strin
 		}
 		return append(out, events...)
 	}
+}
+
+// findPartialSlotByID 从栈顶向下按上游 functionCall.id 或 IR 工具块 ID
+// 查找仍在打开的渐进槽位；未命中返回 -1。
+func (d *streamDecoder) findPartialSlotByID(id string) int {
+	for i := len(d.partialStack) - 1; i >= 0; i-- {
+		s := d.partialStack[i]
+		if s.wireID == id || s.blockID == id {
+			return i
+		}
+	}
+	return -1
 }
 
 func (d *streamDecoder) closePartialSlot(pos int) []ir.Event {

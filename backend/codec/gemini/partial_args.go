@@ -14,6 +14,8 @@ import (
 type partialToolSlot struct {
 	blockIndex int
 	name       string
+	wireID     string
+	blockID    string
 	acc        *geminiJSONAccumulator
 }
 
