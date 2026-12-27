@@ -2,6 +2,7 @@ package gemini
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -381,12 +382,20 @@ func buildResponseBody(resp *ir.Response) ([]byte, responseBuildInfo, error) {
 				part.ThoughtSignature = b.ToolUse.Signature
 			}
 			parts = append(parts, part)
+		case ir.BlockOpaque:
+			// 与 Gemini 流式响应编码器及 OpaqueVerbatimFor 契约一致：不透明块
+			// 在 Gemini 响应无表达形态且无对应 Count* 注记覆盖，报错而非静默丢块。
+			wt, from := "", ""
+			if b.Opaque != nil {
+				wt, from = b.Opaque.WireType, b.Opaque.From
+			}
+			return nil, responseBuildInfo{}, fmt.Errorf(
+				"cannot encode opaque part %q produced by protocol %q into %s non-stream response: opaque parts are not part of gemini response encoding", wt, from, Name)
 		case ir.BlockImage, ir.BlockAudio, ir.BlockDocument, ir.BlockFile,
 			ir.BlockServerToolUse, ir.BlockWebSearchToolResult,
-			ir.BlockContainerUpload, ir.BlockOpaque:
-			// 响应方向媒体、托管工具、容器引用与异族不透明块均无 Gemini 客户端
-			// 可回读的投影形态（本族响应解码器对 inlineData 也只报丢弃注记），
-			// 此处跳过，损耗由上方对应 Describe*/Count* 注记统一报出。
+			ir.BlockContainerUpload:
+			// 响应方向媒体、托管工具与容器引用无 Gemini 客户端可回读的投影形态，
+			// 此处跳过，损耗由上方对应 Count* 注记统一报出。
 			continue
 		}
 		for _, c := range b.Citations {
