@@ -408,6 +408,16 @@ func DecodeResponse(body []byte) (*ir.Response, error) {
 		return nil, ir.NewError(ir.ErrUpstream, 0, "",
 			fmt.Sprintf("undecodable response: %v", err))
 	}
+	// 错误信封守卫（Chat/Gemini 非流式已有同款）：部分中转会把 type:"error"
+	// 或带非空 error 对象的失败信封以 HTTP 200 发来，不能伪造成空 end_turn。
+	var head struct {
+		Type  string     `json:"type"`
+		Error *wireError `json:"error"`
+	}
+	_ = json.Unmarshal(body, &head)
+	if head.Type == "error" || (head.Error != nil && (head.Error.Type != "" || head.Error.Message != "")) {
+		return nil, DecodeError(0, nil, body)
+	}
 	out := &ir.Response{
 		ID:          w.ID,
 		Model:       w.Model,
