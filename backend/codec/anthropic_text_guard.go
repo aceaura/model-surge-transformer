@@ -1,0 +1,80 @@
+package codec
+
+import (
+	"strings"
+
+	"github.com/aceaura/model-surge-transformer/backend/ir"
+)
+
+// AnthropicDocumentCompanionText 是 document 块旁补入的最小非空白文本。
+// 取 "." 而非空串：上游同时拒收空白文本块（见下），占位本身必须非空白；
+// 也避开最终 assistant prefill 的尾随空白修剪。
+const AnthropicDocumentCompanionText = "."
+
+// AnthropicSanitizeMessageContent 保证一条消息的线上内容满足 Anthropic 的两条
+// 文本校验（Bifrost core/providers/anthropic/chat.go 同规）：
+//   - 不含空或纯空白文本块（上游 400 "text content blocks must contain
+//     non-whitespace text"）；
+//   - 含可投递 PDF document 块时至少有一个非空白文本块（上游 400 "A text block
+//     must be included when using documents"）；缺文本时在起始的
+//     thinking/redacted_thinking 块之后插入最小占位 "."，避免插到思考块前面
+//     破坏「思考开启时 assistant 回合必须以思考块开头」的约束。
+//
+// 若整条消息只有空白文本块，过滤后为空 content 同样会被拒，落回约定的会话
+// 占位文本。函数不改入参切片底层数组，且幂等：整形与编码器两侧各调一次也只会
+// 产出同一份字节。
+func AnthropicSanitizeMessageContent(blocks []ir.Block) (out []ir.Block, droppedWhitespace bool, addedDocText bool) {
+	out = make([]ir.Block, 0, len(blocks))
+	for _, b := range blocks {
+		if b.Type == ir.BlockText && strings.TrimSpace(b.Text) == "" {
+			droppedWhitespace = true
+			continue
+		}
+		out = append(out, b)
+	}
+
+	hasDoc := false
+	hasText := false
+	for _, b := range out {
+		// 与 anthropic 编码器 anthropicMediaContainer 同口径：只有有载荷且
+		// 嗅出 MIME 为 application/pdf 的 document 才会以 document 型上线，
+		// 其余媒体会被降级成文本（本身已提供了文本块）。
+		if b.Type == ir.BlockDocument && b.Media != nil && b.Media.HasPayload() && SniffMediaType(b.Media) == "application/pdf" {
+			hasDoc = true
+		}
+		if (b.Type == ir.BlockText || b.Type == ir.BlockRefusal) && strings.TrimSpace(b.Text) != "" {
+			hasText = true
+		}
+	}
+	if hasDoc && !hasText {
+		at := 0
+		for at < len(out) && out[at].Type == ir.BlockThinking {
+			at++
+		}
+		withText := make([]ir.Block, 0, len(out)+1)
+		withText = append(withText, out[:at]...)
+		withText = append(withText, ir.Block{Type: ir.BlockText, Text: AnthropicDocumentCompanionText})
+		withText = append(withText, out[at:]...)
+		out = withText
+		addedDocText = true
+	}
+	if len(out) == 0 && len(blocks) > 0 {
+		out = []ir.Block{{Type: ir.BlockText, Text: ConversationPlaceholder}}
+	}
+	return out, droppedWhitespace, addedDocText
+}
+
+func shapeAnthropicMessageTextGuard(req *ir.Request, c *noteCollector) {
+	for i := range req.Messages {
+		cleaned, droppedWS, addedDoc := AnthropicSanitizeMessageContent(req.Messages[i].Content)
+		if droppedWS {
+			c.drop("text blocks", "Anthropic rejects empty or whitespace-only text content blocks ('text content blocks must contain non-whitespace text')")
+		}
+		// 文档旁的 "." 占位属结构性校验兜底（与空 content 回填占位同理，
+		// 不是丢失客户端约束），不产出有损说明——Anthropic 原生支持 document，
+		// 有损矩阵锁定该探针零注记。
+		if droppedWS || addedDoc {
+			req.Messages[i].Content = cleaned
+		}
+	}
+}

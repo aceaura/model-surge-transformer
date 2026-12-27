@@ -54,7 +54,8 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 	}
 
 	for i, m := range req.Messages {
-		raw, err := encodeBlocks(m.Content)
+		blocks, _, _ := codec.AnthropicSanitizeMessageContent(m.Content)
+		raw, err := encodeBlocks(blocks)
 		if err != nil {
 			return nil, fmt.Errorf("anthropic: messages[%d]: %w", i, err)
 		}
