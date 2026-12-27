@@ -134,12 +134,27 @@ func moveToolResultMedia(req *ir.Request, caps Capabilities, c *noteCollector) {
 	}
 	out := make([]ir.Message, 0, len(req.Messages))
 	moved := false
+	// 媒体攒到整段工具结果消息之后再统一落一条用户消息：若在连续两条携带
+	// tool_result 的 user 消息之间插入媒体 user 消息，chat 出站会把第二个
+	// role:tool 切到 user 之后，违反 OpenAI「role=tool 必须紧跟 assistant
+	// tool_calls」的约束（同 Bifrost hoistChatToolResultImages 等整段 tool 结束再冲刷）。
+	var pendingMedia []ir.Block
+	inToolRun := false
+	flushMedia := func() {
+		if len(pendingMedia) > 0 {
+			out = append(out, ir.Message{Role: ir.RoleUser, Content: pendingMedia})
+			pendingMedia = nil
+		}
+		inToolRun = false
+	}
 	for _, m := range req.Messages {
 		var media []ir.Block
+		hasToolResult := false
 		for i := range m.Content {
 			if m.Content[i].Type != ir.BlockToolResult || m.Content[i].ToolResult == nil {
 				continue
 			}
+			hasToolResult = true
 			kept, pulled := SplitToolResultMedia(m.Content[i].ToolResult.Content)
 			if len(pulled) == 0 {
 				continue
@@ -151,12 +166,22 @@ func moveToolResultMedia(req *ir.Request, caps Capabilities, c *noteCollector) {
 			m.Content[i].ToolResult.Content = kept
 			media = append(media, pulled...)
 		}
-		out = append(out, m)
-		if len(media) > 0 {
-			moved = true
-			out = append(out, ir.Message{Role: ir.RoleUser, Content: media})
+		if m.Role == ir.RoleUser && hasToolResult {
+			inToolRun = true
+			out = append(out, m)
+			if len(media) > 0 {
+				moved = true
+				pendingMedia = append(pendingMedia, media...)
+			}
+			continue
 		}
+		// 工具结果段结束（或本来不在段内）：先把攒下的媒体消息放出再追加本条。
+		if inToolRun {
+			flushMedia()
+		}
+		out = append(out, m)
 	}
+	flushMedia()
 	if moved {
 		req.Messages = out
 		c.put(ToolResultMediaMovedNote(c.name))
