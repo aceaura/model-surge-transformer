@@ -138,6 +138,9 @@ func (outboundCodec) EncodeRequestLossy(req *ir.Request) ([]byte, []string, erro
 	if err != nil {
 		return nil, nil, err
 	}
+	if note := codec.GeminiToolIDOmissionNote(req); note != "" {
+		shapeNotes = append(shapeNotes, note)
+	}
 	// 体积在编码之后才测得到：IR 的估算值与实际序列化结果有偏差
 	// （JSON 转义、base64 媒体、字段名开销），而偏差正是这条预检要防的。
 	if note := codec.PayloadBudgetNote(body, Name, caps); note != "" {

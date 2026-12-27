@@ -21,6 +21,7 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 	// 工具结果靠函数名回指，所以先建一张 id→name 表。
 	// 必须整份请求扫一遍才建得全：结果块与产生它的调用块在不同消息里。
 	names := toolNames(req)
+	keepToolID := codec.GeminiSupportsFunctionCallID(req.Model)
 
 	w := wireRequest{}
 	if len(req.System) > 0 {
@@ -30,7 +31,7 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 	// 本协议不要求 contents 首条是 user：model 起头的会话上游照收，
 	// 故不像 anthropic 出站那样补占位首条消息。
 	for i, m := range req.Messages {
-		contents, err := encodeMessage(m, names)
+		contents, err := encodeMessage(m, names, keepToolID)
 		if err != nil {
 			return nil, fmt.Errorf("gemini: messages[%d]: %w", i, err)
 		}
@@ -144,8 +145,8 @@ func budgetForEffort(effort string, maxTokens int) int {
 //
 // 只在写 wire 时省略，不在 IR 上清空：toolNames 那张 id→name 表以 id 为键，
 // IR 里的 id 一清，tool_result 就填不出 name，整个请求会因为对不上调用被拒。
-func outboundToolID(id string) string {
-	if codec.IsSynthToolID(id) {
+func outboundToolID(id string, keepToolID bool) string {
+	if !keepToolID || codec.IsSynthToolID(id) {
 		return ""
 	}
 	return id
@@ -171,7 +172,7 @@ func toolNames(req *ir.Request) map[string]string {
 //
 // 是一对多：工具结果在本协议里必须是 user 角色的独立 content，
 // 而 IR 把它和别的块放在同一条消息里。
-func encodeMessage(m ir.Message, names map[string]string) ([]wireContent, error) {
+func encodeMessage(m ir.Message, names map[string]string, keepToolID bool) ([]wireContent, error) {
 	var (
 		out           []wireContent
 		parts         []wirePart
@@ -257,7 +258,7 @@ func encodeMessage(m ir.Message, names map[string]string) ([]wireContent, error)
 			part := wirePart{FunctionCall: &wireFunctionCall{
 				Name: b.ToolUse.Name,
 				Args: args,
-				ID:   outboundToolID(b.ToolUse.ID),
+				ID:   outboundToolID(b.ToolUse.ID, keepToolID),
 			}}
 			// 签名写回 part 自身：本协议就是这样表达工具调用的推理凭据。
 			// 异族的不写（DescribeLossy 已经为它留了说明）——把别家的密文
@@ -285,7 +286,7 @@ func encodeMessage(m ir.Message, names map[string]string) ([]wireContent, error)
 				return nil, err
 			}
 			responseParts = append(responseParts, wirePart{FunctionResponse: &wireFunctionResp{
-				Name: name, Response: payload, ID: outboundToolID(b.ToolResult.ToolUseID),
+				Name: name, Response: payload, ID: outboundToolID(b.ToolResult.ToolUseID, keepToolID),
 			}})
 		case ir.BlockServerToolUse, ir.BlockWebSearchToolResult:
 			// 服务端托管工具块没有本族 part 形态：整块跳过。落进 default
