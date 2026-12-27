@@ -60,6 +60,7 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 		shapeOpenAIUserFieldBound(req, c)
 	}
 	if name == ProtocolGemini {
+		shapeGeminiAssistantPrefillGate(req, c)
 		shapeGeminiThinkingOffModelGate(req, c)
 		shapeGeminiThinkingLevelLadder(req, c)
 		shapeGeminiThinkingBudgetGate(req, c)
