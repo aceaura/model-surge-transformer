@@ -3,6 +3,7 @@ package codec
 import (
 	"encoding/base64"
 	"fmt"
+	"net/url"
 	"path"
 	"strings"
 
@@ -36,6 +37,14 @@ func SniffMediaType(m *ir.Media) string {
 		if t := mediaTypeByExt(path.Ext(u)); t != "" {
 			return t
 		}
+		// Gemini 原生支持把 YouTube URL 直接作为 fileData.fileUri 传入且可省 mimeType；
+		// Vertex 要求非空 mimeType，故按 Bifrost mimeTypeFromURI 归为 video/mp4 发出。
+		if pu, err := url.Parse(m.URL); err == nil {
+			switch strings.ToLower(strings.TrimSuffix(pu.Hostname(), ".")) {
+			case "youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be":
+				return "video/mp4"
+			}
+		}
 	}
 	return sniffMagic(m.Data)
 }
@@ -60,6 +69,22 @@ func mediaTypeByExt(ext string) string {
 		return "audio/ogg"
 	case ".flac":
 		return "audio/flac"
+	case ".aac", ".m4a":
+		return "audio/aac"
+	case ".mp4":
+		return "video/mp4"
+	case ".webm":
+		return "video/webm"
+	case ".mpeg", ".mpg":
+		return "video/mpeg"
+	case ".mov":
+		return "video/mov"
+	case ".avi":
+		return "video/avi"
+	case ".heic":
+		return "image/heic"
+	case ".heif":
+		return "image/heif"
 	case ".txt":
 		return "text/plain"
 	case ".csv":
