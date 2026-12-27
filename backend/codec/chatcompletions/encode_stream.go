@@ -45,6 +45,9 @@ type streamEncoder struct {
 	// text 累积各块已下发的正文。标注到达时要在这份文本上解析范围——
 	// 客户端手里的正文就是它，偏移量对不上等于高亮指错位置。
 	text map[int]string
+	// annIndex 是下一条流式 delta.annotations 条目的消息内连续序号：
+	// 各批次标注合进同一条助手消息，序号须跨块连续递增。
+	annIndex int
 	// badToolArgs 是关块时判定畸形的工具调用数，Notes() 报出。
 	badToolArgs int
 	stopReason  ir.StopReason
@@ -494,15 +497,21 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 		return e.chunk(wireMessage{Content: content}, "")
 
 	case ir.EvCitation:
-		// 标注编成 delta.annotations 一帧带全：本协议的标注不是逐条增量，
-		// 客户端按到达顺序累积。无法解析范围的条目照样发（本协议允许
-		// 无范围标注），全空才不发。没有 URL 的（Anthropic 文档类引用）
-		// 装不进 url_citation，计数后由 Notes() 报出。
+		// 标注编成 delta.annotations 下发，每条附消息内递增 index：
+		// 官方 openai SDK 的流式累加器按 index 合并对象数组，缺 index 时
+		// 第二批标注会抛 RuntimeError，固定 0 又会覆盖前一批。无法解析
+		// 范围的条目照样发（本协议允许无范围标注），全空才不发。没有 URL
+		// 的（Anthropic 文档类引用）装不进 url_citation，计数后由 Notes() 报出。
 		e.droppedCites += codec.CountNonPortableCitations(ev.Citations)
 		as := encodeAnnotations(e.text[ev.Index], ev.Citations)
 		if len(as) == 0 {
 			return nil, nil
 		}
+		for i := range as {
+			n := e.annIndex + i
+			as[i].Index = &n
+		}
+		e.annIndex += len(as)
 		return e.chunk(wireMessage{Annotations: as}, "")
 
 	case ir.EvThinkingDelta:

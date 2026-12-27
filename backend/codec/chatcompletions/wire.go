@@ -146,6 +146,11 @@ type wireMessage struct {
 type annotation struct {
 	Type        string       `json:"type"`
 	URLCitation *urlCitation `json:"url_citation,omitempty"`
+	// Index 只在流式 delta.annotations 上填：官方 openai SDK 的流式累加器
+	// accumulate_delta 把 delta 里的对象数组合并成按 index 寻址的列表，
+	// 缺 index 时第二批标注会直接抛 RuntimeError。非流式 message.annotations
+	// 保持 nil 不序列化，线格式与官方模型一致。
+	Index *int `json:"index,omitempty"`
 }
 
 // urlCitation 的偏移量是 rune 下标、半开区间，且没有 omitempty：
