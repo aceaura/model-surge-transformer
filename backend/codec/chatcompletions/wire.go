@@ -139,6 +139,11 @@ type wireMessage struct {
 	// reasoningAltDropped 仅由入站 UnmarshalJSON 设置：除胜出的思考字段外，
 	// 还有次要思考字段携带未并入胜者的异文（出站 JSON 序列化忽略此未导出字段）。
 	reasoningAltDropped bool
+	// reasoningEncrypted / reasoningSignature 仅由入站 UnmarshalJSON 设置：
+	// reasoning_details 中 Anthropic 形态的 encrypted data 密文与可归属的
+	// 单条 thinking 签名，供 IR 还原 redacted_thinking / thinking.signature。
+	reasoningEncrypted []string
+	reasoningSignature string
 }
 
 // annotation 是消息级来源标注。type 目前只有 url_citation 一种，

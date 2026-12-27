@@ -274,11 +274,8 @@ func appendMessage(out *ir.Request, m wireMessage) error {
 		}
 		// 推理内容排在正文之前：这是各家推理模型的实际输出顺序，
 		// 转成 Anthropic 时 thinking 块也必须在 text 块之前。
-		if m.ReasoningContent != "" {
-			blocks = append([]ir.Block{{
-				Type:     ir.BlockThinking,
-				Thinking: &ir.Thinking{Text: m.ReasoningContent, SignatureFrom: Name},
-			}}, blocks...)
+		if tb := chatThinkingBlocks(&m); len(tb) > 0 {
+			blocks = append(tb, blocks...)
 		}
 		for _, tc := range m.ToolCalls {
 			blocks = append(blocks, ir.Block{Type: ir.BlockToolUse, ToolUse: toolUseFromCall(tc)})

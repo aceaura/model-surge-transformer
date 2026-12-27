@@ -934,12 +934,7 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 				}
 			}
 		}
-		if m.ReasoningContent != "" {
-			out.Content = append(out.Content, ir.Block{
-				Type:     ir.BlockThinking,
-				Thinking: &ir.Thinking{Text: m.ReasoningContent, SignatureFrom: Name},
-			})
-		}
+		out.Content = append(out.Content, chatThinkingBlocks(&m)...)
 		if m.reasoningAltDropped {
 			droppedReasoningAlt++
 		}

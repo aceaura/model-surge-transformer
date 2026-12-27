@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/aceaura/model-surge-transformer/backend/codec"
+	"github.com/aceaura/model-surge-transformer/backend/ir"
 )
 
 func alternateReasoningNote(n int) string {
@@ -34,6 +37,7 @@ func (m *wireMessage) UnmarshalJSON(data []byte) error {
 	text, altDropped := mergeChatReasoning(aux.RC, aux.R, aux.RD)
 	m.ReasoningContent = text
 	m.reasoningAltDropped = altDropped
+	m.reasoningEncrypted, m.reasoningSignature = reasoningArtifactsFromRD(aux.RD, m.ReasoningContent)
 	return nil
 }
 
@@ -119,4 +123,87 @@ func reasoningTextFromRaw(raw json.RawMessage) string {
 	default:
 		return ""
 	}
+}
+
+// reasoningArtifactsFromRD 从 reasoning_details 数组旁路提取 Anthropic 形态的推理凭据，
+// 不进合并正文（保持 R62 文本优先级与 joinThinking 结果不变）。
+// gAAAA 前缀是 OpenAI Responses 密文，绝不冒标为 Anthropic redacted_thinking / signature。
+func reasoningArtifactsFromRD(rdRaw json.RawMessage, mergedText string) (encrypted []string, matchedSig string) {
+	trimmed := bytes.TrimSpace(rdRaw)
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		return nil, ""
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(trimmed, &items); err != nil {
+		return nil, ""
+	}
+	type sigEntry struct{ text, sig string }
+	var sigs []sigEntry
+	for _, raw := range items {
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+			continue
+		}
+		var typ, data, text, sig string
+		if r, ok := obj["type"]; ok {
+			_ = json.Unmarshal(r, &typ)
+		}
+		if r, ok := obj["data"]; ok {
+			_ = json.Unmarshal(r, &data)
+		}
+		if r, ok := obj["text"]; ok {
+			_ = json.Unmarshal(r, &text)
+		}
+		if r, ok := obj["signature"]; ok {
+			_ = json.Unmarshal(r, &sig)
+		}
+		if strings.Contains(strings.ToLower(typ), "encrypted") && data != "" {
+			if !strings.HasPrefix(data, "gAAAA") {
+				encrypted = append(encrypted, data)
+			}
+			continue
+		}
+		if sig != "" && isAnthropicThinkingSignature(sig) {
+			sigs = append(sigs, sigEntry{text: text, sig: sig})
+		}
+	}
+	if len(sigs) == 1 {
+		// 仅当签名所属正文与最终保留的合并思考正文一致（或无正文的纯签名块）时绑定，
+		// 避免把别段文字的签名错贴到更高优先级的 reasoning_content 上。
+		if (mergedText != "" && sigs[0].text == mergedText) || (mergedText == "" && sigs[0].text == "") {
+			matchedSig = sigs[0].sig
+		}
+	}
+	return encrypted, matchedSig
+}
+
+func isAnthropicThinkingSignature(sig string) bool {
+	if strings.HasPrefix(sig, "gAAAA") {
+		return false
+	}
+	return !codec.ForeignSignature(&ir.Thinking{Signature: sig, SignatureFrom: codec.ProtocolAnthropic}, codec.ProtocolAnthropic)
+}
+
+// chatThinkingBlocks 把消息的思考凭据与合并思考正文转成 IR 思考块序列：
+// redacted_thinking 在前，签名/正文思考块紧随其后，调用方统一放在正文与工具块之前。
+func chatThinkingBlocks(m *wireMessage) []ir.Block {
+	var out []ir.Block
+	for _, data := range m.reasoningEncrypted {
+		out = append(out, ir.Block{Type: ir.BlockThinking, Thinking: &ir.Thinking{
+			Redacted: true, RedactedData: data, SignatureFrom: codec.ProtocolAnthropic,
+		}})
+	}
+	if m.ReasoningContent != "" {
+		th := &ir.Thinking{Text: m.ReasoningContent, SignatureFrom: Name}
+		if m.reasoningSignature != "" {
+			th.Signature = m.reasoningSignature
+			th.SignatureFrom = codec.ProtocolAnthropic
+		}
+		out = append(out, ir.Block{Type: ir.BlockThinking, Thinking: th})
+	} else if m.reasoningSignature != "" {
+		out = append(out, ir.Block{Type: ir.BlockThinking, Thinking: &ir.Thinking{
+			Signature: m.reasoningSignature, SignatureFrom: codec.ProtocolAnthropic,
+		}})
+	}
+	return out
 }
