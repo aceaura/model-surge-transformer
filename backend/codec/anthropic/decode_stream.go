@@ -602,11 +602,20 @@ func convertError(status int, e *wireError) *ir.Error {
 	msg := codec.RefineMessage(e.Message)
 	kind := codec.KindFor(status, e.Type, msg)
 	err := ir.NewError(kind, status, e.Type, msg)
-	if status == 0 && strings.EqualFold(strings.TrimSpace(e.Type), "overloaded_error") {
-		// 流内 error(overloaded_error) 帧不带 HTTP 状态：Anthropic 的过载专属码是 529，
-		// 不补则 errorEnvelope 按 StatusForKind(ErrUpstream) 回落 500，把「稍后重试」
-		// 的容量过载写成「服务内部错误」，官方 SDK 也不会按 OverloadedError 分类。
-		err.StatusCode = 529 // 529 Overloaded（非 RFC 标准码，net/http 无常量）
+	if status == 0 {
+		// 流内 error 帧不带 HTTP 状态：按官方文档为错误码补回对应 HTTP 码，
+		// 避免回落 StatusForKind 后丢失 529/413/403/409 语义。
+		switch strings.ToLower(strings.TrimSpace(e.Type)) {
+		case "overloaded_error":
+			// Anthropic 的过载专属码是 529，不补则按 500 呈现，SDK 不会按 OverloadedError 分类。
+			err.StatusCode = 529 // 529 Overloaded（非 RFC 标准码，net/http 无常量）
+		case "request_too_large":
+			err.StatusCode = 413
+		case "permission_error":
+			err.StatusCode = 403
+		case "conflict_error":
+			err.StatusCode = 409
+		}
 	}
 	return err
 }

@@ -122,6 +122,9 @@ var codeKinds = map[string]ir.ErrorKind{
 	"invalid_request_error":   ir.ErrInvalidRequest,
 	"invalid_argument":        ir.ErrInvalidRequest,
 	"context_length_exceeded": ir.ErrContextExceeded,
+	// request_too_large 是 Anthropic 官方 413 错误码；conflict_error 对应 409 并发冲突。
+	"request_too_large": ir.ErrContextExceeded,
+	"conflict_error":    ir.ErrInvalidRequest,
 	// P3：风控 / 内容安全拦截码。归 ErrContentFilter（不可重试、outcome=abnormal），
 	// 而不是落到 default=ErrUpstream（可重试）：否则调度器会换号重发一个永远被策略
 	// 挡下的请求，把整个账号池白烧一遍。码表对齐 sub2api 与旧仓 4b6afce 的 cyber_policy
