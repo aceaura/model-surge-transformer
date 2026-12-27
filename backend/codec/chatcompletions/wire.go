@@ -135,6 +135,10 @@ type wireMessage struct {
 	// Annotations 是助手消息正文的来源标注（web 搜索引用）。
 	// 偏移量相对于整条消息 content 的拼接文本。
 	Annotations []annotation `json:"annotations,omitempty"`
+
+	// reasoningAltDropped 仅由入站 UnmarshalJSON 设置：除胜出的思考字段外，
+	// 还有次要思考字段携带未并入胜者的异文（出站 JSON 序列化忽略此未导出字段）。
+	reasoningAltDropped bool
 }
 
 // annotation 是消息级来源标注。type 目前只有 url_citation 一种，

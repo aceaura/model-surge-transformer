@@ -103,6 +103,8 @@ type streamDecoder struct {
 	// droppedPostFinish 是 finish_reason 之后仍携带正文/思考/工具载荷而被丢弃的
 	// choice 0 帧数（参考 new-api finishedChoices 处置），经 Notes() 报出不静默。
 	droppedPostFinish int
+	// droppedReasoningAlt 计携带未并入胜者思考异文的次要思考字段的帧数。
+	droppedReasoningAlt int
 }
 
 // toolSlot 是一个正在累积的工具调用。
@@ -316,6 +318,9 @@ func (d *streamDecoder) decodeDelta(delta wireMessage) ([]ir.Event, error) {
 		idx, opened := d.slot("reasoning", ir.BlockThinking)
 		out = append(out, opened...)
 		out = append(out, ir.Event{Type: ir.EvThinkingDelta, Index: idx, Text: delta.ReasoningContent})
+	}
+	if delta.reasoningAltDropped {
+		d.droppedReasoningAlt++
 	}
 
 	if delta.Refusal != "" {
@@ -701,6 +706,10 @@ func (d *streamDecoder) Notes() []string {
 			d.droppedPostFinish))
 		d.droppedPostFinish = 0
 	}
+	if d.droppedReasoningAlt > 0 {
+		notes = append(notes, alternateReasoningNote(d.droppedReasoningAlt))
+		d.droppedReasoningAlt = 0
+	}
 	return codec.DedupeNotes(notes)
 }
 
@@ -829,6 +838,7 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	maxCandidate := 0
 	logprobs := 0
 	droppedCitations := 0
+	droppedReasoningAlt := 0
 	for _, choice := range w.Choices {
 		if choice.Index != 0 || choice.Message == nil {
 			if choice.Index > maxCandidate {
@@ -858,6 +868,9 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 				Type:     ir.BlockThinking,
 				Thinking: &ir.Thinking{Text: m.ReasoningContent, SignatureFrom: Name},
 			})
+		}
+		if m.reasoningAltDropped {
+			droppedReasoningAlt++
 		}
 		blocks, err := decodeContent(m.Content)
 		if err != nil {
@@ -912,6 +925,9 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	}
 	if droppedCitations > 0 {
 		notes = append(notes, codec.DroppedCitationsNote(droppedCitations))
+	}
+	if droppedReasoningAlt > 0 {
+		notes = append(notes, alternateReasoningNote(droppedReasoningAlt))
 	}
 	return out, notes, nil
 }
