@@ -381,15 +381,20 @@ func encodeBlock(b ir.Block) (wireBlock, bool, error) {
 		out.Thinking = b.Thinking.Text
 		// 签名只在同族协议间有效：别家协议的签名发给 Anthropic 会被拒，
 		// 丢掉签名后该块作为纯文本推理仍可被接受。判定与有损诊断共用一处出处。
+		// 无论签名是否为空都写 signature 键（指针非 nil）：官方 ThinkingBlock 与
+		// ThinkingBlockParam 把 signature 定义为必填字段（空串合法），缺键会被
+		// 官方 anthropic SDK 响应模型与请求模型双双拒收。
+		sig := ""
 		if !codec.ForeignSignature(b.Thinking, Name) {
-			out.Signature = b.Thinking.Signature
+			sig = b.Thinking.Signature
 		}
+		out.Signature = &sig
 		// 空壳判据（与 lossy.go 的 CountResponseEmptyThinking 同口径）：
-		// 正文为空且没有可写回的签名时，本块 marshal 出来是 {"type":"thinking"}
-		// ——thinking 键随 omitempty 蒸发，Anthropic 拒收缺 thinking 字段的块，
-		// 整份请求/响应会因一个空块 400。整块跳过，有损诊断报出。
+		// 正文为空且没有可写回的签名时，本块 marshal 出来只有空正文与空签名
+		// ——Anthropic 拒收无正文无签名的空思考块，整份请求/响应会因一个空块 400。
+		// 整块跳过，有损诊断报出。
 		// 空正文但签名可写回不是空壳：签名本身就是载荷，扩展思考续话的合法形态。
-		if out.Thinking == "" && out.Signature == "" {
+		if out.Thinking == "" && sig == "" {
 			return out, false, nil
 		}
 	case ir.BlockServerToolUse:

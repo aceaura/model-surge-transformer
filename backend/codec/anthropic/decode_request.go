@@ -411,9 +411,13 @@ func decodeBlock(b wireBlock, raw json.RawMessage) (ir.Block, bool, error) {
 		}
 	case blockThinking:
 		out.Type = ir.BlockThinking
+		sig := ""
+		if b.Signature != nil {
+			sig = *b.Signature
+		}
 		out.Thinking = &ir.Thinking{
 			Text:          b.Thinking,
-			Signature:     b.Signature,
+			Signature:     sig,
 			SignatureFrom: Name,
 		}
 	case blockRedactedThinking:
