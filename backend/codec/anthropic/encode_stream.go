@@ -85,6 +85,11 @@ type streamEncoder struct {
 	// blockOrder 让 Finish 按开启顺序闭合，避免 map 遍历顺序不定
 	// 导致同样的输入产出不同的帧序。
 	blockOrder []int
+	// deferredThinking 暂缓开启异族 thinking 骨架：纯 thoughtSignature 骨架本身无正文，
+	// 若立即开块又没有可写签名，客户端只会收到零增量的空壳 thinking。等真实增量
+	// 到达再按原骨架补开；直到块闭合都没增量则整块丢弃并计 droppedDeferredThinking。
+	deferredThinking        map[int]ir.Block
+	droppedDeferredThinking int
 	// text 累积各块已下发的正文。跨协议投影来的引用没有 Raw，编成
 	// web_search_result_location 时 cited_text 只能在正文上按范围反推，
 	// 而引用总在正文之后到达，所以必须逐块累积。
@@ -153,6 +158,10 @@ func (e *streamEncoder) Notes() []string {
 	if e.emptyMedia > 0 {
 		notes = append(notes, codec.EmptyMediaOutputDropNote(e.emptyMedia))
 		e.emptyMedia = 0
+	}
+	if e.droppedDeferredThinking > 0 {
+		notes = append(notes, codec.EmptyThinkingDropNote(e.droppedDeferredThinking))
+		e.droppedDeferredThinking = 0
 	}
 	if e.droppedTier != "" {
 		notes = append(notes, codec.TierEchoDropNote(e.droppedTier))
@@ -350,6 +359,18 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 		// 上游可能不发 message_start（或本服务先收到块），
 		// 补一个，否则客户端 SDK 会因缺少消息头而报错。
 		out := e.ensureStarted(ev)
+		if ev.Block != nil && ev.Block.Type == ir.BlockThinking && ev.Block.Thinking != nil &&
+			ev.Block.Thinking.SignatureFrom != "" && ev.Block.Thinking.SignatureFrom != Name &&
+			!e.openBlocks[ev.Index] {
+			cp := *ev.Block
+			t := *ev.Block.Thinking
+			cp.Thinking = &t
+			if e.deferredThinking == nil {
+				e.deferredThinking = make(map[int]ir.Block)
+			}
+			e.deferredThinking[ev.Index] = cp
+			return out, nil
+		}
 		block := wireBlock{Type: blockText}
 		if ev.Block != nil {
 			// 本协议白名单（图片 + PDF）之外的模型产出附件会被 encodeBlock
@@ -505,6 +526,11 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 		return out, nil
 
 	case ir.EvBlockStop:
+		if _, ok := e.deferredThinking[ev.Index]; ok {
+			delete(e.deferredThinking, ev.Index)
+			e.droppedDeferredThinking++
+			return nil, nil
+		}
 		if !e.openBlocks[ev.Index] {
 			return nil, nil
 		}
@@ -664,6 +690,14 @@ func (e *streamEncoder) ensureStarted(ev ir.Event) [][]byte {
 // 否则客户端会收到指向不存在块的 delta。
 func (e *streamEncoder) encodeDelta(ev ir.Event, delta *streamDelta) ([][]byte, error) {
 	var out [][]byte
+	if saved, ok := e.deferredThinking[ev.Index]; ok {
+		delete(e.deferredThinking, ev.Index)
+		opened, err := e.Encode(ir.Event{Type: ir.EvBlockStart, Index: ev.Index, Block: &saved})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, opened...)
+	}
 	if !e.openBlocks[ev.Index] {
 		opened, err := e.Encode(ir.Event{
 			Type:  ir.EvBlockStart,
@@ -785,7 +819,15 @@ func (e *streamEncoder) close(index int) {
 
 // closeAll 按开启顺序闭合仍开着的块。
 // closeOpenBlocksForError 仅闭合仍打开的块并清理工具追踪状态，不补任何参数增量。
+func (e *streamEncoder) dropDeferredThinking() {
+	for idx := range e.deferredThinking {
+		delete(e.deferredThinking, idx)
+		e.droppedDeferredThinking++
+	}
+}
+
 func (e *streamEncoder) closeOpenBlocksForError() [][]byte {
+	e.dropDeferredThinking()
 	var out [][]byte
 	for _, idx := range e.blockOrder {
 		if !e.openBlocks[idx] {
@@ -809,6 +851,7 @@ func (e *streamEncoder) closeOpenBlocksForError() [][]byte {
 
 func (e *streamEncoder) closeAll() [][]byte {
 	var out [][]byte
+	e.dropDeferredThinking()
 	for _, idx := range e.blockOrder {
 		if !e.openBlocks[idx] {
 			continue
