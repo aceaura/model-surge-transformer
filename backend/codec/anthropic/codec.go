@@ -133,6 +133,8 @@ func (outboundCodec) Caps() codec.Capabilities {
 		Tools:       true,
 		// tool_use.input 是 JSON 对象槽位。
 		ToolInputObject: true,
+		// tool_use.id / tool_result.tool_use_id 限 ^[a-zA-Z0-9_-]+$，外部含点/冒号 ID 必 400。
+		ToolIDCharsetRestricted: true,
 		// 官方 Tool.strict：schema 严格校验保证。
 		ToolStrict: true,
 		Images:     true,

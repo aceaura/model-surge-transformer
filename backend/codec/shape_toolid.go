@@ -1,19 +1,28 @@
 package codec
 
-import "github.com/aceaura/model-surge-transformer/backend/ir"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"strings"
+
+	"github.com/aceaura/model-surge-transformer/backend/ir"
+)
 
 // maxIDCollisionRetries 是收敛结果撞车后的重取上限。
 // 放弃优于死循环：放弃时保留原 id，配对关系至少仍然成立。
 const maxIDCollisionRetries = 16
 
-// shapeToolIDs 把工具调用 id 收敛到本协议的长度上限以内。
+// shapeToolIDs 把工具调用 id 收敛到本协议的字符集与长度约束以内。
 //
-// 上限为零（四协议当前都是）时整段跳过：没有实测证据的上限是猜的，
+// 长度上限为零且未开字符集约束时跳过长度收敛：没有实测证据的上限是猜的，
 // 按猜的值改写 id 只会把本来能过的请求改坏。
 //
 // 合成 id 的省略不在这里做——那是 wire 层的事（见 gemini 的 outboundToolID）。
-// 这里只管长度，因为长度约束是协议级的、而省略与否取决于 id 字段可选性。
 func shapeToolIDs(req *ir.Request, caps Capabilities, c *noteCollector) {
+	if caps.ToolIDCharsetRestricted {
+		shapeToolIDCharset(req, c)
+	}
 	if caps.MaxToolIDLen <= 0 {
 		return
 	}
@@ -54,6 +63,107 @@ func shapeToolIDs(req *ir.Request, caps Capabilities, c *noteCollector) {
 		return
 	}
 	applyToolIDRenames(req, renames)
+}
+
+// validRestrictedToolID 判 id 是否严格落在 ^[a-zA-Z0-9_-]+$ 内。
+func validRestrictedToolID(id string) bool {
+	if id == "" {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		if !isToolIDChar(id[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isToolIDChar(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+		(c >= '0' && c <= '9') || c == '_' || c == '-'
+}
+
+// cleanRestrictedToolID 剥掉 __thought__ 签名尾并把非法字节替换为 _。
+func cleanRestrictedToolID(id string) string {
+	if idx := strings.Index(id, "__thought__"); idx >= 0 {
+		id = id[:idx]
+	}
+	var b strings.Builder
+	b.Grow(len(id))
+	for i := 0; i < len(id); i++ {
+		if isToolIDChar(id[i]) {
+			b.WriteByte(id[i])
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	out := b.String()
+	if out == "" {
+		out = "call_tool"
+	}
+	return out
+}
+
+// uniqueCharsetToolID 在 base 撞车或为空时按原 id 哈希加尾去重。
+func uniqueCharsetToolID(base, orig string, taken map[string]bool) string {
+	if base != "" && !taken[base] {
+		return base
+	}
+	for salt := 0; salt < maxIDCollisionRetries; salt++ {
+		sum := sha256.Sum256([]byte(fmt.Sprintf("%s#%d", orig, salt)))
+		cand := base + "_" + hex.EncodeToString(sum[:])[:toolIDHashLen]
+		if !taken[cand] {
+			return cand
+		}
+	}
+	return base
+}
+
+// shapeToolIDCharset 清洗不合 ^[a-zA-Z0-9_-]+$ 的调用 id 并同步两侧配对（R9-05）。
+// 非空原 id 通过 renames 表整体改写，保证两个不同原 id 不会撞成同一个新 id；
+// 空原 id 逐块单独发唯一新 id，避免把两个无名调用并成一次。
+func shapeToolIDCharset(req *ir.Request, c *noteCollector) {
+	taken := map[string]bool{}
+	for _, m := range req.Messages {
+		for _, b := range m.Content {
+			if b.Type == ir.BlockToolUse && b.ToolUse != nil && b.ToolUse.ID != "" {
+				taken[b.ToolUse.ID] = true
+			}
+		}
+	}
+	renames := map[string]string{}
+	emptySeq := 0
+	for mi := range req.Messages {
+		for bi := range req.Messages[mi].Content {
+			b := &req.Messages[mi].Content[bi]
+			if b.Type != ir.BlockToolUse || b.ToolUse == nil || validRestrictedToolID(b.ToolUse.ID) {
+				continue
+			}
+			orig := b.ToolUse.ID
+			if orig == "" {
+				emptySeq++
+				base := fmt.Sprintf("call_tool_%d", emptySeq)
+				nid := uniqueCharsetToolID(base, fmt.Sprintf("empty#%d.%d", mi, bi), taken)
+				b.ToolUse.ID = nid
+				taken[nid] = true
+				continue
+			}
+			if _, done := renames[orig]; done {
+				continue
+			}
+			nid := uniqueCharsetToolID(cleanRestrictedToolID(orig), orig, taken)
+			renames[orig] = nid
+			taken[nid] = true
+		}
+	}
+	if len(renames) > 0 {
+		applyToolIDRenames(req, renames)
+	}
+	if len(renames) > 0 || emptySeq > 0 {
+		// 配对同步改写，语义不丢：记 rewrote（无损信息级），不报成 dropped。
+		c.rewrite("tool call id", "tool_use.id only allows letters, digits, _ and -, "+
+			"so tool call ids and their matching tool_result ids were rewritten to match")
+	}
 }
 
 // uniqueShortID 收敛 id 并避开已占用的结果。

@@ -302,6 +302,12 @@ type Capabilities struct {
 	// 发一个上游从未见过的标识符回去，上游有权拒绝或错配。
 	ToolIDOptional bool
 
+	// ToolIDCharsetRestricted 为真表示本协议的 tool_use.id / tool_result.tool_use_id
+	// 只接受 ^[a-zA-Z0-9_-]+$（Anthropic 官方硬校验，含点/冒号/空白或空 id 必 400）。
+	// 开启时 ShapeRequest 先剥 __thought__ 签名尾再把非法字符换成 _，空补默认并
+	// 去重，同步改写两侧保持配对（R9-05）。
+	ToolIDCharsetRestricted bool
+
 	// MaxToolIDLen 是工具调用 id 的字节上限，0 表示不设限。
 	//
 	// 四协议当前全为 0：官方文档都没有明示上限，参考实现里也只有 Mistral
