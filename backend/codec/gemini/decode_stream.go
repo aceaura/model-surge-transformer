@@ -949,10 +949,13 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	// 据此记账并报告正常结束，上游的错误信息整段静默蒸发。流式路径对同一
 	// wireResponse 类型已有此守卫（feedOne 的 frame.Error 分支），chat / responses
 	// 的非流式解码同样有此守卫——gemini 非流式此前独缺，按规则 b（流式/非流式
-	// 同损同报）与规则 c（请求/响应、跨族同类同报）补齐。归类与流式同源：
-	// convertError(w.Error.Code, w.Error)，口径不另起一份。
+	// 同损同报）与规则 c（请求/响应、跨族同类同报）补齐。归类与流式严格同源
+	// convertError(0, w.Error)：不能传 w.Error.Code 当 HTTP status——google.rpc.Status.code
+	// 在 0–16 是 gRPC 规范码（如 8=RESOURCE_EXHAUSTED、16=UNAUTHENTICATED），非 0 值会
+	// 短路 convertError 的 status==0 分支并被 KindForStatus 误归 ErrInvalidRequest；
+	// status==0 时函数内部自行采纳 e.Code>=100 的合法 HTTP 状态码并优先按 e.Status 归类。
 	if w.Error != nil {
-		return nil, nil, convertError(w.Error.Code, w.Error)
+		return nil, nil, convertError(0, w.Error)
 	}
 	var notes []string
 	maxCandidate := 0
