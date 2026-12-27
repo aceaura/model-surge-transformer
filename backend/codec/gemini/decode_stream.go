@@ -1338,7 +1338,10 @@ func convertFinishReason(s string) ir.StopReason {
 	switch s {
 	case "STOP":
 		return ir.StopEndTurn
-	case "MAX_TOKENS":
+	case "MAX_TOKENS", "CONTINUATION":
+		// CONTINUATION 是 Gemini Long Decode 单请求 token 上限截断（回合未完成，
+		// google-genai types.py 与 Bifrost/new-api 同口径归 length/截断而非 STOP）。
+		// 跨协议 IR 无 continuationToken 槽位，至少必须如实报截断并避免升格 tool_use。
 		return ir.StopMaxTokens
 	// 精确的安全拦截枚举列表（与 google-genai FinishReason 的安全族对齐）：
 	// 只有这 8 个折成 content_filter，其余「模型/工具异常收尾」不得伪装成内容审查。
