@@ -525,6 +525,30 @@ type wireGenerateCfg struct {
 	Seed             *int     `json:"seed,omitempty"`
 	PresencePenalty  *float64 `json:"presencePenalty,omitempty"`
 	FrequencyPenalty *float64 `json:"frequencyPenalty,omitempty"`
+	// ResponseModalities 与 SpeechConfig 只作入站解码使用，出站编码器从不填，
+	// omitempty 保证出站请求字节不变。跨族有损说明仍由 DescribeLossy 负责。
+	ResponseModalities []string          `json:"responseModalities,omitempty"`
+	SpeechConfig       *wireSpeechConfig `json:"speechConfig,omitempty"`
+}
+
+// wireSpeechConfig 是 generationConfig.speechConfig 的入站子集。
+// google-genai Python SDK v3.12.0 实测外层键为 speechConfig，而内层发 proto
+// snake_case（voice_config.prebuilt_voice_config.voice_name），两层键都必须收。
+type wireSpeechConfig struct {
+	VoiceConfig      *wireVoiceConfig `json:"voiceConfig"`
+	VoiceConfigSnake *wireVoiceConfig `json:"voice_config"`
+}
+
+type wireVoiceConfig struct {
+	PrebuiltVoiceConfig          *wirePrebuiltVoiceConfig `json:"prebuiltVoiceConfig"`
+	PrebuiltVoiceConfigSnake     *wirePrebuiltVoiceConfig `json:"prebuilt_voice_config"`
+	MultiSpeakerVoiceConfig      json.RawMessage          `json:"multiSpeakerVoiceConfig"`
+	MultiSpeakerVoiceConfigSnake json.RawMessage          `json:"multi_speaker_voice_config"`
+}
+
+type wirePrebuiltVoiceConfig struct {
+	VoiceName      string `json:"voiceName"`
+	VoiceNameSnake string `json:"voice_name"`
 }
 
 // UnmarshalJSON 兼容 Google protojson 同时允许的 lowerCamelCase 与 proto
@@ -539,17 +563,19 @@ func (c *wireGenerateCfg) UnmarshalJSON(data []byte) error {
 		TopPSnake            *float64 `json:"top_p"`
 		// 同名 JSON tag 的外层字段优先于嵌入 plain 内的 *int 字段：
 		// 官方 google-genai SDK 的 top_k 注解是 Optional[float]，线上发 "topK":40.0。
-		TopKFloat             json.RawMessage `json:"topK"`
-		TopKSnake             json.RawMessage `json:"top_k"`
-		StopSequencesSnake    []string        `json:"stop_sequences"`
-		ThinkingConfigSnake   *wireThinkinCfg `json:"thinking_config"`
-		CandidateCountSnake   *int            `json:"candidate_count"`
-		ResponseLogprobsSnake *bool           `json:"response_logprobs"`
-		ResponseMimeTypeSnake string          `json:"response_mime_type"`
-		ResponseSchemaSnake   json.RawMessage `json:"response_schema"`
-		ResponseJSONSchemaSnk json.RawMessage `json:"response_json_schema"`
-		PresencePenaltySnake  *float64        `json:"presence_penalty"`
-		FrequencyPenaltySnake *float64        `json:"frequency_penalty"`
+		TopKFloat               json.RawMessage   `json:"topK"`
+		TopKSnake               json.RawMessage   `json:"top_k"`
+		StopSequencesSnake      []string          `json:"stop_sequences"`
+		ThinkingConfigSnake     *wireThinkinCfg   `json:"thinking_config"`
+		CandidateCountSnake     *int              `json:"candidate_count"`
+		ResponseLogprobsSnake   *bool             `json:"response_logprobs"`
+		ResponseMimeTypeSnake   string            `json:"response_mime_type"`
+		ResponseSchemaSnake     json.RawMessage   `json:"response_schema"`
+		ResponseJSONSchemaSnk   json.RawMessage   `json:"response_json_schema"`
+		PresencePenaltySnake    *float64          `json:"presence_penalty"`
+		FrequencyPenaltySnake   *float64          `json:"frequency_penalty"`
+		ResponseModalitiesSnake []string          `json:"response_modalities"`
+		SpeechConfigSnake       *wireSpeechConfig `json:"speech_config"`
 	}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
@@ -598,6 +624,12 @@ func (c *wireGenerateCfg) UnmarshalJSON(data []byte) error {
 	}
 	if c.FrequencyPenalty == nil {
 		c.FrequencyPenalty = aux.FrequencyPenaltySnake
+	}
+	if c.ResponseModalities == nil {
+		c.ResponseModalities = aux.ResponseModalitiesSnake
+	}
+	if c.SpeechConfig == nil {
+		c.SpeechConfig = aux.SpeechConfigSnake
 	}
 	return nil
 }

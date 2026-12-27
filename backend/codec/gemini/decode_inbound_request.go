@@ -445,6 +445,44 @@ func decodeInboundGenerationConfig(g *wireGenerateCfg, out *ir.Request) {
 	} else if g.ResponseMimeType == "application/json" {
 		out.ResponseFormat = &ir.ResponseFormat{Kind: ir.ResponseFormatJSON}
 	}
+
+	// 输出模态与语音音色映射进 IR 既有的 chat 音频输出维度：大写枚举值
+	// （TEXT/AUDIO/IMAGE）归一为小写，与 IR Modalities 值集对齐。
+	for _, m := range g.ResponseModalities {
+		m = strings.ToLower(strings.TrimSpace(m))
+		if m != "" {
+			out.Modalities = append(out.Modalities, m)
+		}
+	}
+	if sc := g.SpeechConfig; sc != nil {
+		vc := sc.VoiceConfig
+		if vc == nil {
+			vc = sc.VoiceConfigSnake
+		}
+		if vc != nil {
+			pv := vc.PrebuiltVoiceConfig
+			if pv == nil {
+				pv = vc.PrebuiltVoiceConfigSnake
+			}
+			if pv != nil {
+				voice := pv.VoiceName
+				if voice == "" {
+					voice = pv.VoiceNameSnake
+				}
+				if voice != "" {
+					out.AudioOut = &ir.AudioOut{Voice: voice}
+				}
+			}
+			ms := vc.MultiSpeakerVoiceConfig
+			if len(ms) == 0 {
+				ms = vc.MultiSpeakerVoiceConfigSnake
+			}
+			if len(ms) > 0 && string(ms) != "null" {
+				out.DecodeNotes = append(out.DecodeNotes,
+					"dropped gemini multiSpeakerVoiceConfig: IR audio output carries at most one voice")
+			}
+		}
+	}
 }
 
 // lowercaseSchemaTypes 把 Gemini OpenAPI Schema（工具 parameters 与 responseSchema）
