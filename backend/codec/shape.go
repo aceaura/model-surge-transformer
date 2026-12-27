@@ -43,6 +43,9 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 		shapeOpenAIJSONSchemaName(req, c)
 		shapeOpenAIReasoningSampling(req, c)
 	}
+	if name == ProtocolChatCompletions {
+		shapeChatMaxCompletionKey(req, c)
+	}
 	shapeParams(req, caps, c)
 	shapeSystem(req, caps, c)
 	budgetCache(req, caps, c)

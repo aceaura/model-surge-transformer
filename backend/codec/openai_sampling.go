@@ -128,3 +128,23 @@ func openAIEffortLabel(effort string, omitted bool) string {
 	}
 	return effort
 }
+
+// shapeChatMaxCompletionKey 在 Chat Completions 目标模型为 OpenAI 推理模型时，
+// 把 max_tokens 键切到 max_completion_tokens（复用 IR 的 MaxCompletionKey 开关，
+// 编码器据此只写现代键、不写旧键）。
+//
+// OpenAI Chat Completions 对 o1/o3/o4 与 gpt-5/gpt-6 系列拒收 max_tokens
+// （400: Unsupported parameter 'max_tokens' ... use 'max_completion_tokens'），
+// 与是否显式开启 thinking 无关；非 OpenAI 推理模型（gpt-4o 或未知别名）保留
+// 调用方原有的键名选择，维持跨族投影兼容端点的既有行为。
+func shapeChatMaxCompletionKey(req *ir.Request, c *noteCollector) {
+	if req.MaxTokens <= 0 || req.MaxCompletionKey {
+		return
+	}
+	if !openAIReasoningRejectsSampling(openAIBareModelLower(req.Model)) {
+		return
+	}
+	req.MaxCompletionKey = true
+	c.rewrite("max_tokens", fmt.Sprintf(
+		"model %s does not accept legacy max_tokens on Chat Completions, switched to max_completion_tokens with the same token value %d", req.Model, req.MaxTokens))
+}
