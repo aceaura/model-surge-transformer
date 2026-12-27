@@ -119,6 +119,10 @@ type streamDecoder struct {
 	// thinking 块承载全部段落，多段 part 并入同一块，正文不丢但 part
 	// 边界与 summary_index 寻址变形，计数经 Notes() 报出。
 	mergedSummary int
+	// summaryDelivered 按 reasoning 块键与 summary_index 记录已发出的各段正文前缀。
+	// 多段摘要共享一个 IR thinking 块，done 帧的 text 却只对应本段：回补必须
+	// 对照本段已发前缀而不是整块累计正文，否则后段 done-only 或部分 delta 丢失。
+	summaryDelivered map[string]map[int]string
 	// droppedBadFrames 外层 JSON 都解不开的坏帧计数：结构损坏而非内容损坏，
 	// 跳过续流（SSE 以事件边界自同步，坏一帧不污染后续帧），经 Notes() 报出。
 	// 与 droppedUnknown 分账——那是「认识帧但类型不认识」，这是「帧根本解不开」。
@@ -401,6 +405,9 @@ decoded:
 		idx, opened := d.slot(rkey, ir.BlockThinking)
 		out := append(d.start(ev), opened...)
 		d.accText(idx, ev.Delta)
+		if kind == evReasoningSummaryText {
+			d.recordSummaryPartText(rkey, ev.SummaryIndex, ev.Delta)
+		}
 		return append(out, ir.Event{Type: ir.EvThinkingDelta, Index: idx, Text: ev.Delta}), nil
 
 	case evOutputItemDone:
@@ -450,8 +457,9 @@ decoded:
 		rkey := reasoningKey(d.callOutputIndex(ev))
 		if kind == evReasoningTextDone {
 			d.contentChannel[rkey] = struct{}{}
+			return append(d.start(ev), d.backfill(rkey, ir.BlockThinking, ev.Text, ir.EvThinkingDelta)...), nil
 		}
-		return append(d.start(ev), d.backfill(rkey, ir.BlockThinking, ev.Text, ir.EvThinkingDelta)...), nil
+		return append(d.start(ev), d.backfillSummaryPart(rkey, ev.SummaryIndex, ev.Text)...), nil
 
 	case evReasoningSummaryPartDone:
 		// 有的网关只发这一帧推理终态。
@@ -461,8 +469,8 @@ decoded:
 		if ev.SummaryIndex > 0 {
 			d.mergedSummary++
 		}
-		return append(d.start(ev), d.backfill(reasoningKey(d.callOutputIndex(ev)), ir.BlockThinking,
-			ev.Part.Text, ir.EvThinkingDelta)...), nil
+		return append(d.start(ev), d.backfillSummaryPart(reasoningKey(d.callOutputIndex(ev)),
+			ev.SummaryIndex, ev.Part.Text)...), nil
 
 	case evCompleted, evIncomplete, evFailed:
 		return d.complete(ev), nil
@@ -903,6 +911,44 @@ func (d *streamDecoder) freshCitations(key string, cs []ir.Citation) []ir.Citati
 // 延长才补缺失后缀；一致（增量已给全）或分叉（上游自相矛盾）都不补——分叉时
 // 保留已下发的增量，不追加成畸形正文。new-api mergeFinalValue 与 cc-switch
 // missing_suffix 用的是同一套判据。
+func (d *streamDecoder) recordSummaryPartText(key string, summaryIndex int, delta string) {
+	if delta == "" {
+		return
+	}
+	if d.summaryDelivered == nil {
+		d.summaryDelivered = map[string]map[int]string{}
+	}
+	m := d.summaryDelivered[key]
+	if m == nil {
+		m = map[int]string{}
+		d.summaryDelivered[key] = m
+	}
+	m[summaryIndex] += delta
+}
+
+// backfillSummaryPart 按 summary_index 的本段已发前缀回补 done 帧缺失后缀，
+// 发出的后缀同时计入整块槽位正文，item.done 的汇总快照回补据此不会重复。
+func (d *streamDecoder) backfillSummaryPart(key string, summaryIndex int, full string) []ir.Event {
+	if full == "" {
+		return nil
+	}
+	if _, closed := d.closed[key]; closed {
+		return nil
+	}
+	deliveredPart := ""
+	if m := d.summaryDelivered[key]; m != nil {
+		deliveredPart = m[summaryIndex]
+	}
+	suffix, ok := missingSuffix(deliveredPart, full)
+	if !ok {
+		return nil
+	}
+	idx, opened := d.slot(key, ir.BlockThinking)
+	d.accText(idx, suffix)
+	d.recordSummaryPartText(key, summaryIndex, suffix)
+	return append(opened, ir.Event{Type: ir.EvThinkingDelta, Index: idx, Text: suffix})
+}
+
 func missingSuffix(delivered, full string) (string, bool) {
 	if !strings.HasPrefix(full, delivered) || full == delivered {
 		return "", false
