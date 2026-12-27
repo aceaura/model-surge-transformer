@@ -403,7 +403,7 @@ func encodeMediaPart(b ir.Block) (wirePart, bool) {
 
 	case b.Media.Data != "" && media != "":
 		return wirePart{Type: partFile, File: &wireFile{
-			Filename: b.Media.Name,
+			Filename: codec.DefaultInlineFileName(b.Media.Name, media),
 			FileData: "data:" + media + ";base64," + b.Media.Data,
 		}}, true
 

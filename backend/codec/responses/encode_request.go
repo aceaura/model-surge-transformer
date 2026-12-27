@@ -419,7 +419,7 @@ func encodeMediaPart(b ir.Block) (wirePart, bool) {
 		}}, true
 
 	case b.Media.Data != "" && media != "":
-		return wirePart{Type: partInputFile, Filename: b.Media.Name,
+		return wirePart{Type: partInputFile, Filename: codec.DefaultInlineFileName(b.Media.Name, media),
 			FileData: "data:" + media + ";base64," + b.Media.Data}, true
 
 	default:
