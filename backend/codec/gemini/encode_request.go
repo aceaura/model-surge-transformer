@@ -118,14 +118,11 @@ func encodeRequestWithOrphans(req *ir.Request) ([]byte, []string, error) {
 		cfg.ThinkingConfig = tc
 	}
 	cfg.CandidateCount = req.Candidates
-	cfg.ResponseLogprobs = req.LogProbs
-	cfg.Logprobs = req.TopLogProbs
-	// 只给了 top_logprobs 没给开关时补上开关：本协议的 logprobs 字段
-	// 在开关为假时不生效，不补等于把要求丢掉。
-	if cfg.Logprobs != nil && cfg.ResponseLogprobs == nil {
-		on := true
-		cfg.ResponseLogprobs = &on
-	}
+	// Gemini logprobs 计数上限为 20，且只在 responseLogprobs=true 时生效；
+	// 解析与诊断注记共用 codec.ResolveGeminiLogProbs（Bifrost 同款映射）。
+	lp := codec.ResolveGeminiLogProbs(req.LogProbs, req.TopLogProbs)
+	cfg.ResponseLogprobs = lp.ResponseLogprobs
+	cfg.Logprobs = lp.Logprobs
 	cfg.Seed = req.Seed
 	cfg.PresencePenalty = req.PresencePenalty
 	cfg.FrequencyPenalty = req.FrequencyPenalty
