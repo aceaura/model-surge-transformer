@@ -946,6 +946,23 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 			}})
 		}
 	}
+	// 缺 id/name 的非流式工具块补占位（与流式 synthCallID / unknown_tool 同源），
+	// 否则回编 Anthropic 等强制非空 id/name 的协议时产出空串，被官方 SDK 校验拒绝。
+	synthSeq := 0
+	for i := range out.Content {
+		b := &out.Content[i]
+		if b.Type != ir.BlockToolUse || b.ToolUse == nil {
+			continue
+		}
+		tu := b.ToolUse
+		if tu.Kind != ir.ToolCustom && tu.Name == "" {
+			tu.Name = unknownToolName
+		}
+		if tu.ID == "" {
+			synthSeq++
+			tu.ID = codec.SynthToolID(out.ID, tu.Name, synthSeq)
+		}
+	}
 	// R8-12 与非流式/聚合器同契约：finish_reason:"stop" + 完整 tool_calls 升 tool_use，
 	// 截断与安全停因不升。
 	hasCompleteTool := false
