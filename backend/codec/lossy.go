@@ -35,6 +35,33 @@ func prefixSaysForeign(signature, name string) bool {
 	return false
 }
 
+// anthropicBogusThinkingSignature 识别被误填进 thinking.signature 的非签名占位值：
+// 解析器序列化占位 JSON（如 {"type":"reasoning","text":"..."}）或 Responses/Chat 条目、
+// 工具 ID（rs_/fc_/call_/msg_/ctc_ 前缀）。这类值即使 SignatureFrom 伪造为 anthropic
+// 也会被 Anthropic 上游以 Invalid signature in thinking block 拒绝（不可重试 400）。
+// 这些 ID 前缀都含下划线 '_'，而 Anthropic 真实签名是标准 base64（不含 '_'），
+// 且只匹配 '{' 开头的 JSON 对象 type=reasoning，故对真签名与短测试签名（如 sig-abc）零误伤。
+func anthropicBogusThinkingSignature(signature string) bool {
+	s := strings.TrimSpace(signature)
+	if s == "" {
+		return false
+	}
+	if strings.HasPrefix(s, "{") {
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(s), &obj); err == nil {
+			if typ, ok := obj["type"].(string); ok && typ == "reasoning" {
+				return true
+			}
+		}
+	}
+	for _, p := range []string{"rs_", "fc_", "call_", "msg_", "ctc_"} {
+		if strings.HasPrefix(s, p) && len(s) > len(p) {
+			return true
+		}
+	}
+	return false
+}
+
 // DescribeLossy 按出站能力位推导本次编码会丢弃哪些 IR 字段。
 //
 // 只看 IR 与 Caps，不看编码结果：编码器丢字段是无声的，事后从请求体反推
@@ -726,6 +753,9 @@ func sigDropReason(t *ir.Thinking, name string, caps Capabilities) (string, bool
 	if prefixSaysForeign(t.Signature, name) {
 		return "signature carries another vendor's ciphertext", true
 	}
+	if name == ProtocolAnthropic && anthropicBogusThinkingSignature(t.Signature) {
+		return "signature is placeholder JSON or an item/tool id rather than a valid signature", true
+	}
 	if t.SignatureFrom != name {
 		return "signature is only valid within its own protocol family", true
 	}
@@ -746,6 +776,9 @@ func ForeignEventSignature(signature, from, name string) (string, bool) {
 	}
 	if prefixSaysForeign(signature, name) {
 		return responseSigNote(name, "signature carries another vendor's ciphertext"), true
+	}
+	if name == ProtocolAnthropic && anthropicBogusThinkingSignature(signature) {
+		return responseSigNote(name, "signature is placeholder JSON or an item/tool id rather than a valid signature"), true
 	}
 	if from != name {
 		return responseSigNote(name, "signature is only valid within its own protocol family"), true
@@ -959,6 +992,9 @@ func ForeignSignature(t *ir.Thinking, name string) bool {
 		return false
 	}
 	if prefixSaysForeign(t.Signature, name) {
+		return true
+	}
+	if name == ProtocolAnthropic && anthropicBogusThinkingSignature(t.Signature) {
 		return true
 	}
 	return t.SignatureFrom != name
