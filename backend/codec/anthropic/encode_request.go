@@ -295,11 +295,13 @@ func encodeBlock(b ir.Block) (wireBlock, bool, error) {
 			return encodeBlock(codec.DowngradeMedia(b))
 		}
 		out.Type = container
-		out.Source = &wireSource{MediaType: media, Data: b.Media.Data, URL: b.Media.URL}
+		// 官方 URLImageSourceParam / URLPDFSourceParam 只有 type 与 url 两键，
+		// 不带 media_type 或 data（Anthropic 对未知键报 extra_forbidden）；
+		// URL 载体优先时也只发 URL 两键，避免同时塞入 base64 的 data。
 		if b.Media.URL != "" {
-			out.Source.Type = "url"
+			out.Source = &wireSource{Type: "url", URL: b.Media.URL}
 		} else {
-			out.Source.Type = "base64"
+			out.Source = &wireSource{Type: "base64", MediaType: media, Data: b.Media.Data}
 		}
 		// transformations.oversized_image 同族逐字回吐：图片块专属渲染指令，纯
 		// 指令性 provenance，本网关不据其分支，但同族往返必须原样带回，否则客户端
