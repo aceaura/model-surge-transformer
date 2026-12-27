@@ -2,6 +2,7 @@ package anthropic
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/aceaura/model-surge-transformer/backend/codec"
@@ -33,8 +34,11 @@ type streamEncoder struct {
 	// 关块时校验累积值并计数，由 Notes 报出——否则客户端会把一次
 	// 参数损坏的调用当正常完成存进历史。
 	toolArgs map[int][]byte
-	// badToolArgs 是关块时判定畸形的工具调用数，Notes() 报出。
+	// badToolArgs 是关块时判定畸形（非 JSON 对象）的工具调用数，Notes() 报出。
 	badToolArgs int
+	// partialArgsDowngraded 标记 messageDelta 是否因非对象 partial_json 累计值
+	// 把停因降成了 max_tokens（只降一次、Notes() 报一条 downgraded 说明）。
+	partialArgsDowngraded bool
 	// droppedCitations 是反推失败被整条丢弃的引用数：跨协议投影来、无 Raw
 	// 可透传又切不出 cited_text 的引用，encodeCitations 会跳过它们（带空
 	// cited_text 上游 400）。丢弃不能静默，计数经 Notes() 报出。
@@ -125,6 +129,14 @@ func (e *streamEncoder) Notes() []string {
 	notes := e.notes
 	if e.badToolArgs > 0 {
 		notes = append(notes, ir.RawArgsPassNote(e.badToolArgs))
+		// partial_json 已逐片原文透传、禁补括号改写：按 R9-03 口径补记 passed through
+		// 有损说明（preserved 旧注记保留兼容既有消费方），提醒客户端不可安全执行。
+		notes = append(notes, fmt.Sprintf(
+			"passed through %d tool partial_json stream(s) verbatim without closing-bracket repair: the accumulated partial_json is not a valid JSON object and must not be executed as complete input",
+			e.badToolArgs))
+	}
+	if e.partialArgsDowngraded {
+		notes = append(notes, "downgraded stop_reason to max_tokens because accumulated tool partial_json was not a valid JSON object at block close; client must not execute partial tool input as a completed tool_use")
 	}
 	if e.droppedCitations > 0 {
 		notes = append(notes, codec.CitationResolveDropNote(e.droppedCitations))
@@ -696,13 +708,24 @@ func (e *streamEncoder) messageDelta(ev ir.Event) ([]byte, error) {
 	if ev.StopReason != "" && e.stopReason == "" {
 		e.stopReason = ev.StopReason
 	}
+	sr := ev.StopReason
+	seq := ev.StopSequence
+	// R9-03：已发出的 partial_json 增量不可改写，也不补括号追发；关块累计非
+	// JSON 对象时（截断/非对象载荷），把停因降为 max_tokens，防止客户端拿
+	// tool_use / end_turn 当正常完成直接执行残缺工具。closeAll 已先跑过，故
+	// badToolArgs 已计入本次 closeAll 闭合的未关块。
+	if e.badToolArgs > 0 && renderStopReason(sr) != "max_tokens" {
+		sr = ir.StopMaxTokens
+		seq = ""
+		e.partialArgsDowngraded = true
+	}
 	out := messageDeltaEvent{
 		Type: evMessageDelta,
 		Delta: &streamDelta{
-			StopReason: renderStopReason(ev.StopReason),
+			StopReason: renderStopReason(sr),
 			// 走同一个采纳判据：兜底成 end_turn 的那一支不该带着序列，
 			// 而兜底发生在下面几行，所以这里先按原始终止原因判。
-			StopSequence: adoptStopSequence(ev.StopReason, ev.StopSequence),
+			StopSequence: adoptStopSequence(sr, seq),
 			Container:    encodeContainerInfo(ev.Container),
 			StopDetails:  encodeStopDetails(ev.StopDetails),
 		},
