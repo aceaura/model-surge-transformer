@@ -70,9 +70,16 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 		cfg.ThinkingConfig = &wireThinkinCfg{ThinkingBudget: &zero}
 	case req.Thinking.On():
 		tc := &wireThinkinCfg{IncludeThoughts: true}
+		// Gemini 3+ 原生用 thinkingLevel 离散档位（R4 规则 13 / OpenRouter）：
+		// 客户端给了可映射档位且无显式数值预算时直传 thinkingLevel，不塞 thinkingBudget。
+		// 判据与 DescribeLossy 共用 codec.GeminiNativeThinkingLevel，保证诊断不报假合成。
+		if level := codec.GeminiNativeThinkingLevel(req.Model, req.Thinking); level != "" {
+			tc.ThinkingLevel = level
+			cfg.ThinkingConfig = tc
+			break
+		}
 		budget := req.Thinking.BudgetTokens
-		// 只有 effort 没有预算时（来自 responses/chat_completions 客户端）折成预算：
-		// 本协议用 token 数表达思考强度，没有档位概念。
+		// Gemini 2.5 用 token 数表达思考强度：只有 effort 没有预算时折成预算。
 		// budget == 0 而非 <= 0：负数（如 -1）是 Gemini 原生的「模型自动决定
 		// 思考量」预算，必须原样保留，不能被 effort 折算覆盖掉。
 		if budget == 0 {

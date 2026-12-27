@@ -1219,8 +1219,9 @@ func describeParamsLossy(req *ir.Request, name string, caps Capabilities, note, 
 //     effortForBudget 折成 low/medium/high，精确预算送不到上游——改写（rewrote）。
 //   - 无强度→effort（chat/responses，客户端既没档位也没预算，轮次80 补）：
 //     effortForBudget(0) 合成一个 medium 档，是替客户端发明强度——兜底（filled）。
-//   - effort→budget（anthropic 非 adaptive / gemini）：目标用 token 数表达强度、
+//   - effort→budget（anthropic 非 adaptive / gemini 2.5 等预算模型）：目标用 token 数表达强度、
 //     缺预算会被拒，编码器用 budgetForEffort 合成一个——是兜底（filled）。
+//     Gemini 3+ 模型对可映射档位原生回写 thinkingLevel，不合成预算，不报本条。
 //
 // 各分支的触发条件与对应编码器严格同条件（含 BudgetTokens 的符号），避免假阳/漏报。
 // 唯一需要额外门控的是 effort→budget 合成那条：编码器在 shape 之后才跑，shape 可能
@@ -1260,8 +1261,19 @@ func describeThinkingModernLossy(req *ir.Request, name string, caps Capabilities
 	// thinking" 自相矛盾的假阳性。门控后本条与编码器「真的合成了」严格同条件。
 	if t.On() && t.BudgetTokens <= 0 &&
 		(name == ProtocolGemini || (name == ProtocolAnthropic && !t.Adaptive)) &&
-		thinkingSurvivesShaping(req, caps) {
+		thinkingSurvivesShaping(req, caps) &&
+		!(name == ProtocolGemini && GeminiNativeThinkingLevel(req.Model, t) != "") {
 		filled("thinking budget", "the target protocol expresses reasoning depth as a token budget, so one was synthesized because the request carried none")
+	}
+	// Gemini 3 原生 thinkingLevel 最高档为 high：xhigh/max 编码器向下折成 high，
+	// 属 info 级档位改写（与编码器 ThinkingLevelForEffort 同一映射条件）。
+	if name == ProtocolGemini && thinkingSurvivesShaping(req, caps) {
+		if lv := GeminiNativeThinkingLevel(req.Model, t); lv != "" {
+			switch strings.ToLower(strings.TrimSpace(t.Effort)) {
+			case "xhigh", "max":
+				rewrote("thinking effort", fmt.Sprintf("effort %q was folded into Gemini thinkingLevel %q, the highest discrete level this model accepts", strings.ToLower(strings.TrimSpace(t.Effort)), lv))
+			}
+		}
 	}
 	// reasoning 子参数三维（summary / context / mode）只有 responses 族有
 	// 线格：chat 的 reasoning_effort 是裸字符串，anthropic/gemini 的思考

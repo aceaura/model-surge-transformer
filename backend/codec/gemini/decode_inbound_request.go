@@ -303,6 +303,12 @@ func decodeInboundGenerationConfig(g *wireGenerateCfg, out *ir.Request) {
 		switch {
 		case tc.ThinkingBudget != nil && *tc.ThinkingBudget == 0:
 			out.Thinking = &ir.ThinkingConfig{Enabled: ir.ThinkingOff()}
+		case tc.ThinkingLevel != "":
+			// Gemini 3 原生 thinkingLevel（兼容 protojson 大写枚举写法如 "HIGH"）：
+			// 折成 IR Effort 而非丢失，下游 Anthropic/Chat/Responses 可按各自档位或预算承接。
+			out.Thinking = &ir.ThinkingConfig{
+				Enabled: ir.ThinkingOn(), Effort: strings.ToLower(strings.TrimSpace(tc.ThinkingLevel)),
+			}
 		case tc.ThinkingBudget != nil && *tc.ThinkingBudget > 0:
 			out.Thinking = &ir.ThinkingConfig{
 				Enabled: ir.ThinkingOn(), BudgetTokens: *tc.ThinkingBudget,

@@ -183,8 +183,9 @@ type wireGenerateCfg struct {
 // wireThinkinCfg 的 IncludeThoughts 必须显式为真才能收到推理内容，
 // 默认不返回。ThinkingBudget 用 token 数，与 Anthropic 的预算同量纲。
 type wireThinkinCfg struct {
-	IncludeThoughts bool `json:"includeThoughts,omitempty"`
-	ThinkingBudget  *int `json:"thinkingBudget,omitempty"`
+	IncludeThoughts bool   `json:"includeThoughts,omitempty"`
+	ThinkingBudget  *int   `json:"thinkingBudget,omitempty"`
+	ThinkingLevel   string `json:"thinkingLevel,omitempty"`
 }
 
 // UnmarshalJSON 同时接受 camelCase 与 snake_case：官方 protobuf/protojson 两种键名
@@ -194,8 +195,9 @@ func (c *wireThinkinCfg) UnmarshalJSON(data []byte) error {
 	type plain wireThinkinCfg
 	var aux struct {
 		plain
-		IncludeThoughtsSnake *bool `json:"include_thoughts"`
-		ThinkingBudgetSnake  *int  `json:"thinking_budget"`
+		IncludeThoughtsSnake *bool  `json:"include_thoughts"`
+		ThinkingBudgetSnake  *int   `json:"thinking_budget"`
+		ThinkingLevelSnake   string `json:"thinking_level"`
 	}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
@@ -206,6 +208,9 @@ func (c *wireThinkinCfg) UnmarshalJSON(data []byte) error {
 	}
 	if !c.IncludeThoughts && aux.IncludeThoughtsSnake != nil {
 		c.IncludeThoughts = *aux.IncludeThoughtsSnake
+	}
+	if c.ThinkingLevel == "" && aux.ThinkingLevelSnake != "" {
+		c.ThinkingLevel = aux.ThinkingLevelSnake
 	}
 	return nil
 }
