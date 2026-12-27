@@ -1,7 +1,9 @@
 package gemini
 
 import (
+	"bytes"
 	"encoding/json"
+	"math"
 	"sort"
 )
 
@@ -358,6 +360,23 @@ type wireFunctionDecl struct {
 	ParametersJSONSchema json.RawMessage `json:"parametersJsonSchema,omitempty"`
 }
 
+// UnmarshalJSON 兼容 protojson 的 parameters_json_schema 原名。
+func (d *wireFunctionDecl) UnmarshalJSON(data []byte) error {
+	type plain wireFunctionDecl
+	var aux struct {
+		plain
+		ParametersJSONSchemaSnake json.RawMessage `json:"parameters_json_schema"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*d = wireFunctionDecl(aux.plain)
+	if len(d.ParametersJSONSchema) == 0 {
+		d.ParametersJSONSchema = aux.ParametersJSONSchemaSnake
+	}
+	return nil
+}
+
 type wireToolConfig struct {
 	FunctionCallingConfig *wireFuncCallCfg `json:"functionCallingConfig,omitempty"`
 }
@@ -426,6 +445,96 @@ type wireGenerateCfg struct {
 	Seed             *int     `json:"seed,omitempty"`
 	PresencePenalty  *float64 `json:"presencePenalty,omitempty"`
 	FrequencyPenalty *float64 `json:"frequencyPenalty,omitempty"`
+}
+
+// UnmarshalJSON 兼容 Google protojson 同时允许的 lowerCamelCase 与 proto
+// snake_case 字段名（bifrost/litellm 入站同样接受 generation_config /
+// max_output_tokens / thinking_config 等蛇形键）。camelCase 优先，
+// 仅反序列化生效，不影响出站 Marshal 的 camelCase 字节。
+func (c *wireGenerateCfg) UnmarshalJSON(data []byte) error {
+	type plain wireGenerateCfg
+	var aux struct {
+		plain
+		MaxOutputTokensSnake *int     `json:"max_output_tokens"`
+		TopPSnake            *float64 `json:"top_p"`
+		// 同名 JSON tag 的外层字段优先于嵌入 plain 内的 *int 字段：
+		// 官方 google-genai SDK 的 top_k 注解是 Optional[float]，线上发 "topK":40.0。
+		TopKFloat             json.RawMessage `json:"topK"`
+		TopKSnake             json.RawMessage `json:"top_k"`
+		StopSequencesSnake    []string        `json:"stop_sequences"`
+		ThinkingConfigSnake   *wireThinkinCfg `json:"thinking_config"`
+		CandidateCountSnake   *int            `json:"candidate_count"`
+		ResponseLogprobsSnake *bool           `json:"response_logprobs"`
+		ResponseMimeTypeSnake string          `json:"response_mime_type"`
+		ResponseSchemaSnake   json.RawMessage `json:"response_schema"`
+		ResponseJSONSchemaSnk json.RawMessage `json:"response_json_schema"`
+		PresencePenaltySnake  *float64        `json:"presence_penalty"`
+		FrequencyPenaltySnake *float64        `json:"frequency_penalty"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*c = wireGenerateCfg(aux.plain)
+	if c.MaxOutputTokens == nil {
+		c.MaxOutputTokens = aux.MaxOutputTokensSnake
+	}
+	if c.TopP == nil {
+		c.TopP = aux.TopPSnake
+	}
+	topKRaw := aux.TopKFloat
+	if len(topKRaw) == 0 {
+		topKRaw = aux.TopKSnake
+	}
+	if len(topKRaw) > 0 {
+		topK, err := parseGeminiIntLike(topKRaw)
+		if err != nil {
+			return err
+		}
+		c.TopK = topK
+	}
+	if c.StopSequences == nil && aux.StopSequencesSnake != nil {
+		c.StopSequences = append([]string(nil), aux.StopSequencesSnake...)
+	}
+	if c.ThinkingConfig == nil {
+		c.ThinkingConfig = aux.ThinkingConfigSnake
+	}
+	if c.CandidateCount == nil {
+		c.CandidateCount = aux.CandidateCountSnake
+	}
+	if c.ResponseLogprobs == nil {
+		c.ResponseLogprobs = aux.ResponseLogprobsSnake
+	}
+	if c.ResponseMimeType == "" {
+		c.ResponseMimeType = aux.ResponseMimeTypeSnake
+	}
+	if len(c.ResponseSchema) == 0 {
+		c.ResponseSchema = aux.ResponseSchemaSnake
+	}
+	if len(c.ResponseJSONSchema) == 0 {
+		c.ResponseJSONSchema = aux.ResponseJSONSchemaSnk
+	}
+	if c.PresencePenalty == nil {
+		c.PresencePenalty = aux.PresencePenaltySnake
+	}
+	if c.FrequencyPenalty == nil {
+		c.FrequencyPenalty = aux.FrequencyPenaltySnake
+	}
+	return nil
+}
+
+// parseGeminiIntLike 解析 proto int32 值：接受整数（40）或等值浮点（40.0），
+// 非数值 JSON 返回错误由入站解码统一包成 400。
+func parseGeminiIntLike(raw json.RawMessage) (*int, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return nil, nil
+	}
+	var f float64
+	if err := json.Unmarshal(trimmed, &f); err != nil {
+		return nil, err
+	}
+	n := int(math.Round(f))
+	return &n, nil
 }
 
 // wireThinkinCfg 的 IncludeThoughts 必须显式为真才能收到推理内容，

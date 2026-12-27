@@ -25,6 +25,11 @@ type inboundGenerateReq struct {
 	ToolConfigSnake   *wireToolConfig   `json:"tool_config,omitempty"`
 	GenerationConfig  *wireGenerateCfg  `json:"generationConfig,omitempty"`
 	CachedContent     string            `json:"cachedContent,omitempty"`
+
+	// protojson 同时允许 proto 原名（snake_case），与既有 tool_config 同例。
+	SystemInstructionSnake *wireContent     `json:"system_instruction,omitempty"`
+	GenerationConfigSnake  *wireGenerateCfg `json:"generation_config,omitempty"`
+	CachedContentSnake     string           `json:"cached_content,omitempty"`
 }
 
 // DecodeRequest 把 Gemini generateContent 请求体解成 IR。
@@ -33,6 +38,20 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	if err := json.Unmarshal(body, &w); err != nil {
 		return nil, ir.NewError(ir.ErrInvalidRequest, 400, "INVALID_ARGUMENT",
 			fmt.Sprintf("malformed request body: %v", err))
+	}
+
+	// protojson 规范允许 camelCase 与 snake_case 两种键名并存，camelCase 优先。
+	if w.ToolConfig == nil && w.ToolConfigSnake != nil {
+		w.ToolConfig = w.ToolConfigSnake
+	}
+	if w.SystemInstruction == nil && w.SystemInstructionSnake != nil {
+		w.SystemInstruction = w.SystemInstructionSnake
+	}
+	if w.GenerationConfig == nil && w.GenerationConfigSnake != nil {
+		w.GenerationConfig = w.GenerationConfigSnake
+	}
+	if w.CachedContent == "" && w.CachedContentSnake != "" {
+		w.CachedContent = w.CachedContentSnake
 	}
 
 	out := &ir.Request{
@@ -168,9 +187,6 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 		}
 	}
 
-	if w.ToolConfig == nil && w.ToolConfigSnake != nil {
-		w.ToolConfig = w.ToolConfigSnake
-	}
 	out.Tools = decodeInboundTools(w.Tools, &out.DecodeNotes)
 	out.ToolChoice = decodeInboundToolChoice(w.ToolConfig, &out.DecodeNotes)
 	decodeInboundGenerationConfig(w.GenerationConfig, out)
@@ -256,7 +272,11 @@ func decodeInboundTools(rawTools []json.RawMessage, notes *[]string) []ir.Tool {
 			continue
 		}
 		var wt wireTools
-		if declRaw, ok := obj["functionDeclarations"]; ok {
+		declRaw, hasDecl := obj["functionDeclarations"]
+		if !hasDecl {
+			declRaw, hasDecl = obj["function_declarations"]
+		}
+		if hasDecl {
 			if err := json.Unmarshal(declRaw, &wt.FunctionDeclarations); err == nil {
 				for _, d := range wt.FunctionDeclarations {
 					schema := lowercaseSchemaTypes(d.Parameters)
@@ -275,7 +295,7 @@ func decodeInboundTools(rawTools []json.RawMessage, notes *[]string) []ir.Tool {
 		}
 		var skipped []string
 		for k := range obj {
-			if k != "functionDeclarations" {
+			if k != "functionDeclarations" && k != "function_declarations" {
 				skipped = append(skipped, k)
 			}
 		}
