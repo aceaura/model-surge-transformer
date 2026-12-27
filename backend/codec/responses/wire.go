@@ -207,17 +207,32 @@ func (i wireItem) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if i.Type != itemReasoning || !i.summaryPlaceholder {
-		return data, nil
+	switch i.Type {
+	case itemFunctionCall:
+		// function_call 请求条目官方必填 call_id/name/arguments：空值被 omitempty
+		// 吞键时补齐，口径与响应侧 wireRespItem 一致。三键俱在时 fillObjectDefaults
+		// 原样返回 data，不改动健康条目的键序与 prompt cache 前缀。
+		return fillObjectDefaults(data, map[string]any{
+			"call_id": i.CallID, "name": i.Name, "arguments": i.Arguments,
+		}, "")
+	case itemCustomToolCall:
+		return fillObjectDefaults(data, map[string]any{
+			"call_id": i.CallID, "name": i.Name, "input": i.Input,
+		}, "")
+	case itemReasoning:
+		if !i.summaryPlaceholder {
+			return data, nil
+		}
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(data, &obj); err != nil {
+			return nil, err
+		}
+		if _, ok := obj["summary"]; !ok {
+			obj["summary"] = json.RawMessage("[]")
+		}
+		return json.Marshal(obj)
 	}
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(data, &obj); err != nil {
-		return nil, err
-	}
-	if _, ok := obj["summary"]; !ok {
-		obj["summary"] = json.RawMessage("[]")
-	}
-	return json.Marshal(obj)
+	return data, nil
 }
 
 type wireSummary struct {
