@@ -64,10 +64,9 @@ func TestRenderStatusKeepsToolUseDecidable(t *testing.T) {
 		ir.StopStopSequence:  {"completed", ""},
 		ir.StopContentFilter: {"incomplete", "content_filter"},
 		"":                   {"completed", ""},
-		// pause_turn=服务端工具暂停待续跑（R56 新增独立档）：本协议无专属
-		// reason 取值，归 max_output_tokens/incomplete——是输出不完整、可续跑，
-		// 不落默认的 content_filter（那会把它伪装成被拦截）。
-		ir.StopPauseTurn: {"incomplete", "max_output_tokens"},
+		// pause_turn=服务端工具暂停待续跑（R56 新增独立档）：status 保留 incomplete，
+		// 但 reason 留空不伪造 max_output_tokens（避免客户端抬预算而非原样续提）。
+		ir.StopPauseTurn: {"incomplete", ""},
 		// 通用非安全未完成：写 incomplete 但不伪造闭集 reason（content_filter/max_output_tokens）。
 		ir.StopIncomplete: {"incomplete", ""},
 		// compaction 是上下文压缩边界，非安全拦截也非截断，本族投普通 completed。

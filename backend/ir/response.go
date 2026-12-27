@@ -31,7 +31,8 @@ const (
 	// StopMaxTokens：两者的客户端补救动作相反——pause_turn 要把已收到的半截回合
 	// 原样续提（re-submit 让模型接着跑），max_tokens 要抬输出配额。折成
 	// max_tokens 会让 agent 客户端去加预算而非续跑，永远接不上被暂停的回合。
-	// 只有 anthropic 一族有此档，外族出站归「输出不完整」的最近档。
+	// 只有 anthropic 一族有此档：外族出站 chat 映 stop（不误导加预算），responses
+	// 写 incomplete 但 reason 留空（不伪造 max_output_tokens），均附折叠注记。
 	StopPauseTurn StopReason = "pause_turn"
 	// StopCompaction 上下文压缩边界停因（anthropic stop_reason "compaction"）。
 	// 它是正常回合边界而非安全拒答；anthropic 出站原值回写 "compaction"，
