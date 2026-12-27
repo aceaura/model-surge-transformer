@@ -226,6 +226,10 @@ func decodeInboundTools(rawTools []json.RawMessage, notes *[]string) []ir.Tool {
 			if err := json.Unmarshal(declRaw, &wt.FunctionDeclarations); err == nil {
 				for _, d := range wt.FunctionDeclarations {
 					schema := lowercaseSchemaTypes(d.Parameters)
+					if (schema == "" || schema == "null") && len(d.ParametersJSONSchema) > 0 && string(d.ParametersJSONSchema) != "null" {
+						// parametersJsonSchema 本就是标准小写 JSON Schema，无需再做 OpenAPI type 大写归一。
+						schema = string(d.ParametersJSONSchema)
+					}
 					if schema == "" || schema == "null" {
 						schema = `{"type":"object"}`
 					}
@@ -328,6 +332,10 @@ func decodeInboundGenerationConfig(g *wireGenerateCfg, out *ir.Request) {
 	if len(g.ResponseSchema) > 0 && string(g.ResponseSchema) != "null" {
 		out.ResponseFormat = &ir.ResponseFormat{
 			Kind: ir.ResponseFormatSchema, Schema: lowercaseSchemaTypes(g.ResponseSchema),
+		}
+	} else if len(g.ResponseJSONSchema) > 0 && string(g.ResponseJSONSchema) != "null" {
+		out.ResponseFormat = &ir.ResponseFormat{
+			Kind: ir.ResponseFormatSchema, Schema: string(g.ResponseJSONSchema),
 		}
 	} else if g.ResponseMimeType == "application/json" {
 		out.ResponseFormat = &ir.ResponseFormat{Kind: ir.ResponseFormatJSON}

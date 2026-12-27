@@ -42,7 +42,11 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 		for _, t := range req.Tools {
 			decl := wireFunctionDecl{Name: t.Name, Description: t.Description}
 			if t.Schema != "" {
-				decl.Parameters = json.RawMessage(t.Schema)
+				if codec.GeminiToolParametersMisfit(req.Model, t.Schema) {
+					decl.ParametersJSONSchema = json.RawMessage(t.Schema)
+				} else {
+					decl.Parameters = json.RawMessage(t.Schema)
+				}
 			}
 			decls = append(decls, decl)
 		}
@@ -104,7 +108,7 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 	// 函数声明」的组合。优先保住 function calling，不写 JSON 响应约束（有损说明由
 	// DescribeLossy 按同一 GeminiJSONToolsConflict 谓词给出）。
 	if !codec.GeminiJSONToolsConflict(req) {
-		applyResponseFormat(cfg, req.ResponseFormat)
+		applyResponseFormat(cfg, req.ResponseFormat, req.Model)
 	}
 	w.GenerationConfig = cfg
 
@@ -430,12 +434,18 @@ func encodeToolConfig(tc *ir.ToolChoice, tools []wireTools) *wireToolConfig {
 // OpenAPI 3.0 子集约束（表外关键字会被拒成 400 Invalid JSON payload），
 // 原样发 JSON Schema 会让整轮被拒。归一失败时退成「只要求是 JSON」，
 // 那仍满足客户端的最低要求，比整轮 400 强。
-func applyResponseFormat(cfg *wireGenerateCfg, rf *ir.ResponseFormat) {
+func applyResponseFormat(cfg *wireGenerateCfg, rf *ir.ResponseFormat, model string) {
 	if rf == nil {
 		return
 	}
 	cfg.ResponseMimeType = "application/json"
 	if rf.Kind != ir.ResponseFormatSchema || rf.Schema == "" {
+		return
+	}
+	if codec.GeminiResponseSchemaMisfit(model, rf.Schema) {
+		// R7-A1：走原生 responseJsonSchema（标准 JSON Schema 原样直发），
+		// 不写 OpenAPI 版 responseSchema，避免 $ref/const 等被剥掉。
+		cfg.ResponseJSONSchema = json.RawMessage(rf.Schema)
 		return
 	}
 	res, err := schemadialect.Normalize([]byte(rf.Schema), outboundCodec{}.Caps().SchemaDialect)
@@ -457,8 +467,12 @@ func applyResponseFormat(cfg *wireGenerateCfg, rf *ir.ResponseFormat) {
 // schema 走的是另一条编码路（EncodeRequest 内，不回传 note），此前完全静默。
 // 客户端会直接 JSON.parse 响应，schema 被削掉约束或整个退成纯 JSON 模式，
 // 拿到不合 schema 的载荷是它无从归因的硬失败。
-func responseSchemaLossNotes(rf *ir.ResponseFormat) []string {
+func responseSchemaLossNotes(rf *ir.ResponseFormat, model string) []string {
 	if rf == nil || rf.Kind != ir.ResponseFormatSchema || rf.Schema == "" {
+		return nil
+	}
+	if codec.GeminiResponseSchemaMisfit(model, rf.Schema) {
+		// 已走 responseJsonSchema 原生槽原样送达，OpenAPI 轨道的剔除注记不再适用。
 		return nil
 	}
 	res, err := schemadialect.Normalize([]byte(rf.Schema), outboundCodec{}.Caps().SchemaDialect)

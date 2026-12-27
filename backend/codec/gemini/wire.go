@@ -141,9 +141,10 @@ type wireTools struct {
 }
 
 type wireFunctionDecl struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	Parameters  json.RawMessage `json:"parameters,omitempty"`
+	Name                 string          `json:"name"`
+	Description          string          `json:"description,omitempty"`
+	Parameters           json.RawMessage `json:"parameters,omitempty"`
+	ParametersJSONSchema json.RawMessage `json:"parametersJsonSchema,omitempty"`
 }
 
 type wireToolConfig struct {
@@ -207,8 +208,9 @@ type wireGenerateCfg struct {
 	Logprobs         *int  `json:"logprobs,omitempty"`
 	// ResponseMimeType 为 application/json 即要求 JSON 输出；
 	// ResponseSchema 进一步约束结构，给了它就必须同时给 mimeType。
-	ResponseMimeType string          `json:"responseMimeType,omitempty"`
-	ResponseSchema   json.RawMessage `json:"responseSchema,omitempty"`
+	ResponseMimeType   string          `json:"responseMimeType,omitempty"`
+	ResponseSchema     json.RawMessage `json:"responseSchema,omitempty"`
+	ResponseJSONSchema json.RawMessage `json:"responseJsonSchema,omitempty"`
 	// Seed 与两个惩罚项与 OpenAI 同义、同量纲，只是键名是驼峰。
 	Seed             *int     `json:"seed,omitempty"`
 	PresencePenalty  *float64 `json:"presencePenalty,omitempty"`

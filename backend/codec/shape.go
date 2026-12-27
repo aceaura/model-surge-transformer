@@ -30,7 +30,7 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 	if req == nil {
 		return nil
 	}
-	c := &noteCollector{name: name}
+	c := &noteCollector{name: name, model: req.Model}
 	ensureNonEmptyMessages(req, c)
 	moveToolResultMedia(req, caps, c)
 	shapeTools(req, caps, c)
@@ -120,8 +120,9 @@ func moveToolResultMedia(req *ir.Request, caps Capabilities, c *noteCollector) {
 // 同一字段（如 "tool schema"）产生的不同丢失原因也各自保留。完全相同的
 // 重复注记仍只报一次，保持输出低噪且确定性排序。
 type noteCollector struct {
-	name string
-	seen map[string]bool
+	name  string
+	model string
+	seen  map[string]bool
 }
 
 func (c *noteCollector) drop(field, why string) {
@@ -268,6 +269,13 @@ func shapeToolSchema(t *ir.Tool, caps Capabilities, c *noteCollector) {
 			t.Schema = emptyObjectSchema
 			return
 		}
+	}
+	if c.name == ProtocolGemini && raw != "" && GeminiToolParametersMisfit(c.model, raw) {
+		// R7-A1：目标支持原生 JSON Schema 槽且检出 OpenAPI misfit（$ref/$defs/const/
+		// type 数组等）时，保留 schema 原文交给 EncodeRequest 写 parametersJsonSchema，
+		// 不走 OpenAPI 白名单清洗（否则 $ref 会被剥成 {}）。原生槽完整承载约束，不报 loss。
+		t.Schema = raw
+		return
 	}
 	if raw == "" {
 		// 客户端本就没提供 schema：补空对象壳属兜底，不报有损。
