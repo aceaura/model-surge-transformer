@@ -42,6 +42,11 @@ func encodeRequestWithOrphans(req *ir.Request) ([]byte, []string, error) {
 		}
 		w.Contents = append(w.Contents, contents...)
 	}
+	if len(w.Contents) == 0 {
+		// 消息全被空壳/空文本过滤掉时补最小 user 回合（与 ensureNonEmptyMessages
+		// 共用同一占位字面量），否则 Gemini 拒收缺失或空 contents。
+		w.Contents = []wireContent{{Role: roleFor(ir.RoleUser), Parts: []wirePart{{Text: codec.ConversationPlaceholder}}}}
+	}
 
 	if len(req.Tools) > 0 {
 		decls := make([]wireFunctionDecl, 0, len(req.Tools))
