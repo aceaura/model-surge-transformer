@@ -348,6 +348,14 @@ type wirePart struct {
 	Refusal string `json:"refusal,omitempty"`
 	// InputAudio 的 format 是裸格式名（"wav"、"mp3"）而非完整 media type。
 	InputAudio *wireInputAudio `json:"input_audio,omitempty"`
+	// AudioURL 与 AudioFormat 是扁平 input_audio 载体（OpenAI 官方
+	// ResponseInputAudioURLParam / ResponseInputAudioFileParam）：不套嵌套
+	// input_audio 对象，而是在 part 顶层直接给 audio_url（base64 data URL 或链接）、
+	// 或复用 file_id，外加可选 format 对象（{type:"audio/wav"|...} 或
+	// {type:"audio/pcm", sample_rate:N}；部分实现也写裸格式名串）。只用于入站解码，
+	// 出站编码仍写经典嵌套形态（非音频 FileID 与 FileID-only 音频的出站见 encodeMediaPart）。
+	AudioURL    string          `json:"audio_url,omitempty"`
+	AudioFormat json.RawMessage `json:"format,omitempty"`
 	// input_file 的三个字段是扁平的，不像音频那样嵌一层。
 	// FileID 同时是 input_image 的第二种合法载体。
 	Filename string `json:"filename,omitempty"`

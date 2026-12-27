@@ -609,13 +609,29 @@ func decodePart(raw json.RawMessage) (ir.Block, int, error) {
 		}
 		return ir.Block{Type: ir.BlockImage, Media: media}, 0, nil
 	case partInputAudio:
-		if p.InputAudio == nil {
+		if p.InputAudio != nil {
+			return ir.Block{Type: ir.BlockAudio, Media: &ir.Media{
+				MediaType: audioMediaType(p.InputAudio.Format),
+				Data:      p.InputAudio.Data,
+			}}, 0, nil
+		}
+		// 扁平 input_audio（官方 ResponseInputAudioURLParam / ResponseInputAudioFileParam）：
+		// audio_url（data URL 或链接）或顶层 file_id 二选一，format 可选。此前只认
+		// 嵌套 input_audio，客户端发来官方扁平形态直接整单 400。
+		media := &ir.Media{FileID: p.FileID}
+		if p.AudioURL != "" {
+			decoded := decodeImageURL(p.AudioURL)
+			media.MediaType, media.Data, media.URL = decoded.MediaType, decoded.Data, decoded.URL
+		}
+		if mt := flatAudioFormatMediaType(p.AudioFormat); mt != "" {
+			// 显式 format 优先于 data URI 头里的 media type（例如头写
+			// application/octet-stream、format.type 写 audio/wav）。
+			media.MediaType = mt
+		}
+		if media.Data == "" && media.URL == "" && media.FileID == "" {
 			return ir.Block{}, 0, fmt.Errorf("input_audio part needs a payload")
 		}
-		return ir.Block{Type: ir.BlockAudio, Media: &ir.Media{
-			MediaType: audioMediaType(p.InputAudio.Format),
-			Data:      p.InputAudio.Data,
-		}}, 0, nil
+		return ir.Block{Type: ir.BlockAudio, Media: media}, 0, nil
 	case partInputFile:
 		media := &ir.Media{Name: p.Filename}
 		if p.FileData != "" {
@@ -656,6 +672,32 @@ func audioMediaType(format string) string {
 	default:
 		return "audio/" + format
 	}
+}
+
+// flatAudioFormatMediaType 解析扁平 input_audio 的 format 字段：官方为对象
+// {"type":"audio/wav"} 或 {"type":"audio/pcm","sample_rate":24000}（type 本身即完整
+// media type），部分兼容实现也写裸短格式名串（如 "wav"、"mp3"）。无法识别时返回空串。
+func flatAudioFormatMediaType(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		if s == "" {
+			return ""
+		}
+		if strings.HasPrefix(s, "audio/") {
+			return s
+		}
+		return audioMediaType(s)
+	}
+	var obj struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(raw, &obj); err == nil {
+		return obj.Type
+	}
+	return ""
 }
 
 // decodeImageURL 拆 data URI。本协议用单个字符串同时表达内联 base64
