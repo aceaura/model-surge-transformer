@@ -306,6 +306,24 @@ func shapeToolSchema(t *ir.Tool, caps Capabilities, c *noteCollector) {
 	if len(res.DroppedKeys) > 0 {
 		c.drop("tool schema", "schema keywords not in this protocol's dialect: "+strings.Join(res.DroppedKeys, ", "))
 	}
+	// OpenAI 两系 strict=true 工具要求 additionalProperties:false 且全属性进 required
+	// （R7-B1，对齐官方 openai SDK _ensure_strict_json_schema）。可选属性补宽成
+	// nullable 属无损等价改写，不报注记；仅当显式 additionalProperties:true/子 schema
+	// 被压成 false 时报一次有损。
+	if (c.name == ProtocolChatCompletions || c.name == ProtocolResponses) && t.Strict != nil && *t.Strict {
+		sr, serr := schemadialect.StrictOpenAI([]byte(t.Schema))
+		if serr == nil {
+			if sr.Changed {
+				t.Schema = string(sr.Out)
+			}
+			if sr.NarrowedAdditionalProps {
+				c.replaceLoss("tool schema", "explicit additionalProperties was forced to false to satisfy OpenAI strict mode")
+			}
+			if sr.Truncated {
+				c.drop("tool schema", "strict schema normalization budget exceeded, deeper subtrees left unnormalized")
+			}
+		}
+	}
 }
 
 // fillObjectType 在 schema 顶层缺 type 时谨慎补 object（F-05b②）：
