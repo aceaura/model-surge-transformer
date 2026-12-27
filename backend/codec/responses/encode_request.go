@@ -88,7 +88,9 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 	w.Moderation = req.Moderation
 	w.PromptCacheOptions = req.PromptCacheOptions
 	w.PromptCacheRetention = req.PromptCacheRetention
-	w.ParallelToolCalls = req.ParallelToolCalls
+	if len(req.Tools) > 0 {
+		w.ParallelToolCalls = req.ParallelToolCalls
+	}
 	w.TopLogProbs = req.TopLogProbs
 	// 本协议没有独立的 logprobs 开关，top_logprobs 兼任开关与档位。
 	// 客户端只给了开关时补一个最小档位：它表达的是「我要对数概率」，

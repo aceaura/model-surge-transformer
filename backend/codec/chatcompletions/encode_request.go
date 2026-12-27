@@ -90,7 +90,9 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 		w.ServiceTier = tier
 	}
 	w.PromptCacheKey = req.PromptCacheKey
-	w.ParallelToolCalls = req.ParallelToolCalls
+	if len(req.Tools) > 0 {
+		w.ParallelToolCalls = req.ParallelToolCalls
+	}
 	w.Verbosity = req.Verbosity
 	w.SafetyIdentifier = req.SafetyIdentifier
 	w.Moderation = req.Moderation

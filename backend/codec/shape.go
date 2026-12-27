@@ -344,14 +344,19 @@ func fillObjectType(raw string) (string, bool) {
 }
 
 func shapeToolChoice(req *ir.Request, c *noteCollector) {
-	if req.ToolChoice == nil {
-		return
-	}
 	if len(req.Tools) == 0 {
+		// R6-R2：无剩余工具时 parallel_tool_calls 同样无意义，严格上游（vLLM/企业网关）会拒。
+		req.ParallelToolCalls = nil
+		if req.ToolChoice == nil {
+			return
+		}
 		// 上游一律回「tool_choice is only allowed when tools are specified」，
 		// 且这是不可重试的 400。
 		c.drop("tool_choice", "no tools remain in the request")
 		req.ToolChoice = nil
+		return
+	}
+	if req.ToolChoice == nil {
 		return
 	}
 	if req.ToolChoice.Mode != ir.ToolChoiceTool {

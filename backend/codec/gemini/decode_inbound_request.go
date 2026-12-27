@@ -22,6 +22,7 @@ type inboundGenerateReq struct {
 	SystemInstruction *wireContent      `json:"systemInstruction,omitempty"`
 	Tools             []json.RawMessage `json:"tools,omitempty"`
 	ToolConfig        *wireToolConfig   `json:"toolConfig,omitempty"`
+	ToolConfigSnake   *wireToolConfig   `json:"tool_config,omitempty"`
 	GenerationConfig  *wireGenerateCfg  `json:"generationConfig,omitempty"`
 	CachedContent     string            `json:"cachedContent,omitempty"`
 }
@@ -167,6 +168,9 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 		}
 	}
 
+	if w.ToolConfig == nil && w.ToolConfigSnake != nil {
+		w.ToolConfig = w.ToolConfigSnake
+	}
 	out.Tools = decodeInboundTools(w.Tools, &out.DecodeNotes)
 	out.ToolChoice = decodeInboundToolChoice(w.ToolConfig, &out.DecodeNotes)
 	decodeInboundGenerationConfig(w.GenerationConfig, out)

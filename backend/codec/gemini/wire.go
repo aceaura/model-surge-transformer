@@ -150,10 +150,45 @@ type wireToolConfig struct {
 	FunctionCallingConfig *wireFuncCallCfg `json:"functionCallingConfig,omitempty"`
 }
 
+// UnmarshalJSON 同时接受 functionCallingConfig / function_calling_config，
+// camelCase 优先（Google proto transcoding 两种键名都合法）。
+func (c *wireToolConfig) UnmarshalJSON(data []byte) error {
+	type plain wireToolConfig
+	var aux struct {
+		plain
+		FunctionCallingConfigSnake *wireFuncCallCfg `json:"function_calling_config"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*c = wireToolConfig(aux.plain)
+	if c.FunctionCallingConfig == nil && aux.FunctionCallingConfigSnake != nil {
+		c.FunctionCallingConfig = aux.FunctionCallingConfigSnake
+	}
+	return nil
+}
+
 type wireFuncCallCfg struct {
 	// Mode 取 AUTO / ANY / NONE，大写是协议要求。
 	Mode                 string   `json:"mode,omitempty"`
 	AllowedFunctionNames []string `json:"allowedFunctionNames,omitempty"`
+}
+
+// UnmarshalJSON 同时接受 allowedFunctionNames / allowed_function_names，camelCase 优先。
+func (c *wireFuncCallCfg) UnmarshalJSON(data []byte) error {
+	type plain wireFuncCallCfg
+	var aux struct {
+		plain
+		AllowedFunctionNamesSnake []string `json:"allowed_function_names"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*c = wireFuncCallCfg(aux.plain)
+	if c.AllowedFunctionNames == nil && aux.AllowedFunctionNamesSnake != nil {
+		c.AllowedFunctionNames = append([]string(nil), aux.AllowedFunctionNamesSnake...)
+	}
+	return nil
 }
 
 type wireGenerateCfg struct {

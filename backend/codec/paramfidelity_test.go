@@ -29,6 +29,7 @@ var paramFixture = map[string]string{
 	  "logit_bias":{"123":1.5},
 	  "service_tier":"priority",
 	  "parallel_tool_calls":false,
+	  "tools":[{"type":"function","function":{"name":"t","parameters":{"type":"object"}}}],
 	  "response_format":{"type":"json_object"}
 	}`,
 	codec.ProtocolResponses: `{
@@ -38,6 +39,7 @@ var paramFixture = map[string]string{
 	  "metadata":{"trace":"abc"},
 	  "service_tier":"priority",
 	  "parallel_tool_calls":false,
+	  "tools":[{"type":"function","name":"t","parameters":{"type":"object"}}],
 	  "top_logprobs":5,
 	  "text":{"verbosity":"low","format":{"type":"json_object"}}
 	}`,
@@ -543,11 +545,9 @@ func TestParallelToolCallsThreeState(t *testing.T) {
 			continue
 		}
 		anthropic := out == codec.ProtocolAnthropic
-		// anthropic 要带工具才测得到这一维（disable 位嵌在 tool_choice 里）。
+		// parallel_tool_calls 只在确有工具时合法（R6-R2）；anthropic 另有 disable 位嵌在 tool_choice 里。
 		withTools := func(r *ir.Request) *ir.Request {
-			if anthropic {
-				r.Tools = []ir.Tool{{Name: "t", Schema: `{"type":"object"}`}}
-			}
+			r.Tools = []ir.Tool{{Name: "t", Schema: `{"type":"object"}`}}
 			return r
 		}
 		t.Run(out+"/absent", func(t *testing.T) {

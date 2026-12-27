@@ -118,7 +118,8 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 	// 与顶层 parallel_tool_calls 反相。只在客户端明确禁止（ParallelToolCalls=false）且确有
 	// 工具时写——没有工具时 tool_choice 无意义，合成一个会被上游拒。客户端没给 tool_choice
 	// 时合成 auto：有工具而缺省 tool_choice 本就是 auto，补上禁止位不改变调用自由度，只关掉并行。
-	if req.ParallelToolCalls != nil && !*req.ParallelToolCalls && len(w.Tools) > 0 {
+	if req.ParallelToolCalls != nil && !*req.ParallelToolCalls && len(w.Tools) > 0 &&
+		(w.ToolChoice == nil || w.ToolChoice.Type != "none") {
 		if w.ToolChoice == nil {
 			w.ToolChoice = &wireToolChoice{Type: "auto"}
 		}
