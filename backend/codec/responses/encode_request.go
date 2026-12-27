@@ -296,6 +296,8 @@ func encodeMessage(m ir.Message) ([]wireItem, error) {
 				item.summaryPlaceholder = true
 			} else if b.Thinking.Text != "" {
 				item.Summary = []wireSummary{{Type: partSummaryText, Text: b.Thinking.Text}}
+			} else {
+				item.summaryPlaceholder = true
 			}
 			// 加密的推理内容只在同族协议间有效，别家的签名发过来会被拒。
 			// 判定与有损诊断共用一处出处。
