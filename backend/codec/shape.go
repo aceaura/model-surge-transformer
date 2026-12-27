@@ -50,6 +50,9 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 	if name == ProtocolGemini {
 		shapeGeminiThinkingOffModelGate(req, c)
 	}
+	if name == ProtocolResponses {
+		shapeOpenAIReasoningContext(req, c)
+	}
 	shapeParams(req, caps, c)
 	shapeSystem(req, caps, c)
 	budgetCache(req, caps, c)

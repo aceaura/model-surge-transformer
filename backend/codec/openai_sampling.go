@@ -1,6 +1,7 @@
 package codec
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -280,4 +281,46 @@ func snapOpenAIEffort(eff string, ladder []string) string {
 		}
 	}
 	return best
+}
+
+// shapeOpenAIReasoningContext 按 Bifrost acceptsAllTurnsContext / defaultReasoningContexts
+// 门控 responses reasoning.context：OpenAI 推理模型只收 auto / current_turn，
+// 仅 gpt-5.4/5.5/5.6（含 -pro）与 gpt-6 额外接受 all_turns；其余模型带 all_turns
+// 上游直接 400（"Supported values are: 'auto' and 'current_turn'"）。与 Bifrost
+// responses.go 置 nil 同款处理：删掉 context 让模型用默认上下文范围，并记有损注记。
+// 非 OpenAI 推理模型（第三方 Responses 端点等）保持原样透传，不误伤其私有取值。
+func shapeOpenAIReasoningContext(req *ir.Request, c *noteCollector) {
+	t := req.Thinking
+	if t == nil || len(t.Context) == 0 {
+		return
+	}
+	m := openAIBareModelLower(req.Model)
+	if !openAIReasoningRejectsSampling(m) {
+		return
+	}
+	var ctxVal string
+	if err := json.Unmarshal(t.Context, &ctxVal); err != nil || ctxVal == "" {
+		return
+	}
+	switch ctxVal {
+	case "auto", "current_turn":
+		return
+	case "all_turns":
+		if openAIAcceptsAllTurnsContext(m) {
+			return
+		}
+	}
+	t.Context = nil
+	c.drop("reasoning context", fmt.Sprintf(
+		"model %s rejects reasoning.context %q (only auto and current_turn are supported here; all_turns requires gpt-5.4, gpt-5.5, gpt-5.6 or gpt-6), omitted context so the model uses its default context scope",
+		req.Model, ctxVal))
+}
+
+// openAIAcceptsAllTurnsContext 判定模型是否接受 reasoning.context = "all_turns"
+// （Bifrost acceptsAllTurnsContext 同口径）。
+func openAIAcceptsAllTurnsContext(m string) bool {
+	return strings.Contains(m, "gpt-5.4") ||
+		strings.Contains(m, "gpt-5.5") ||
+		strings.Contains(m, "gpt-5.6") ||
+		strings.Contains(m, "gpt-6")
 }
