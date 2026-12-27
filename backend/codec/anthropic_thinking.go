@@ -35,6 +35,17 @@ func shapeAnthropicThinkingModelCaps(req *ir.Request, caps Capabilities, c *note
 	if t == nil {
 		return
 	}
+
+	// thinking.display 非 beta 合法值只有 "summarized" / "omitted"（官方
+	// anthropic SDK ThinkingConfigEnabledParam / ThinkingConfigAdaptiveParam
+	// 的 Literal 集合）。客户端经 Anthropic 原生入站或 ExtraParams 可能带入
+	// 需 beta 头的 "updates" 或任意拼写，原样写出会被上游 400 拒绝；省略
+	// display 让模型用各自默认回显形态，保住请求。
+	if t.Display != "" && t.Display != "summarized" && t.Display != "omitted" {
+		c.drop("thinking.display", fmt.Sprintf(
+			"thinking display %q is not one of Anthropic's non-beta values summarized or omitted, omitted display so the request is not rejected", t.Display))
+		t.Display = ""
+	}
 	m := strings.ToLower(req.Model)
 	if !anthropicFamilyRecognized(m) {
 		return
