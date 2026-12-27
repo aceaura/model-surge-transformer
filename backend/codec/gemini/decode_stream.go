@@ -260,7 +260,7 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 		return nil, codec.ClassifyBadFrame(err, data)
 	}
 	// 错误可能以流内帧的形式出现，而非 HTTP 状态码。
-	if frame.Error != nil {
+	if wireErrorPresent(frame.Error) {
 		d.done = true
 		return d.emitErrorOnce(codec.WithRetryAfter(convertError(0, frame.Error), nil)), nil
 	}
@@ -954,7 +954,7 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	// 在 0–16 是 gRPC 规范码（如 8=RESOURCE_EXHAUSTED、16=UNAUTHENTICATED），非 0 值会
 	// 短路 convertError 的 status==0 分支并被 KindForStatus 误归 ErrInvalidRequest；
 	// status==0 时函数内部自行采纳 e.Code>=100 的合法 HTTP 状态码并优先按 e.Status 归类。
-	if w.Error != nil {
+	if wireErrorPresent(w.Error) {
 		return nil, nil, convertError(0, w.Error)
 	}
 	var notes []string
@@ -1192,10 +1192,33 @@ func retryInfoAt(details []wireErrorDetail, now time.Time) time.Time {
 	return time.Time{}
 }
 
+// wireErrorPresent 与 chatWireErrorPresent / responses.wireErrorPresent 同口径：
+// 只有 error 对象里真有 code/message/status/details 任一载荷才算错误，空对象 {} 不算。
+func wireErrorPresent(e *wireError) bool {
+	return e != nil && (e.Message != "" || e.Status != "" || e.Code != 0 || e.CodeStr != "" || len(e.Details) > 0)
+}
+
+func geminiErrorMessage(e *wireError, status int) string {
+	if msg := codec.RefineMessage(e.Message); msg != "" {
+		return msg
+	}
+	if e.Status != "" {
+		return "upstream error: " + e.Status
+	}
+	if e.CodeStr != "" {
+		return "upstream error: " + e.CodeStr
+	}
+	if status >= 400 {
+		return codec.StatusMessage(status, nil)
+	}
+	return "upstream error"
+}
+
 func convertError(status int, e *wireError) *ir.Error {
 	if e == nil {
 		return ir.NewError(codec.KindForStatus(status, ""), status, "", "upstream error without detail")
 	}
+	msg := geminiErrorMessage(e, status)
 	// 本协议的错误体自带 code，流内错误帧没有 HTTP 状态码可用，
 	// 此时以体内的 code 为准（仅采信合法 HTTP 段；裸 gRPC 0–16 规范码
 	// 不能当 HTTP StatusCode 外发）。details 里的 RetryInfo 流/非流同取，
@@ -1208,7 +1231,6 @@ func convertError(status int, e *wireError) *ir.Error {
 		// 流内帧优先按 status 串精确归类（CONTEXT_LENGTH_EXCEEDED / CONTENT_FILTER /
 		// DEADLINE_EXCEEDED 不会被数值 HTTP code 的 KindForStatus 粗化成普通 400/504 upstream）。
 		if k, ok := codec.KindForCode(e.Status); ok {
-			msg := codec.RefineMessage(e.Message)
 			// 数值 HTTP code 与 status 串分属 5xx / 4xx 两类冲突时以数值 HTTP 码为准，
 			// 避免渲染出 500 配 invalid_request_error 这类自相矛盾信封。
 			if status >= 400 && status <= 599 {
@@ -1230,7 +1252,6 @@ func convertError(status int, e *wireError) *ir.Error {
 			if outStatus == 0 || outStatus == http.StatusOK {
 				outStatus = codec.StatusForKind(k)
 			}
-			msg := codec.RefineMessage(e.Message)
 			err := ir.NewError(k, outStatus, e.CodeStr, msg)
 			err.RetryAfter = retryAt
 			return err
@@ -1238,7 +1259,6 @@ func convertError(status int, e *wireError) *ir.Error {
 	}
 	// 消息位上可能是被字符串化的下游错误体，取出里面的真消息再归类：
 	// 上下文超限的判定要看消息文本，读到一串转义引号就判不出来了。
-	msg := codec.RefineMessage(e.Message)
 	// 状态串（RESOURCE_EXHAUSTED 之类）是流内错误帧唯一的分类依据：
 	// 那里没有 HTTP 状态码，不看它限流就会被归成目标故障去冷却。
 	err := ir.NewError(codec.KindFor(status, e.Status, msg), status, e.Status, msg)
