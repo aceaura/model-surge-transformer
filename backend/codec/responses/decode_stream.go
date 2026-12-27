@@ -1468,6 +1468,13 @@ func stopReasonFor(r *wireResponse) ir.StopReason {
 			return ir.StopIncomplete
 		}
 	}
+	if r.Status == "incomplete" {
+		// status 已明言响应未完成（incomplete_details 可空、不带 reason）：
+		// 未完成响应里的 function_call 不能驱动客户端执行工具（可能参数截断），
+		// 与 LiteLLM response_is_incomplete 无条件覆盖 tool_calls 一致，
+		// 也消除终态快照带不带 output 时停因在 max_tokens/tool_use 间漂移。
+		return ir.StopMaxTokens
+	}
 	// 拒答的判定排在工具调用之前：两者同时出现时拒答是更重要的那一维。
 	// 判成 tool_use 会让客户端去执行工具，而模型其实是拒绝了。
 	//
@@ -1482,9 +1489,6 @@ func stopReasonFor(r *wireResponse) ir.StopReason {
 		if item.Type == itemFunctionCall || item.Type == itemCustomToolCall {
 			return ir.StopToolUse
 		}
-	}
-	if r.Status == "incomplete" {
-		return ir.StopMaxTokens
 	}
 	return ir.StopEndTurn
 }
