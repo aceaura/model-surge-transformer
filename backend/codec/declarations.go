@@ -1,6 +1,10 @@
 package codec
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/aceaura/model-surge-transformer/backend/ir"
+)
 
 // Declarations 是客户端随请求发来的协议声明。
 //
@@ -49,6 +53,27 @@ func ParseBetas(values []string) []string {
 // 漏了就是把 Anthropic 的头发给不认识它的上游；而不实现接口不会。
 type DeclarationEncoder interface {
 	DeclarationHeaders(d Declarations) map[string]string
+}
+
+// RequestDeclarationEncoder 由能按请求体字段补齐协议声明头的出站 codec 实现。
+// 做成可选接口：与 DeclarationEncoder 同样不强迫其余三个协议实现无关声明。
+type RequestDeclarationEncoder interface {
+	DeclarationHeadersForRequest(d Declarations, req *ir.Request) map[string]string
+}
+
+// RequestDeclarationHeaders 计算出站请求应携带的协议声明头：出站 codec 实现
+// RequestDeclarationEncoder 时按其派生请求体隐含声明，否则回退到纯声明头映射。
+func RequestDeclarationHeaders(d Declarations, outbound OutboundCodec, req *ir.Request) map[string]string {
+	if outbound == nil {
+		return nil
+	}
+	if enc, ok := outbound.(RequestDeclarationEncoder); ok {
+		return enc.DeclarationHeadersForRequest(d, req)
+	}
+	if enc, ok := outbound.(DeclarationEncoder); ok {
+		return enc.DeclarationHeaders(d)
+	}
+	return nil
 }
 
 // DescribeDeclarationLoss 报告出站 codec 承载不了的声明。

@@ -247,14 +247,43 @@ func (outboundCodec) Endpoint(baseURL, _ string, _ bool) (string, map[string]str
 // 令牌，目的是通过上游的「仅官方客户端」指纹检查。那是身份伪造，要做应当
 // 由运维在调度层的账号头里配，不该由数据面代劳。
 func (outboundCodec) DeclarationHeaders(d codec.Declarations) map[string]string {
+	return outboundCodec{}.DeclarationHeadersForRequest(d, nil)
+}
+
+// DeclarationHeadersForRequest 在客户端声明头之上补齐请求体实际用到、
+// 上游要求相应 anthropic-beta 令牌才会放行的 beta 参数声明。
+// 与 Bifrost AddMissingBetaHeadersToContext 的前缀去重规则一致：同前缀
+// 用户令牌（含更新的日期版本或 structured-outputs-2025-12-15）原样保留，
+// 绝不覆盖或并排追加冲突版本。
+func (outboundCodec) DeclarationHeadersForRequest(d codec.Declarations, req *ir.Request) map[string]string {
 	h := make(map[string]string, 2)
 	if d.APIVersion != "" {
 		h["anthropic-version"] = d.APIVersion
 	} else {
 		h["anthropic-version"] = apiVersion
 	}
-	if len(d.Betas) > 0 {
-		h["anthropic-beta"] = strings.Join(d.Betas, ",")
+	betas := codec.ParseBetas(d.Betas)
+	addBeta := func(token, prefix string) {
+		for _, b := range betas {
+			if strings.HasPrefix(b, prefix) {
+				return
+			}
+		}
+		betas = append(betas, token)
+	}
+	if req != nil {
+		if len(req.McpServers) > 0 && string(req.McpServers) != "null" {
+			addBeta("mcp-client-2025-11-20", "mcp-client-")
+		}
+		if len(req.ContextManagement) > 0 && string(req.ContextManagement) != "null" {
+			addBeta("context-management-2025-06-27", "context-management-")
+		}
+		if len(req.Diagnostics) > 0 && string(req.Diagnostics) != "null" {
+			addBeta("cache-diagnosis-2026-04-07", "cache-diagnosis-")
+		}
+	}
+	if len(betas) > 0 {
+		h["anthropic-beta"] = strings.Join(betas, ",")
 	}
 	return h
 }
