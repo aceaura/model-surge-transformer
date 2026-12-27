@@ -97,8 +97,9 @@ var anthropicSingleKeywords = map[string]bool{
 //   - oneOf → anyOf（两者并存时合并分支）；
 //   - type=object 强制 additionalProperties:false；
 //   - 语法不支持的约束从 schema 剔除并按固定键序追加进 description（minItems 0/1 保留）；
-//   - 非白名单字符串 format 移入 description；enum 与声明 type 冲突时删 type；
-//   - 保留 $defs / definitions / $ref 并递归清洗（$ref 缺 # 前缀的片段补 #）。
+//   - 非白名单字符串 format 与含 lookaround 的 pattern 移入 description；enum 与声明 type 冲突时删 type；
+//   - 保留 $defs / definitions / $ref 并递归清洗（$ref 缺 # 前缀的片段补 #）；
+//   - 含 $ref 的节点只保留 $ref、非空 $defs/definitions 与 description（兄弟约束键剔除并说明）。
 func SanitizeAnthropicSchema(raw []byte) AnthropicSanitizeResult {
 	res := AnthropicSanitizeResult{Out: raw}
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -155,6 +156,50 @@ func (st *anthropicSanitizeState) walk(node any, depth int) any {
 	}
 	out := make(map[string]any, len(m)+1)
 
+	// $ref 节点收敛（R7-A3 Anthropic 半边）：Anthropic 受限文法与官方 SDK
+	// transform_schema 一样只把 $ref 节点当引用处理，兄弟约束键（minLength、
+	// type、anyOf、pattern 等）轻则忽略重则拒收。只保留规范化后的 $ref、递归
+	// 清洗后的定义表（根 {"$ref":"#/$defs/Node","$defs":{...}} 形态不能丢 $defs）
+	// 与 description（追加被删兄弟键清单的定序提示）。
+	if ref, ok := m["$ref"].(string); ok && ref != "" {
+		normRef := anthropicNormRef(ref)
+		if normRef != ref {
+			st.markRewrite("normalized relative $ref fragment with leading #")
+		}
+		refOut := map[string]any{"$ref": normRef}
+		dropped := make([]string, 0)
+		for k := range m {
+			switch k {
+			case "$ref", "$defs", "definitions", "description":
+				continue
+			default:
+				dropped = append(dropped, k)
+			}
+		}
+		sort.Strings(dropped)
+		for _, dk := range []string{"$defs", "definitions"} {
+			if dm, ok := m[dk].(map[string]any); ok && len(dm) > 0 {
+				refOut[dk] = st.walkMapValues(dm, depth+1)
+			}
+		}
+		desc, _ := m["description"].(string)
+		if len(dropped) > 0 {
+			note := "Note: sibling keywords alongside $ref are not compiled by Anthropic grammar and were removed: " + strings.Join(dropped, ", ") + "."
+			if desc != "" {
+				desc = desc + " " + note
+			} else {
+				desc = note
+			}
+			st.markRelax("removed sibling keywords alongside $ref: " + strings.Join(dropped, ", "))
+		}
+		if desc != "" {
+			refOut["description"] = desc
+		} else if _, hasDesc := m["description"]; hasDesc {
+			refOut["description"] = ""
+		}
+		return refOut
+	}
+
 	// 1) 定序收集要移入 description 的约束。
 	unsupported := map[string]bool{}
 	for _, pair := range anthropicConstraintLabels {
@@ -201,6 +246,15 @@ func (st *anthropicSanitizeState) walk(node any, depth int) any {
 		st.markRelax("string format " + strconv.Quote(fv) + " outside Anthropic grammar whitelist moved to description")
 	}
 
+	// 2b) lookaround pattern：Anthropic 受限文法不支持前瞻/后顾断言，
+	// output_config.format 无 strict 开关、原样发送必 400；移入 description 作提示。
+	patternRemoved := false
+	if pv, has := m["pattern"].(string); has && anthropicHasLookaround(pv) {
+		notes = append(notes, "pattern with lookaround assertion: "+pv)
+		patternRemoved = true
+		st.markRelax("lookaround pattern moved to description (Anthropic grammar does not compile lookaround assertions)")
+	}
+
 	// 3) enum 与声明 type 冲突时删 type。
 	dropsType := anthropicEnumTypeConflict(m)
 	if dropsType {
@@ -210,7 +264,7 @@ func (st *anthropicSanitizeState) walk(node any, depth int) any {
 	// 4) 组装基础键（保持原键值，剔除已处理项后递归）。
 	for k, v := range m {
 		if unsupported[k] || (k == "type" && dropsType) || (k == "format" && formatRemoved) ||
-			k == "description" || k == "oneOf" || k == "anyOf" {
+			(k == "pattern" && patternRemoved) || k == "description" || k == "oneOf" || k == "anyOf" {
 			continue
 		}
 		switch k {

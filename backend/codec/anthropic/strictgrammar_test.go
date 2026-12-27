@@ -135,7 +135,26 @@ func TestB2WholeRequestGrammarBudgetOverflow(t *testing.T) {
 	}
 
 	// 跨槽位合并 optional 预算：output_config 20 个可选 + 工具 8 个可选 = 28 > 24 → 工具剥 strict，output_config 保留
+	// rf 侧按每组 2 个可选属性拆成子对象，使单节点 grammar branches（2^opt*(N-opt+1)）不爆 2048 预算，
+	// 只让 optional 总数 20+8=28 超 24（每节点分支指标与 LiteLLM schema_grammar_branch_count 一致）。
 	mkProps := func(prefix string, n int) string {
+		if n > 8 {
+			groups := (n + 1) / 2
+			props := map[string]any{}
+			var reqKeys []string
+			for g := 0; g < groups; g++ {
+				sub := map[string]any{}
+				for k := g * 2; k < n && k < (g+1)*2; k++ {
+					sub[fmt.Sprintf("%s%d", prefix, k)] = map[string]any{"type": "string"}
+				}
+				gk := fmt.Sprintf("%s_g%d", prefix, g)
+				props[gk] = map[string]any{"type": "object", "properties": sub}
+				reqKeys = append(reqKeys, gk)
+			}
+			// 根分组属性 required（根层贡献 0 个可选），仅内层 20 个属性可选。
+			b, _ := json.Marshal(map[string]any{"type": "object", "properties": props, "required": reqKeys})
+			return string(b)
+		}
 		props := map[string]any{}
 		for i := 0; i < n; i++ {
 			props[fmt.Sprintf("%s%d", prefix, i)] = map[string]any{"type": "string"}

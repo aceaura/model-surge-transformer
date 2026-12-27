@@ -14,8 +14,11 @@ import (
 // 必须为 false、开放 map/循环 $ref/lookaround/超预算整单被拒）。
 //
 // 处置顺序：
-//  1. output_config.format.schema 恒严格，先做语法清洗（不可编译的约束移入 description 并记有损）。
-//  2. strict 工具逐个做可编译性预检：不可编译者剥离 strict（保留原 schema 与完整约束），记有损。
+//  1. output_config.format.schema 恒严格且无 strict 开关，先做语法清洗（不可编译约束含
+//     lookaround pattern 移入 description 并记有损），再对清洗后字节复检；若仍不可编译
+//     （如循环/不可解析 $ref、超单 schema 预算），省略 output_config.format 保住请求并报有损。
+//  2. strict 工具逐个在清洗前做可编译性预检：不可编译者剥离 strict（保留原 schema 与完整约束，
+//     不静默收窄开放 map），记有损。
 //  3. 剩余 strict 工具连同 output_config schema 合并计算全请求语法预算；超预算则全部剥离 strict
 //     （保留原 schema），记一条有损说明，绝不因 strict 增强把原本能跑通的请求拖成 400。
 //  4. 只有最终保留 strict:true 的工具才写入清洗后的 schema。
@@ -24,14 +27,27 @@ func shapeAnthropicStrictSchemas(req *ir.Request, c *noteCollector) {
 	var rfMetrics schemadialect.AnthropicGrammarMetrics
 	if rf := req.ResponseFormat; rf != nil && rf.Kind == ir.ResponseFormatSchema && rf.Schema != "" {
 		sr := schemadialect.SanitizeAnthropicSchema([]byte(rf.Schema))
-		rfMetrics = sr.Metrics
+		// 可编译性预检跑在清洗后字节上：patternProperties/format/minLength 等
+		// 已被清洗器移入 description 的约束不再误报不可编译（与 strict 工具同理）。
+		checkRaw := []byte(rf.Schema)
 		if sr.Changed {
-			rf.Schema = string(sr.Out)
+			checkRaw = sr.Out
 		}
-		if sr.Relaxed {
-			c.replaceLoss("response_format schema", "constraints not compiled by Anthropic structured output grammar were relaxed: "+strings.Join(sr.RelaxReasons, "; "))
-		} else if len(sr.RewriteReasons) > 0 {
-			c.rewrite("response_format schema", "schema normalized for Anthropic structured output grammar: "+strings.Join(sr.RewriteReasons, "; "))
+		if reason := schemadialect.AnthropicStrictUnfitReason(checkRaw); reason != "" {
+			// output_config.format 没有 strict 开关，语法编译失败整单 400；剥离该槽位
+			// 保住对话请求本身，并显式记有损（模型不再受该 JSON Schema 语法约束）。
+			req.ResponseFormat = nil
+			c.replaceLoss("response_format schema", "omitted Anthropic output_config.format because schema still cannot compile in strict grammar after normalization ("+reason+"); request is sent without grammar-enforced output schema")
+		} else {
+			rfMetrics = sr.Metrics
+			if sr.Changed {
+				rf.Schema = string(sr.Out)
+			}
+			if sr.Relaxed {
+				c.replaceLoss("response_format schema", "constraints not compiled by Anthropic structured output grammar were relaxed: "+strings.Join(sr.RelaxReasons, "; "))
+			} else if len(sr.RewriteReasons) > 0 {
+				c.rewrite("response_format schema", "schema normalized for Anthropic structured output grammar: "+strings.Join(sr.RewriteReasons, "; "))
+			}
 		}
 	}
 
