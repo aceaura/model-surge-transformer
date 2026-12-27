@@ -33,8 +33,14 @@ type streamDecoder struct {
 	order []int
 	next  int
 
-	// toolSlots 按上游给的 index 索引工具调用槽位。
+	// toolSlots 按上游给的 index（或漏 index 重映射后的内部键）索引工具调用槽位。
 	toolSlots map[int]*toolSlot
+	// omittedToolKeys 把漏 index 帧在 delta.tool_calls 数组里的下标 pos 映射到
+	// toolSlots 的内部键（参照 CLIProxyAPI OmittedToolCallIndexes）：漏 index 且
+	// 撞数组位置时另分独立负键而不覆盖原槽，后续无 id 的无 index 续片沿它找回。
+	omittedToolKeys map[int]int
+	// omitSlotSeq 递减生成漏 index 重映射槽位的负键（上游真实 index 非负，不相撞）。
+	omitSlotSeq int
 	// byID 按调用 id 索引槽位。有些兼容实现同一次调用的分片带着不同的
 	// index（每帧重新从 0 编号，或按 choice 内序号而非调用序号给），
 	// 只看 index 会把一次调用拆成两个块，客户端就会重复执行同一个工具。
@@ -99,7 +105,9 @@ type streamDecoder struct {
 // 用 Builder 而不是往字符串上 += ：分片数由上游决定，而 += 每片一次全量
 // 重分配。同一条理由见 ir 聚合器的 acc。
 type toolSlot struct {
-	index   int
+	index int
+	// slotKey 是该槽位在主索引 toolSlots 里的锚定键，供无 index 分片回填映射。
+	slotKey int
 	id      string
 	name    string
 	pending strings.Builder
@@ -119,9 +127,10 @@ type toolSlot struct {
 
 func newStreamDecoder() *streamDecoder {
 	return &streamDecoder{
-		slots:     map[string]int{},
-		toolSlots: map[int]*toolSlot{},
-		byID:      map[string]*toolSlot{},
+		slots:           map[string]int{},
+		toolSlots:       map[int]*toolSlot{},
+		omittedToolKeys: map[int]int{},
+		byID:            map[string]*toolSlot{},
 	}
 }
 
@@ -351,69 +360,115 @@ const maxToolSlots = 4096
 func (d *streamDecoder) decodeToolCalls(calls []wireToolCall) ([]ir.Event, error) {
 	var out []ir.Event
 	for i, tc := range calls {
-		// index 是本协议拼回分片的唯一依据；缺失时退回数组下标。
-		n := i
+		pos := i
+		n := pos
 		if tc.Index != nil {
 			n = *tc.Index
+		} else if mapped, ok := d.omittedToolKeys[pos]; ok {
+			// 漏 index 且此前已把该数组位置重映射过：沿映射找回所属槽。
+			n = mapped
 		}
 
-		slot := d.toolSlots[n]
-		// id 优先于 index：同一 id 跨 index 到达时并回原槽位，
-		// 否则一次调用会被拆成两个块，客户端重复执行同一个工具。
-		if tc.ID != "" {
-			if byID := d.byID[tc.ID]; byID != nil {
-				if slot != byID {
-					// 本分片带的 index 与该 id 首次出现时的不同：
-					// 归到 id 对应的槽位，并把说明报给客户端——
-					// 合并是我们的判断，客户端有权知道上游原样并非如此。
-					d.notes = append(d.notes, mergedToolNote)
-					if slot == nil {
-						// 该 index 还空着：指向同一槽位，后续不带 id 的
-						// 分片沿着 index 也能找回来。已被别的调用占着则不动。
-						d.toolSlots[n] = byID
-					}
-					slot = byID
-				}
-			} else if slot != nil && slot.id != "" && tc.ID != slot.id {
-				// 槽位带着另一个非空 id 回来：上游把 index 复用给了下一次
-				// 调用（部分兼容端会这样发，new-api 也按此形态处理）。
-				// 并进原槽位会把两次调用的入参串成一份非法 JSON，且新调用
-				// 的 id 被吞掉。原槽位若已宣告，其块由 Finish 统一闭合；
-				// 若还没宣告（name 未到），它永远成不了块，半截身份直接放弃。
-				slot = nil
-			}
-		}
-		if slot == nil {
-			if len(d.toolSlots) >= maxToolSlots {
-				return nil, ir.NewError(ir.ErrUpstream, 0, "",
-					fmt.Sprintf("upstream response exceeds the %d tool call limit", maxToolSlots))
-			}
-			slot = &toolSlot{index: d.allocIndex()}
-			d.toolSlots[n] = slot
-		}
-		// 只有非空值才回填：后续分片的这两个字段通常是空串，覆盖会抹掉首片给的值。
-		if tc.ID != "" {
-			slot.id = tc.ID
-			d.byID[tc.ID] = slot
-		}
-		// custom 调用（type=custom）的名字与入参在 custom 槽位、不在 function 槽位。
-		// 此前只读 function.*：流式 custom 调用会因 function.name 恒空被 announcePending
-		// 兜底成 unknown_tool、自由文本入参整段蒸发，且无任何注记（非流式
-		// toolUseFromCall 早已正确解出 Kind/InputText，两路不一致）。标记形态并改从
-		// custom 载荷取名与入参片段——入参与 function.arguments 一样按分片累积。
 		nameFrag := tc.Function.Name
 		inputFrag := tc.Function.Arguments
-		if tc.Type == "custom" || tc.Custom != nil {
-			// type 通常只在首片带，后续片只带 custom.input；两种线索任一命中都
-			// 认作 custom，并把名字/入参改从 custom 载荷取（缺片的空名不覆盖首片）。
-			slot.custom = true
+		isCustom := tc.Type == "custom" || tc.Custom != nil
+		if isCustom {
 			if tc.Custom != nil {
 				nameFrag = tc.Custom.Name
 				inputFrag = tc.Custom.Input
 			}
 		}
-		if nameFrag != "" {
-			slot.name = nameFrag
+
+		var slot *toolSlot
+		if tc.ID != "" {
+			// 非空 id 优先于 index：同一 id 跨 index（或漏 index）到达时并回原槽。
+			if byID := d.byID[tc.ID]; byID != nil {
+				old := d.toolSlots[n]
+				slot = byID
+				if tc.Index != nil && old != byID {
+					// 本分片带的显式 index 与该 id 首次出现时的不同：归到 id 槽位并报说明。
+					d.notes = append(d.notes, mergedToolNote)
+					if old == nil {
+						// 该 index 还空着：指向同一槽位，后续不带 id 的分片沿 index 找回。
+						d.toolSlots[n] = byID
+					}
+				}
+				if tc.Index == nil && old == nil {
+					// 无 index 分片经 id 找回槽位：只在原位置空闲时补锚点，绝不覆盖同数组
+					// 位置上已锚定的另一次调用；也不改写 omittedToolKeys（保持最近重映射槽位
+					// 作为后续无 id 无 index 续片的去向，与 CLIProxyAPI 口径一致）。
+					d.toolSlots[n] = byID
+				}
+			} else if existing := d.toolSlots[n]; existing != nil && existing.id != "" && existing.id != tc.ID {
+				// 位置被另一个非空 id 占用：上游把 index（或数组位置）复用给了下一次调用。
+				// 分新槽记位置重映射（rewrote 无损），绝不把两次入参并成一份 JSON。
+				var err error
+				if tc.Index != nil {
+					// 显式 index 复用：新槽锚在原 index 上（与该位置后续无 id 续片保持一致），
+					// 未宣告的旧槽从 map 摘下后由收尾丢弃，已宣告的旧块由 Finish 正常闭合。
+					slot, err = d.newToolSlot(n, n)
+				} else {
+					// 漏 index 撞数组位置：分配独立负键锚定新槽，不覆盖原槽在 toolSlots[pos]
+					// 的锚点；数组位置映射改指新槽（CLIProxyAPI OmittedToolCallIndexes 口径）。
+					d.omitSlotSeq--
+					key := d.omitSlotSeq
+					slot, err = d.newToolSlot(key, key)
+					d.omittedToolKeys[pos] = key
+				}
+				if err != nil {
+					return nil, err
+				}
+				d.notes = append(d.notes, noteToolSlotRemap)
+			}
+		} else if existing := d.toolSlots[n]; existing != nil {
+			// 空 id 分片：漏 index、无 id、新名字且前一调用入参已是完整 JSON 时，是数组
+			// 位置上紧接的下一次调用而非名字分片，分新槽重映射避免拼出串名或串参。
+			if tc.Index == nil && nameFrag != "" && existing.name != "" &&
+				existing.name != nameFrag && !strings.HasPrefix(nameFrag, existing.name) &&
+				!strings.HasPrefix(existing.name, nameFrag) &&
+				existing.raw.Len() > 0 && json.Valid([]byte(existing.raw.String())) {
+				d.omitSlotSeq--
+				key := d.omitSlotSeq
+				var err error
+				slot, err = d.newToolSlot(key, key)
+				if err != nil {
+					return nil, err
+				}
+				d.omittedToolKeys[pos] = key
+				d.notes = append(d.notes, noteToolSlotRemap)
+			}
+		}
+
+		if slot == nil {
+			if existing := d.toolSlots[n]; existing != nil {
+				slot = existing
+			} else {
+				var err error
+				slot, err = d.newToolSlot(n, n)
+				if err != nil {
+					return nil, err
+				}
+				if tc.Index == nil {
+					d.omittedToolKeys[pos] = n
+				}
+			}
+		}
+
+		// 只有非空值才回填：后续分片的这两个字段通常是空串，覆盖会抹掉首片给的值。
+		if tc.ID != "" {
+			slot.id = tc.ID
+			d.byID[tc.ID] = slot
+		}
+		if isCustom {
+			// custom 调用（type=custom）的名字与入参在 custom 槽位：type 只在首片带，
+			// 后续片只带 custom.input，两种线索任一命中都认作 custom（与非流式同口径）。
+			slot.custom = true
+		}
+		if !slot.announced {
+			// block_start 只有一次机会带 name：宣告前拼接名字分片（「get_」+「weather」），
+			// 同时兼容重发累计全名（「get_」→「get_weather」或重发同名）不重复拼接；
+			// 宣告后忽略名字分片，避免已下发给客户端的名字漂移。
+			slot.name = mergeToolNameFrag(slot.name, nameFrag)
 		}
 
 		slot.raw.WriteString(inputFrag)
@@ -430,12 +485,42 @@ func (d *streamDecoder) decodeToolCalls(calls []wireToolCall) ([]ir.Event, error
 			}
 		}
 		slot.pending.WriteString(inputFrag)
-		if slot.name != "" {
+		// 名字未到齐时不抢发半名块：等已有入参缓冲（参数先到或本片带参数）再宣告，
+		// 入参始终不带的纯名字调用由收尾 announcePending 兜底宣告（不报缓冲注记）。
+		if slot.name != "" && slot.pending.Len() > 0 {
 			out = append(out, d.announce(slot)...)
 		}
 	}
 	return out, nil
 }
+
+// newToolSlot 分配一个 IR 块索引与内部锚定键，并登记进 toolSlots[key]。
+// 沿用 maxToolSlots 内存闸门：超上限整条流报错，不静默丢调用。
+func (d *streamDecoder) newToolSlot(key, anchor int) (*toolSlot, error) {
+	if len(d.toolSlots) >= maxToolSlots {
+		return nil, ir.NewError(ir.ErrUpstream, 0, "",
+			fmt.Sprintf("upstream response exceeds the %d tool call limit", maxToolSlots))
+	}
+	slot := &toolSlot{index: d.allocIndex(), slotKey: anchor}
+	d.toolSlots[key] = slot
+	return slot, nil
+}
+
+// mergeToolNameFrag 把一片非空名字增量并入已累积名字。
+func mergeToolNameFrag(cur, frag string) string {
+	if frag == "" || strings.HasPrefix(cur, frag) {
+		// frag 已被 cur 包含（重复前缀或空串）：保留 cur。
+		return cur
+	}
+	if strings.HasPrefix(frag, cur) {
+		// frag 以 cur 为前缀（「get_」→「get_weather」或全名重发）：采用更长的 frag。
+		return frag
+	}
+	return cur + frag
+}
+
+// noteToolSlotRemap 是工具槽位位置重映射的无损说明（rewrote 前缀不报损）。
+const noteToolSlotRemap = "rewrote tool call slot position (remapped a reused or omitted upstream tool_calls index to a separate slot so colliding calls keep distinct identities and arguments)"
 
 // announce 发出块开启帧并把缓冲的入参一次性放出。
 // id 到这一刻仍缺失就合成一个：另外三个协议都要靠它把结果回指到调用。
