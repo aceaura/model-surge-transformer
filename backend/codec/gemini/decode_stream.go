@@ -32,6 +32,7 @@ type streamDecoder struct {
 	// 只能靠「种类是否变化」判断该续写还是该另起一块。
 	current     *openBlock
 	nextIndex   int
+	seenCallIDs map[string]struct{}
 	messageID   string
 	callCounter int
 	// partialStack 保存当前尚未闭合的 progressive functionCall 槽位（按顺序块
@@ -737,6 +738,17 @@ func (d *streamDecoder) handleStreamFunctionCall(p wirePart) []ir.Event {
 		return d.closeAllPartialTools()
 
 	default:
+		// Gemini alt=sse 累计 parts 快照或代理重发会跨帧重复携带同一非空 functionCall.id。
+		// 同一响应流内按非空 id 去重（空 id 视为无 id 绝不合并，保护并行无 id 调用）。
+		if call.ID != "" {
+			if d.seenCallIDs == nil {
+				d.seenCallIDs = map[string]struct{}{}
+			}
+			if _, seen := d.seenCallIDs[call.ID]; seen {
+				return nil
+			}
+			d.seenCallIDs[call.ID] = struct{}{}
+		}
 		// 经典完整调用若跟在尚未收尾的渐进调用后，先把渐进块闭合再发完整块。
 		out := d.closeAllPartialTools()
 		events, err := d.emitCall(call, p.ThoughtSignature)
