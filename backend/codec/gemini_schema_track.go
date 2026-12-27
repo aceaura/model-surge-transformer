@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+
+	"github.com/aceaura/model-surge-transformer/backend/ir"
 )
 
 // Gemini 原生 JSON Schema 双轨（R7-A1）：
@@ -33,6 +35,83 @@ var geminiOpenAPIAllowedKeys = map[string]bool{
 // 走 parametersJsonSchema 原样直发而不是被 OpenAPI 清洗剥掉约束。
 func GeminiToolParametersMisfit(model, raw string) bool {
 	return GeminiSupportsJSONSchemaTrack(model) && geminiSchemaHasMisfit(raw, true)
+}
+
+
+
+// GeminiForceAnyTool 报告给定 Gemini tool_choice 是否会强制调用名为 toolName 的工具
+// （wire mode=ANY 或指名调用的 mode=ANY+allowedFunctionNames），供 schema 槽位路由参考。
+func GeminiForceAnyTool(tc *ir.ToolChoice, toolName string) bool {
+	if tc == nil {
+		return false
+	}
+	switch tc.Mode {
+	case ir.ToolChoiceTool:
+		return tc.Name == "" || tc.Name == toolName
+	case ir.ToolChoiceAny:
+		if len(tc.AllowedTools) == 0 {
+			return true
+		}
+		for _, n := range tc.AllowedTools {
+			if n == toolName {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// GeminiBareRootUnion 判断 schema 根（沿本地 $ref 链解析）带 anyOf/oneOf 且链上
+// 均无 properties（对齐 LiteLLM has_bare_root_union）。Gemini 在强制工具调用下对
+// 该形状的 parametersJsonSchema 返回 400 invalid argument。
+func GeminiBareRootUnion(raw string) bool {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber()
+	var root map[string]any
+	if err := dec.Decode(&root); err != nil || root == nil {
+		return false
+	}
+	hasUnion, hasProps := false, false
+	seen := map[string]bool{}
+	cur := root
+	for depth := 0; depth < 16 && cur != nil; depth++ {
+		if _, ok := cur["anyOf"]; ok {
+			hasUnion = true
+		}
+		if _, ok := cur["oneOf"]; ok {
+			hasUnion = true
+		}
+		if _, ok := cur["properties"]; ok {
+			hasProps = true
+		}
+		ref, _ := cur["$ref"].(string)
+		if ref == "" || !strings.HasPrefix(ref, "#") || seen[ref] {
+			break
+		}
+		seen[ref] = true
+		cur = resolveLocalJSONPointer(root, strings.TrimPrefix(ref, "#"))
+	}
+	return hasUnion && !hasProps
+}
+
+func resolveLocalJSONPointer(root map[string]any, ptr string) map[string]any {
+	if ptr == "" {
+		return root
+	}
+	var cur any = root
+	for _, seg := range strings.Split(strings.TrimPrefix(ptr, "/"), "/") {
+		seg = strings.ReplaceAll(strings.ReplaceAll(seg, "~1", "/"), "~0", "~")
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return nil
+		}
+		cur, ok = m[seg]
+		if !ok {
+			return nil
+		}
+	}
+	m, _ := cur.(map[string]any)
+	return m
 }
 
 // GeminiResponseSchemaMisfit 判断 response_format schema 是否应走 responseJsonSchema 原样直发。

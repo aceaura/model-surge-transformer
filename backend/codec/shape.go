@@ -256,7 +256,8 @@ func shapeTools(req *ir.Request, caps Capabilities, c *noteCollector) {
 			// 走一遍只会给它塞上一个空对象 schema 发出去。
 			continue
 		}
-		shapeToolSchema(&req.Tools[i], caps, c)
+		forceAny := c.name == ProtocolGemini && GeminiForceAnyTool(req.ToolChoice, req.Tools[i].Name)
+		shapeToolSchema(&req.Tools[i], caps, c, forceAny)
 	}
 	shapeToolChoice(req, c)
 }
@@ -319,7 +320,7 @@ func dropServerTools(req *ir.Request, caps Capabilities, c *noteCollector) {
 	req.Tools = kept
 }
 
-func shapeToolSchema(t *ir.Tool, caps Capabilities, c *noteCollector) {
+func shapeToolSchema(t *ir.Tool, caps Capabilities, c *noteCollector, forceAny bool) {
 	raw := strings.TrimSpace(t.Schema)
 	// 合法性判定不走 Normalize：方言为空时它直接原样返回，坏字节会一路
 	// 送到编码器里炸成不可重试的错。schema 坏了不等于这轮对话没救，
@@ -339,12 +340,30 @@ func shapeToolSchema(t *ir.Tool, caps Capabilities, c *noteCollector) {
 			return
 		}
 	}
+	forcedUnionFallback := false
 	if c.name == ProtocolGemini && raw != "" && GeminiToolParametersMisfit(c.model, raw) {
-		// R7-A1：目标支持原生 JSON Schema 槽且检出 OpenAPI misfit（$ref/$defs/const/
-		// type 数组等）时，保留 schema 原文交给 EncodeRequest 写 parametersJsonSchema，
-		// 不走 OpenAPI 白名单清洗（否则 $ref 会被剥成 {}）。原生槽完整承载约束，不报 loss。
-		t.Schema = raw
-		return
+		// Gemini 在强制 tool_choice（mode=ANY）下拒收裸根 anyOf/oneOf 的
+		// parametersJsonSchema（AI Studio / Vertex 均 400 invalid argument）：
+		// 展平成单一 OBJECT 根改走 parameters 槽；无法展平或展平后仍不合格时
+		// 退为空 OBJECT 壳。非强制 tool_choice 保持原生 JSON Schema 轨原样直发。
+		if forceAny && GeminiBareRootUnion(raw) {
+			if flat, changed, ferr := schemadialect.FlattenRootComposition([]byte(raw)); ferr == nil && changed {
+				raw = string(flat)
+				t.Schema = raw
+				forcedUnionFallback = true
+				c.rewrite("tool schema", "bare root union tool schema is rejected in parametersJsonSchema under forced tool_choice, flattened into an object parameters schema")
+			} else {
+				t.Schema = emptyObjectSchema
+				c.drop("tool schema", "bare root union tool schema cannot be flattened to an object root under forced tool_choice, replaced with an empty object schema")
+				return
+			}
+		} else {
+			// R7-A1：目标支持原生 JSON Schema 槽且检出 OpenAPI misfit（$ref/$defs/const/
+			// type 数组等）时，保留 schema 原文交给 EncodeRequest 写 parametersJsonSchema，
+			// 不走 OpenAPI 白名单清洗（否则 $ref 会被剥成 {}）。原生槽完整承载约束，不报 loss。
+			t.Schema = raw
+			return
+		}
 	}
 	if raw == "" {
 		// 客户端本就没提供 schema：补空对象壳属兜底，不报有损。
@@ -372,6 +391,10 @@ func shapeToolSchema(t *ir.Tool, caps Capabilities, c *noteCollector) {
 		return
 	}
 	if res.Omit {
+		if forcedUnionFallback {
+			t.Schema = emptyObjectSchema
+			return
+		}
 		// 空 properties 的 parameters 会被本协议拒收，整体省略。
 		// 不报有损：没有参数的工具省掉 parameters 没丢任何约束。
 		t.Schema = ""
@@ -392,6 +415,9 @@ func shapeToolSchema(t *ir.Tool, caps Capabilities, c *noteCollector) {
 	// Chat Completions 的 parameters 与 Anthropic 的 input_schema 拒收根级
 	// oneOf/anyOf/allOf（Responses 与 Gemini 无此限制，R7-A2）。展平为单一 object
 	// 根会放宽分支约束（并集 properties + 交集 required），报 info 级 rewrite。
+	if forcedUnionFallback && (t.Schema == "" || GeminiToolParametersMisfit(c.model, t.Schema)) {
+		t.Schema = emptyObjectSchema
+	}
 	if c.name == ProtocolChatCompletions || c.name == ProtocolAnthropic {
 		if flat, changed, ferr := schemadialect.FlattenRootComposition([]byte(t.Schema)); ferr == nil && changed {
 			t.Schema = string(flat)
