@@ -25,6 +25,7 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 		TopK:          req.TopK,
 		StopSequences: req.StopSequences,
 		Stream:        true,
+		Speed:         req.Speed,
 	}
 	maxTokens, hasMax, err := codec.MaxTokensFor(req.MaxTokens, outboundCodec{}.Caps())
 	if err != nil {

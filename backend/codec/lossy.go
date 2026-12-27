@@ -271,6 +271,11 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 	if req.InferenceGeo != "" && name != ProtocolAnthropic {
 		note("inference_geo", "no geographic-region preference, inference runs wherever the upstream's default region is")
 	}
+	// Anthropic beta speed（fast-mode-2026-02-01）同样只有 anthropic 有槽位：
+	// 同族原样回写，跨族投给别族时速度档位诉求蒸发、退回上游默认输出速度。
+	if req.Speed != "" && name != ProtocolAnthropic {
+		note("speed", "no inference speed mode parameter, upstream runs at its default output speed")
+	}
 	// 代码执行容器复用标识与技能声明：外族没有容器概念，丢了上游只能开
 	// 新容器、技能不加载，客户端期待的状态全丢。anthropic 同族原样往返，
 	// 报了就是谎报。

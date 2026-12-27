@@ -46,6 +46,8 @@ type wireRequest struct {
 	// ServiceTier 服务质量档位：auto / standard_only。OpenAI 方言值
 	//（default/flex/...）由出站编码按 codec.MapServiceTier 翻译或丢弃。
 	ServiceTier string `json:"service_tier,omitempty"`
+	// Speed 是 Anthropic beta 请求的推理速度档位（"standard" / "fast"）。
+	Speed string `json:"speed,omitempty"`
 }
 
 // containerParams 请求侧 container 的对象形态（官方 ContainerParams）。

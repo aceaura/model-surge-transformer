@@ -801,6 +801,11 @@ type Request struct {
 	// 上游按 workspace 的 default_inference_geo 处理；显式 null 与缺省
 	// 在 JSON 层同义，解码后都是空。诊断与日志一律不回显值本身。
 	InferenceGeo string `json:"inference_geo,omitempty"`
+	// Speed 是 Anthropic beta 请求参数 speed（官方 beta MessageCreateParams.speed：
+	// "standard" / "fast"，fast 启用高输出 tokens/s 推理模式，beta 令牌
+	// fast-mode-2026-02-01）。仅 Anthropic 一族有槽位：同族原样回写，跨族无对应
+	// 参数由 DescribeLossy 报出（与 InferenceGeo 同款标量原值透传、不回显值）。
+	Speed string `json:"speed,omitempty"`
 	// Container 代码执行容器复用标识与技能声明（anthropic 的 container
 	// 参数，string 简写与 {id,skills} 对象两形态统一成此结构；外族无对应，
 	// 跨族由诊断报出）。nil = 客户端没提。
