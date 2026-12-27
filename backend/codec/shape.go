@@ -802,6 +802,17 @@ func shapeParams(req *ir.Request, caps Capabilities, c *noteCollector) {
 			req.Temperature = nil
 			req.TopP = nil
 		}
+		// 非 adaptive-only 的 Claude 代际（4.5/4.6 等）在 thinking 开启时
+		// 连 top_k 也拒收（上游 400：top_k is not allowed when thinking is enabled）。
+		// adaptive-only 模型的 top_k 已由 shapeAnthropicAdaptiveSampling 处理，
+		// 这里只补 thinkingOn 门控且未提前剥过 top_k 的模型；未识别模型 fail-open。
+		if req.TopK != nil {
+			m := strings.ToLower(req.Model)
+			if anthropicFamilyRecognized(m) && !anthropicAdaptiveOnlyModel(m) {
+				req.TopK = nil
+				c.drop("top_k", fmt.Sprintf("model %s does not allow top_k while thinking is enabled (allowed: top_p 0.95-1, temperature 1, no top_k)", req.Model))
+			}
+		}
 	}
 
 	// 取值范围夹紧排在采样参数互斥之后：那一支会把 temperature 整个剥掉，
