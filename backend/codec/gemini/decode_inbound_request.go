@@ -93,9 +93,11 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 			role = ir.RoleAssistant
 		}
 		var blocks []ir.Block
+		hasFC, hasFR := false, false
 		for _, p := range c.Parts {
 			switch {
 			case p.FunctionCall != nil:
+				hasFC = true
 				id := p.FunctionCall.ID
 				if id == "" {
 					seq++
@@ -115,6 +117,7 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 				blocks = append(blocks, ir.Block{Type: ir.BlockToolUse, ToolUse: use})
 
 			case p.FunctionResponse != nil:
+				hasFR = true
 				fr := p.FunctionResponse
 				id := fr.ID
 				q := pendingByName[fr.Name]
@@ -206,6 +209,11 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 					},
 				})
 			}
+		}
+		// FunctionCall 由模型产出；官方允许 Content.role 留空，纯 functionCall 回合
+		// 即便显式写了 role:"user" 也归正为 assistant，避免工具调用落在 user 角色。
+		if hasFC && !hasFR {
+			role = ir.RoleAssistant
 		}
 		if len(blocks) > 0 {
 			out.Messages = append(out.Messages, ir.Message{Role: role, Content: blocks})
