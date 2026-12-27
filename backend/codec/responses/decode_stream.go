@@ -258,9 +258,10 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		return nil, codec.ClassifyBadFrame(err, data)
 	}
 decoded:
-	// event 行缺失时以 data 内的 type 为准。
+	// event 行缺失或写的是 SSE 规范默认类型 message（二者在 SSE 规范里等价）时，
+	// 以 data 内的 type 为准；本协议事件类型集合不含字面 "message"。
 	kind := event
-	if kind == "" {
+	if kind == "" || kind == "message" {
 		kind = ev.Type
 	}
 	if d.irHalted {
