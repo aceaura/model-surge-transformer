@@ -94,6 +94,12 @@ type Dialect struct {
 	// PinConst 为真时在白名单剔除前把标量 const 改写成单值 enum（已有 enum
 	// 时不动），保住「只能取这一个值」的约束而不是直接丢掉 const。
 	PinConst bool
+	// NormalizeAnyOfNullable 为真时把 anyOf 的 null 分支折进剩余分支的
+	// nullable=true，单分支解包，多分支剥离 anyOf 兄弟键（Vertex issue 11164），
+	// 防止 null 分支被大写成 Gemini 非法的 "NULL"。
+	NormalizeAnyOfNullable bool
+	// EnsureArrayItems 为真时给缺 items 或空 items 的 ARRAY 节点补 {"type":"object"}。
+	EnsureArrayItems bool
 	// UppercaseType 为真时把 type 取值转大写（gemini 的 OBJECT/STRING）。
 	UppercaseType bool
 	// CollapseUnionType 为真时把 type 联合数组折成首个非 null 成员 + nullable。
@@ -105,7 +111,8 @@ type Dialect struct {
 // Empty 判断本方言是否什么都不改。
 func (d Dialect) Empty() bool {
 	return len(d.Drop) == 0 && len(d.Allow) == 0 && !d.StringEnumOnly &&
-		!d.PinConst && !d.UppercaseType && !d.CollapseUnionType && !d.OmitEmptyProperties
+		!d.PinConst && !d.NormalizeAnyOfNullable && !d.EnsureArrayItems &&
+		!d.UppercaseType && !d.CollapseUnionType && !d.OmitEmptyProperties
 }
 
 // Result 是一次归一化的结果。
@@ -242,7 +249,13 @@ func (s *state) walk(node any, depth int) any {
 			s.markDropped(k)
 		}
 	}
+	if s.dialect.NormalizeAnyOfNullable {
+		s.normalizeAnyOfNullable(obj)
+	}
 	s.normalizeType(obj)
+	if s.dialect.EnsureArrayItems {
+		s.ensureArrayItems(obj)
+	}
 	s.normalizeEnum(obj)
 
 	for _, k := range sortedKeys(obj) {
@@ -268,6 +281,96 @@ func (s *state) walk(node any, depth int) any {
 		}
 	}
 	return obj
+}
+
+// normalizeAnyOfNullable 在 normalizeType 大写化之前处理 anyOf：
+//   - 非 null 分支为 0：整棵折成 type=string + nullable=true（与 pickType 全 null 兜底一致），
+//     绝不让 "null" 被大写成 Gemini 非法的 "NULL"；
+//   - 非 null 分支为 1（无论是否含 null）：解包单分支合并回父节点，避免单分支 anyOf
+//     及 anyOf 兄弟键冲突；含 null 时置 nullable=true；
+//   - 非 null 分支 >1：更新 anyOf 列表，含 null 时给各剩余分支置 nullable=true，并按
+//     LiteLLM _filter_anyof_fields（Vertex issue 11164）剥离兄弟键、把 description 下沉各分支。
+func (s *state) normalizeAnyOfNullable(obj map[string]any) {
+	raw, ok := obj["anyOf"].([]any)
+	if !ok || len(raw) == 0 {
+		return
+	}
+	nonNull := make([]any, 0, len(raw))
+	for _, br := range raw {
+		bm, isMap := br.(map[string]any)
+		if isMap {
+			if bt, ok := bm["type"].(string); ok && strings.EqualFold(bt, "null") {
+				continue
+			}
+		}
+		nonNull = append(nonNull, br)
+	}
+	hasNull := len(nonNull) < len(raw)
+	if !hasNull {
+		// 不含 null 的 anyOf 不属本条规则，原样保留给后续 walk 处理。
+		return
+	}
+	s.changed = true
+	if len(nonNull) == 0 {
+		delete(obj, "anyOf")
+		obj["type"] = "string"
+		obj["nullable"] = true
+		return
+	}
+	if len(nonNull) == 1 {
+		delete(obj, "anyOf")
+		if bm, isMap := nonNull[0].(map[string]any); isMap {
+			for k, v := range bm {
+				obj[k] = v
+			}
+		}
+		obj["nullable"] = true
+		return
+	}
+	obj["anyOf"] = nonNull
+	if hasNull {
+		for _, br := range nonNull {
+			if bm, isMap := br.(map[string]any); isMap {
+				bm["nullable"] = true
+			}
+		}
+	}
+	// Vertex issue 11164：anyOf 与 type/default/description 等兄弟键同层会被拒。
+	// 只保留 anyOf（外加已知无害的 nullable 由分支各自承载，父层也不留）。
+	desc, hasDesc := obj["description"].(string)
+	for k := range obj {
+		if k != "anyOf" {
+			delete(obj, k)
+		}
+	}
+	if hasDesc {
+		for _, br := range nonNull {
+			if bm, isMap := br.(map[string]any); isMap {
+				if _, exists := bm["description"]; !exists {
+					bm["description"] = desc
+				}
+			}
+		}
+	}
+}
+
+// ensureArrayItems 保证 ARRAY 节点带非空 items；放在 normalizeType 之后、
+// 子树 walk 之前，补进去的 "object" 会随子树 walk 一并大写成 "OBJECT"。
+func (s *state) ensureArrayItems(obj map[string]any) {
+	t, _ := obj["type"].(string)
+	if !strings.EqualFold(t, "array") {
+		return
+	}
+	items, exists := obj["items"]
+	if !exists {
+		obj["items"] = map[string]any{"type": "object"}
+		s.changed = true
+		return
+	}
+	if m, ok := items.(map[string]any); ok && len(m) == 0 {
+		obj["items"] = map[string]any{"type": "object"}
+		s.changed = true
+	}
 }
 
 // normalizeType 折叠联合 type 并按方言大写化。

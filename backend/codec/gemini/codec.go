@@ -95,11 +95,13 @@ func (outboundCodec) Caps() codec.Capabilities {
 			// enum 成员必须是字符串且类型只能是 STRING/INTEGER：
 			// {"type":"integer","enum":[1,2]} 转字符串保留，boolean enum
 			// 等非字符串类型枚举删掉防 400；标量 const 折成单值 enum 保留约束。
-			StringEnumOnly:      true,
-			PinConst:            true,
-			UppercaseType:       true,
-			CollapseUnionType:   true,
-			OmitEmptyProperties: true,
+			StringEnumOnly:         true,
+			PinConst:               true,
+			NormalizeAnyOfNullable: true,
+			EnsureArrayItems:       true,
+			UppercaseType:          true,
+			CollapseUnionType:      true,
+			OmitEmptyProperties:    true,
 		},
 		// 本协议的 mimeType 是必填项且上游按白名单校验，
 		// 不在表里的类型发出去会拿到不可重试的 400。
