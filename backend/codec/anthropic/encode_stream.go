@@ -35,6 +35,12 @@ type streamEncoder struct {
 	// 关块时校验累积值并计数，由 Notes 报出——否则客户端会把一次
 	// 参数损坏的调用当正常完成存进历史。
 	toolArgs map[int][]byte
+	// customTool marks ToolCustom (free-form input) tool blocks: Anthropic tool_use.input
+	// and partial_json carry a JSON object, so streamed custom deltas are JSON-string
+	// escaped and wrapped in the {"input":"..."} projection (matching non-stream ObjectInput).
+	customTool           map[int]bool
+	customPrefixSent     map[int]bool
+	customToolDowngraded int
 	// badToolArgs 是关块时判定畸形（非 JSON 对象）的工具调用数，Notes() 报出。
 	badToolArgs int
 	// partialArgsDowngraded 标记 messageDelta 是否因非对象 partial_json 累计值
@@ -143,6 +149,10 @@ func (e *streamEncoder) Notes() []string {
 		notes = append(notes, fmt.Sprintf(
 			"passed through %d tool partial_json stream(s) verbatim without closing-bracket repair: the accumulated partial_json is not a valid JSON object and must not be executed as complete input",
 			e.badToolArgs))
+	}
+	if e.customToolDowngraded > 0 {
+		notes = append(notes, codec.CustomToolDowngradeNote(e.customToolDowngraded))
+		e.customToolDowngraded = 0
 	}
 	if e.partialArgsDowngraded {
 		notes = append(notes, "downgraded stop_reason to max_tokens because accumulated tool partial_json was not a valid JSON object at block close; client must not execute partial tool input as a completed tool_use")
@@ -455,6 +465,16 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 					block.Input = json.RawMessage(`{}`)
 					e.toolPending[ev.Index] = true
 					e.toolArgs[ev.Index] = nil
+					delete(e.customTool, ev.Index)
+					delete(e.customPrefixSent, ev.Index)
+					if block.Type == blockToolUse && ev.Block.Type == ir.BlockToolUse &&
+						ev.Block.ToolUse != nil && ev.Block.ToolUse.Kind == ir.ToolCustom {
+						if e.customTool == nil {
+							e.customTool = make(map[int]bool)
+						}
+						e.customTool[ev.Index] = true
+						e.customToolDowngraded++
+					}
 				}
 			}
 		}
@@ -491,6 +511,32 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 		}
 		return e.encodeDelta(ev, &streamDelta{Type: deltaSignature, Signature: ev.Text})
 	case ir.EvToolInput:
+		if e.customTool[ev.Index] {
+			// Escape each raw delta as JSON string content (no surrounding quotes) and
+			// wrap into a single {"input":"..."} object across input_json_delta frames.
+			piece := ""
+			if !e.customPrefixSent[ev.Index] {
+				if e.customPrefixSent == nil {
+					e.customPrefixSent = make(map[int]bool)
+				}
+				e.customPrefixSent[ev.Index] = true
+				piece = `{"input":"`
+			}
+			if ev.Text != "" {
+				b, err := json.Marshal(ev.Text)
+				if err != nil {
+					return nil, err
+				}
+				piece += string(b[1 : len(b)-1])
+			}
+			if piece == "" {
+				return nil, nil
+			}
+			e.toolArgs[ev.Index] = append(e.toolArgs[ev.Index], piece...)
+			out, err := e.encodeDelta(ev, &streamDelta{Type: deltaInputJSON, PartialJSON: piece})
+			delete(e.toolPending, ev.Index)
+			return out, err
+		}
 		e.toolArgs[ev.Index] = append(e.toolArgs[ev.Index], ev.Text...)
 		out, err := e.encodeDelta(ev, &streamDelta{Type: deltaInputJSON, PartialJSON: ev.Text})
 		// encodeDelta 可能刚自动开启这个块（置位 pending），所以清标记
@@ -870,6 +916,24 @@ func (e *streamEncoder) closeFrames(index int) [][]byte {
 		return nil
 	}
 	var out [][]byte
+	if e.customTool[index] {
+		delete(e.customTool, index)
+		tail := `"}`
+		if !e.customPrefixSent[index] {
+			// Empty custom input (no non-empty delta arrived): emit complete object once.
+			tail = `{"input":""}`
+		}
+		delete(e.customPrefixSent, index)
+		e.toolArgs[index] = append(e.toolArgs[index], tail...)
+		delete(e.toolPending, index)
+		if frame, err := marshalFrame(evContentBlockDelta, contentBlockDeltaEvent{
+			Type:  evContentBlockDelta,
+			Index: ci,
+			Delta: outInputJSONDelta{Type: deltaInputJSON, PartialJSON: tail},
+		}); err == nil {
+			out = append(out, frame)
+		}
+	}
 	e.finishToolArgs(index)
 	if e.toolPending[index] {
 		delete(e.toolPending, index)
