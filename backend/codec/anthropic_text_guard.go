@@ -76,11 +76,65 @@ func shapeAnthropicMessageTextGuard(req *ir.Request, c *noteCollector) {
 		if droppedWS || addedDoc {
 			req.Messages[i].Content = cleaned
 		}
+		shapeAnthropicToolResultInnerContent(&req.Messages[i], c)
+	}
+}
+
+// shapeAnthropicToolResultInnerContent 清洗 tool_result.content 内层块。
+// Anthropic 官方 ToolResultBlockParam 内层只收 text/image/document/search_result/
+// tool_reference（或纯字符串），拒收 thinking、redacted_thinking、tool_use 等
+// 块型（Bifrost responses.go tool_result 内层 switch 同样只放行白名单块型）。
+// 非加密 thinking 折成普通文本保住内容；涂抹块、嵌套工具块与纯空白文本丢弃；
+// 清洗后若整槽变空则回填会话占位文本。不触碰 BlockOpaque（同族 tool_reference
+// 原样回吐，跨族沿用既有报错契约）与媒体块，且幂等：整形与编码各跑一次字节不变。
+func shapeAnthropicToolResultInnerContent(m *ir.Message, c *noteCollector) {
+	folded, dropped := 0, 0
+	for bi := range m.Content {
+		b := &m.Content[bi]
+		if b.Type != ir.BlockToolResult || b.ToolResult == nil || len(b.ToolResult.Content) == 0 {
+			continue
+		}
+		orig := b.ToolResult.Content
+		out := make([]ir.Block, 0, len(orig))
+		for _, ib := range orig {
+			switch ib.Type {
+			case ir.BlockThinking:
+				if ib.Thinking != nil && !ib.Thinking.Redacted && strings.TrimSpace(ib.Thinking.Text) != "" {
+					out = append(out, ir.Block{
+						Type: ir.BlockText, Text: ib.Thinking.Text,
+						CacheCtl: ib.CacheCtl, CacheTTL: ib.CacheTTL,
+					})
+					folded++
+				} else {
+					dropped++
+				}
+			case ir.BlockToolUse, ir.BlockServerToolUse, ir.BlockWebSearchToolResult:
+				dropped++
+			case ir.BlockText:
+				if strings.TrimSpace(ib.Text) == "" {
+					dropped++
+				} else {
+					out = append(out, ib)
+				}
+			default:
+				out = append(out, ib)
+			}
+		}
+		if len(out) == 0 {
+			out = append(out, ir.Block{Type: ir.BlockText, Text: ConversationPlaceholder})
+		}
+		b.ToolResult.Content = out
+	}
+	if folded > 0 {
+		c.replaceLoss("tool result thinking blocks", "Anthropic rejects thinking blocks inside tool_result.content; folded non-redacted thinking text into plain text blocks")
+	}
+	if dropped > 0 {
+		c.drop("non-tool-result blocks in tool_result.content", "Anthropic tool_result.content only accepts text, image, document, search_result and tool_reference blocks and non-blank text")
 	}
 }
 
 // shapeAnthropicUserThinkingGuard 把非 assistant 消息里的 thinking 块降级为普通文本
-//（空白块丢弃）：Anthropic 服务端只收 assistant 角色下的 thinking 块，user 角色
+// （空白块丢弃）：Anthropic 服务端只收 assistant 角色下的 thinking 块，user 角色
 // 里出现即 400 "thinking blocks may only be in `assistant` messages"。放在
 // shapeAnthropicMessageTextGuard 之前，产出的文本块一并受文本非空白守卫保护。
 func shapeAnthropicUserThinkingGuard(req *ir.Request, c *noteCollector) {
