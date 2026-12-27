@@ -1252,6 +1252,9 @@ func describeParamsLossy(req *ir.Request, name string, caps Capabilities, note, 
 			note("metadata", "no client metadata parameter")
 		}
 	}
+	if len(req.Labels) > 0 && name != ProtocolGemini {
+		note("labels", "no request labels parameter")
+	}
 	if req.MaxTokens <= 0 && caps.RequiresMaxTokens && caps.DefaultMaxTokens > 0 {
 		// 兜底不是丢弃，但同样是本服务改了客户端没给的东西，必须留痕：
 		// 否则长回答在一个客户端从未设过的上限处被截断，无从查证。

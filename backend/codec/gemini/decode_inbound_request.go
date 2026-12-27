@@ -33,6 +33,8 @@ type inboundGenerateReq struct {
 	CachedContentSnake     string           `json:"cached_content,omitempty"`
 	ServiceTier            string           `json:"serviceTier,omitempty"`
 	ServiceTierSnake       string           `json:"service_tier,omitempty"`
+	// Labels 与 ServiceTier 同为顶层请求字段（protojson camelCase 与原名同为 labels）。
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 // DecodeRequest 把 Gemini generateContent 请求体解成 IR。
@@ -64,6 +66,12 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 		Model:       w.Model,
 		Stream:      w.Stream,
 		ServiceTier: normalizeServiceTier(w.ServiceTier),
+	}
+	if len(w.Labels) > 0 {
+		out.Labels = make(map[string]string, len(w.Labels))
+		for k, v := range w.Labels {
+			out.Labels[k] = v
+		}
 	}
 
 	if w.SystemInstruction != nil {

@@ -24,6 +24,10 @@ type wireRequest struct {
 	// google-genai GenerateContentConfig.service_tier 序列化在 body 顶层，
 	// 不在 generationConfig 下。
 	ServiceTier string `json:"serviceTier,omitempty"`
+	// Labels 是 Gemini GenerateContentRequest.labels：官方序列化在请求体顶层
+	// （google-genai _GenerateContentConfig_to_mldev 把 config.labels 放到 parent['labels']），
+	// 不在 generationConfig 内。
+	Labels map[string]string `json:"labels,omitempty"`
 	// 没有 safetySettings 槽位：IR 无安全阈值维度，入站三协议也没有
 	// 对应参数，留着就是一个永远为空的死键。风控偏好属于调度层与
 	// 上游账号配置，不经本服务转发。

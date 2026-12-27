@@ -871,6 +871,10 @@ type Request struct {
 	// user_id 且被翻译成各协议的用户标识字段，混在一起会让 user_id
 	// 既作为用户标识、又作为一条普通元数据发出去两次。
 	ClientMetadata map[string]string `json:"client_metadata,omitempty"`
+	// Labels 是 Gemini 请求级 labels（GenerateContentRequest.labels，键值标签，
+	// 用于计费/路由归因）：与 OpenAI metadata / ClientMetadata 是不同协议的独立维度，
+	// 同族往返透传，跨族无 labels 槽位时由 DescribeLossy 报丢弃注记。
+	Labels map[string]string `json:"labels,omitempty"`
 	// IncludeUsage 是客户端对「要不要那一帧单独的 usage」的表态。
 	//
 	// 与「向上游要不要 usage」是两件事：对上游一律要（记账要用），
@@ -1029,6 +1033,12 @@ func (r *Request) Clone() *Request {
 		out.ClientMetadata = make(map[string]string, len(r.ClientMetadata))
 		for k, v := range r.ClientMetadata {
 			out.ClientMetadata[k] = v
+		}
+	}
+	if r.Labels != nil {
+		out.Labels = make(map[string]string, len(r.Labels))
+		for k, v := range r.Labels {
+			out.Labels[k] = v
 		}
 	}
 	out.Include = append([]string(nil), r.Include...)

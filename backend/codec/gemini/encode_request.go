@@ -29,6 +29,12 @@ func encodeRequestWithOrphans(req *ir.Request) ([]byte, []string, error) {
 	keepToolID := codec.GeminiSupportsFunctionCallID(req.Model)
 
 	w := wireRequest{}
+	if len(req.Labels) > 0 {
+		w.Labels = make(map[string]string, len(req.Labels))
+		for k, v := range req.Labels {
+			w.Labels[k] = v
+		}
+	}
 	if tier, ok := codec.MapGeminiServiceTierRequest(req.ServiceTier); ok {
 		w.ServiceTier = tier
 	}
