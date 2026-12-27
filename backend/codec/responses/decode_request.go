@@ -746,6 +746,11 @@ func audioMediaType(format string) string {
 		return "audio/wav"
 	case "mp3":
 		return "audio/mpeg"
+	case "opus":
+		// OpenAI 兼容生态的 opus 音频实为 Ogg/Opus 容器，映射到 Gemini 白名单内的 audio/ogg。
+		return "audio/ogg"
+	case "x-aac":
+		return "audio/aac"
 	default:
 		return "audio/" + format
 	}
