@@ -481,6 +481,10 @@ var schemaSingleChildKeys = map[string]bool{
 // schemaMapChildKeys 的值是「属性名/正则 -> 子 schema」映射。
 var schemaMapChildKeys = map[string]bool{
 	"properties": true, "patternProperties": true,
+	// JSON Schema 定义表也是「键 -> 子 schema」映射（Gemini Schema.defs 线上键
+	// 即 "defs"，$defs/definitions 来自参数原样携带的标准 JSON Schema 子树）；
+	// 不列入会让定义体内的 OBJECT/nullable/propertyOrdering 原样漏出外发。
+	"$defs": true, "defs": true, "definitions": true,
 }
 
 // schemaArrayChildKeys 的值是子 schema 数组。
