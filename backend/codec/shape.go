@@ -51,6 +51,7 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 	if name == ProtocolChatCompletions || name == ProtocolResponses {
 		shapeOpenAINonReasoningOffGate(req, c)
 		shapeOpenAIJSONSchemaName(req, c)
+		shapeOpenAIResponseSchema(req, c)
 		shapeOpenAIReasoningSampling(req, c)
 		shapeOpenAIEffortLadder(req, c)
 		shapeUnsupportedForcedToolChoice(req, c)
@@ -207,6 +208,47 @@ func shapeOpenAIJSONSchemaName(req *ir.Request, c *noteCollector) {
 		return
 	}
 	c.rewrite("response_format json_schema name", "OpenAI json_schema name must match ^[A-Za-z0-9_-]{1,64}$; sanitized to "+clean)
+}
+
+// shapeOpenAIResponseSchema 把与工具参数相同的 OpenAI strict 归一与 Python re 正则/
+// 布尔 exclusive* 清洗应用到 response_format / text.format 的 json_schema 体上：
+// Anthropic output_config.format 入站恒带 strict=true 却允许可选属性，OpenAI 客户端
+// 手写的 pattern（\\p{} / (?<name>）与 exclusiveMinimum:true 也会触发上游 400。
+func shapeOpenAIResponseSchema(req *ir.Request, c *noteCollector) {
+	rf := req.ResponseFormat
+	if rf == nil || rf.Kind != ir.ResponseFormatSchema || rf.Schema == "" {
+		return
+	}
+	if rf.Strict != nil && *rf.Strict {
+		if sr, serr := schemadialect.StrictOpenAI([]byte(rf.Schema)); serr == nil {
+			if sr.Changed {
+				rf.Schema = string(sr.Out)
+			}
+			if sr.NarrowedAdditionalProps {
+				c.replaceLoss("response_format schema", "explicit additionalProperties was forced to false to satisfy OpenAI strict mode")
+			}
+			if sr.Truncated {
+				c.drop("response_format schema", "strict schema normalization budget exceeded, deeper subtrees left unnormalized")
+			}
+		}
+	}
+	if pr, perr := schemadialect.SanitizeOpenAIToolSchema([]byte(rf.Schema)); perr == nil {
+		if pr.Changed {
+			rf.Schema = string(pr.Out)
+		}
+		if pr.DroppedRegex > 0 {
+			c.drop("response_format schema", "pattern or patternProperties regex rejected by OpenAI's Python re / strict grammar validator (lookaround, \\p{...} or JS named group) was removed")
+		}
+		if pr.WidenedAddProps {
+			c.replaceLoss("response_format schema", "additionalProperties:false was relaxed to dropped patternProperties schemas so property names matching those rejected regexes stay allowed")
+		}
+		if pr.DroppedBoolExclusive {
+			c.drop("response_format schema", "boolean exclusiveMinimum/exclusiveMaximum:true without a numeric bound cannot be expressed in numeric JSON Schema")
+		}
+		if pr.Truncated {
+			c.drop("response_format schema", "response_format regex sanitizer budget exceeded, deeper subtrees left unnormalized")
+		}
+	}
 }
 
 func (c *noteCollector) put(text string) {
