@@ -29,6 +29,13 @@ type streamDecoder struct {
 	// slots 把语义槽位映射到块索引。键是 "text" / "reasoning"。
 	// 工具调用不走这里：它要缓冲入参并延迟宣告，状态见 toolSlots。
 	slots map[string]int
+	// 当前仍开着的语义槽块（reasoning/refusal/text 之一）及其 IR 索引。
+	// 语义槽切换时先闭合前一块再为新槽开新索引：否则 reasoning→text→reasoning
+	// 会把两段思考并到文本之前，且下游 Anthropic 会在未闭合的思考块后发正文块。
+	openSlotKey string
+	openSlotIdx int
+	hasOpenSlot bool
+	closedIdx   map[int]bool
 	// order 记录槽位分配顺序，用于结束时按开启顺序闭合。
 	order []int
 	next  int
@@ -607,13 +614,29 @@ func (d *streamDecoder) synthCallID(name string) string {
 	return codec.SynthToolID(d.messageID, name, d.callCounter)
 }
 
-// slot 取槽位对应的块索引，首次出现时同时产出 block_start。
+// slot 取当前语义槽对应的块索引；切到不同语义槽时先闭合前一个语义块再开新块，
+// 避免跨段同名内容并回已越过其它块的位置或造成块生命周期重叠。
 func (d *streamDecoder) slot(key string, kind ir.BlockType) (int, []ir.Event) {
-	if idx, ok := d.slots[key]; ok {
-		return idx, nil
+	if d.hasOpenSlot && d.openSlotKey == key {
+		if idx, ok := d.slots[key]; ok {
+			return idx, nil
+		}
+	}
+	var out []ir.Event
+	if d.hasOpenSlot {
+		out = append(out, ir.Event{Type: ir.EvBlockStop, Index: d.openSlotIdx})
+		if d.closedIdx == nil {
+			d.closedIdx = map[int]bool{}
+		}
+		d.closedIdx[d.openSlotIdx] = true
+		d.hasOpenSlot = false
+		d.openSlotKey = ""
 	}
 	idx := d.allocate(key)
-	return idx, []ir.Event{{Type: ir.EvBlockStart, Index: idx, Block: &ir.Block{Type: kind}}}
+	d.hasOpenSlot = true
+	d.openSlotKey = key
+	d.openSlotIdx = idx
+	return idx, append(out, ir.Event{Type: ir.EvBlockStart, Index: idx, Block: &ir.Block{Type: kind}})
 }
 
 func (d *streamDecoder) allocate(key string) int {
@@ -630,8 +653,21 @@ func (d *streamDecoder) allocIndex() int {
 }
 
 func (d *streamDecoder) closeAll() []ir.Event {
-	out := d.announcePending()
+	var out []ir.Event
+	if d.hasOpenSlot {
+		out = append(out, ir.Event{Type: ir.EvBlockStop, Index: d.openSlotIdx})
+		if d.closedIdx == nil {
+			d.closedIdx = map[int]bool{}
+		}
+		d.closedIdx[d.openSlotIdx] = true
+		d.hasOpenSlot = false
+		d.openSlotKey = ""
+	}
+	out = append(out, d.announcePending()...)
 	for _, idx := range d.order {
+		if d.closedIdx[idx] {
+			continue
+		}
 		out = append(out, ir.Event{Type: ir.EvBlockStop, Index: idx})
 	}
 	d.order = nil
