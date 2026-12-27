@@ -262,6 +262,9 @@ func (outboundCodec) DeclarationHeaders(d codec.Declarations) map[string]string 
 func (outboundCodec) NewStreamDecoder() codec.StreamDecoder { return newStreamDecoder() }
 
 func (outboundCodec) DecodeResponse(body []byte) (*ir.Response, error) { return DecodeResponse(body) }
+func (outboundCodec) DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
+	return DecodeResponseLossy(body)
+}
 
 func (outboundCodec) DecodeError(status int, header http.Header, body []byte) *ir.Error {
 	return DecodeError(status, header, body)

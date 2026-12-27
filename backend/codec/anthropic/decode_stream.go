@@ -412,9 +412,16 @@ func (d *streamDecoder) TerminalInfo() ir.TerminalInfo {
 // DecodeResponse 解非流式响应。数据面对上游一律流式，
 // 这个路径只在 count_tokens 之类的非流式接口用到。
 func DecodeResponse(body []byte) (*ir.Response, error) {
+	resp, _, err := DecodeResponseLossy(body)
+	return resp, err
+}
+
+// DecodeResponseLossy 与流式路径对齐：除响应外回报非标准 stop_reason 注记，
+// 并在上游把带完整 tool_use 的消息误标 end_turn / 空停因时把停因抬升为 tool_use。
+func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	var w wireResponse
 	if err := json.Unmarshal(body, &w); err != nil {
-		return nil, ir.NewError(ir.ErrUpstream, 0, "",
+		return nil, nil, ir.NewError(ir.ErrUpstream, 0, "",
 			fmt.Sprintf("undecodable response: %v", err))
 	}
 	// 错误信封守卫（Chat/Gemini 非流式已有同款）：部分中转会把 type:"error"
@@ -425,7 +432,7 @@ func DecodeResponse(body []byte) (*ir.Response, error) {
 	}
 	_ = json.Unmarshal(body, &head)
 	if head.Type == "error" || (head.Error != nil && (head.Error.Type != "" || head.Error.Message != "")) {
-		return nil, DecodeError(0, nil, body)
+		return nil, nil, DecodeError(0, nil, body)
 	}
 	out := &ir.Response{
 		ID:          w.ID,
@@ -445,7 +452,7 @@ func DecodeResponse(body []byte) (*ir.Response, error) {
 	out.AnthropicDiagnostics = normalizeDiagnostics(w.Diagnostics)
 	blocks, err := decodeBlocks(w.Content)
 	if err != nil {
-		return nil, ir.NewError(ir.ErrUpstream, 0, "",
+		return nil, nil, ir.NewError(ir.ErrUpstream, 0, "",
 			fmt.Sprintf("undecodable response block: %v", err))
 	}
 	out.Content = blocks
@@ -459,7 +466,24 @@ func DecodeResponse(body []byte) (*ir.Response, error) {
 			b.ToolUse.ID = codec.SynthToolID(out.ID, b.ToolUse.Name, synthSeq)
 		}
 	}
-	return out, nil
+	// 上游中转有时带完整工具调用却回 end_turn 或缺省停因：若原样下发，
+	// OpenAI 客户端会看到 finish_reason=stop 配 tool_calls（或 Anthropic 客户端
+	// 收到 tool_use 却非 tool_use 停因），触发「不收尾/等下一轮」异常。
+	if out.StopReason == ir.StopEndTurn || out.StopReason == "" {
+		for i := range out.Content {
+			b := &out.Content[i]
+			if b.Type == ir.BlockToolUse && b.ToolUse != nil && b.ToolUse.Name != "" &&
+				(b.ToolUse.Input == "" || json.Valid([]byte(b.ToolUse.Input))) {
+				out.StopReason = ir.StopToolUse
+				break
+			}
+		}
+	}
+	var notes []string
+	if n := stopReasonDecodeNote(w.StopReason); n != "" {
+		notes = append(notes, n)
+	}
+	return out, notes, nil
 }
 
 // DecodeError 把上游错误响应归一成 ir.Error。
