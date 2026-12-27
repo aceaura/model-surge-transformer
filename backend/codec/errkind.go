@@ -127,10 +127,16 @@ var codeKinds = map[string]ir.ErrorKind{
 	"content_filter":           ir.ErrContentFilter,
 	"overloaded_error":         ir.ErrUpstream,
 	"api_error":                ir.ErrUpstream,
-	"unavailable":              ir.ErrUpstream,
-	"internal":                 ir.ErrUpstream,
-	"deadline_exceeded":        ir.ErrTimeout,
-	"timeout":                  ir.ErrTimeout,
+	// Anthropic 官方 BetaError / ErrorType 闭集成员：流内 error 帧没有 HTTP 状态码，
+	// 缺这两条会落 default=ErrUpstream——超时变成上游故障冷却目标，账单额度耗尽
+	// 变成不换号的 abnormal。billing_error 与 HTTP 402（StatusPaymentRequired）
+	// 同口径归 ErrRateLimit，timeout_error 与 deadline_exceeded/HTTP 408/504 同归 ErrTimeout。
+	"timeout_error":     ir.ErrTimeout,
+	"billing_error":     ir.ErrRateLimit,
+	"unavailable":       ir.ErrUpstream,
+	"internal":          ir.ErrUpstream,
+	"deadline_exceeded": ir.ErrTimeout,
+	"timeout":           ir.ErrTimeout,
 }
 
 // KindForCode 按错误码/状态串归类，未知码返回 false 交回调用方。

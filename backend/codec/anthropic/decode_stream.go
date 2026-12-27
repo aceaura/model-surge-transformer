@@ -390,7 +390,15 @@ func convertError(status int, e *wireError) *ir.Error {
 	// 消息位上可能是被字符串化的下游错误体，取出里面的真消息再归类：
 	// 上下文超限的判定要看消息文本，读到一串转义引号就判不出来了。
 	msg := codec.RefineMessage(e.Message)
-	return ir.NewError(codec.KindFor(status, e.Type, msg), status, e.Type, msg)
+	kind := codec.KindFor(status, e.Type, msg)
+	err := ir.NewError(kind, status, e.Type, msg)
+	if status == 0 && strings.EqualFold(strings.TrimSpace(e.Type), "overloaded_error") {
+		// 流内 error(overloaded_error) 帧不带 HTTP 状态：Anthropic 的过载专属码是 529，
+		// 不补则 errorEnvelope 按 StatusForKind(ErrUpstream) 回落 500，把「稍后重试」
+		// 的容量过载写成「服务内部错误」，官方 SDK 也不会按 OverloadedError 分类。
+		err.StatusCode = 529 // 529 Overloaded（非 RFC 标准码，net/http 无常量）
+	}
+	return err
 }
 
 func convertUsage(u wireUsage) ir.Usage {
