@@ -1,6 +1,7 @@
 package responses
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -653,6 +654,12 @@ func decodePart(raw json.RawMessage) (ir.Block, int, error) {
 		if p.FileData != "" {
 			if got := decodeImageURL(p.FileData); got.Data != "" {
 				media.MediaType, media.Data = got.MediaType, got.Data
+			} else if u := strings.TrimSpace(p.FileData); !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+				if raw, ok := decodeResponsesBareBase64(u); ok {
+					media.Data = base64.StdEncoding.EncodeToString(raw)
+				} else {
+					media.URL = p.FileData
+				}
 			} else {
 				media.URL = p.FileData
 			}
@@ -990,4 +997,19 @@ func decodeTextFormat(w *wireTextFormat) (*ir.ResponseFormat, error) {
 		// 「不要求」。与 tool_choice 同口径 400。
 		return nil, fmt.Errorf("unknown text.format type %q", w.Type)
 	}
+}
+
+func decodeResponsesBareBase64(s string) ([]byte, bool) {
+	compact := strings.Map(func(r rune) rune {
+		if r == ' ' || r == '\t' || r == '\r' || r == '\n' {
+			return -1
+		}
+		return r
+	}, s)
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		if raw, err := enc.DecodeString(compact); err == nil && len(raw) > 0 {
+			return raw, true
+		}
+	}
+	return nil, false
 }
