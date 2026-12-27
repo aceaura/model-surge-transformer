@@ -129,26 +129,32 @@ const maxLineBytes = maxFrameBytes + 2
 // EOF 契约与 ReadString 一致：半行内容先交出去（err 为 nil），
 // 下一次调用才报 EOF，Scan 借此把流断开处的最后一帧交给调用方。
 func (s *FrameScanner) readLine() (string, error) {
+	// SSE 规范允许 CR、LF、CRLF 三种行尾，裸 CR 也是完整行边界；
+	// 且 CR 与随后的 LF 可能分属两次底层 Read，须一并吞掉而不多切空行。
+	// ReadByte 基于 64KB bufio.Reader 缓冲，Peek(1) 只在刚读到 CR 时看一个字节，
+	// 不会丢字节，也能保留连续 CR（空行=帧边界）的语义。
 	var buf []byte
 	for {
-		chunk, err := s.r.ReadSlice('\n')
-		buf = append(buf, chunk...)
-		if len(buf) > maxLineBytes {
-			return "", io.ErrShortBuffer
+		c, err := s.r.ReadByte()
+		if err != nil {
+			if len(buf) == 0 {
+				return "", err
+			}
+			return string(buf), nil
 		}
-		switch {
-		case err == nil:
-			return strings.TrimRight(string(buf), "\r\n"), nil
-		case errors.Is(err, bufio.ErrBufferFull):
-			// 行超过读缓冲（64KB），继续攒下一段。
-			continue
-		case len(chunk) == 0 && len(buf) == 0:
-			return "", err
+		switch c {
+		case '\n':
+			return string(buf), nil
+		case '\r':
+			if next, perr := s.r.Peek(1); perr == nil && len(next) == 1 && next[0] == '\n' {
+				_, _ = s.r.ReadByte()
+			}
+			return string(buf), nil
 		default:
-			// 底层读出错但已攒到内容（典型是 EOF 前的半行，或前几段
-			// 撑满读缓冲后 EOF 交回空段）：先交行，错误留到下一次调用
-			// 再报——与原 ReadString 的契约一致。
-			return strings.TrimRight(string(buf), "\r\n"), nil
+			buf = append(buf, c)
+			if len(buf) > maxLineBytes {
+				return "", io.ErrShortBuffer
+			}
 		}
 	}
 }
