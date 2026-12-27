@@ -109,8 +109,12 @@ func TestFrameSequenceItemAnnotationKeys(t *testing.T) {
 				t.Fatalf("item_id = %q, want fc_real", v)
 			}
 		}
-		if typ == evOutputTextDelta && hasID {
-			t.Fatalf("无原号的文本增量帧合成了 item_id：%v", f)
+		if typ == evOutputTextDelta {
+			// F-16 / §20.5.1：item_id 是官方 api:required，无原号时合成确定性
+			// 局部 ID 且非空，不再省略键。
+			if v, _ := unquote(id); !hasID || v == "" {
+				t.Fatalf("文本增量帧缺非空 item_id：%v", f)
+			}
 		}
 	}
 	if !sawToolDelta {
@@ -158,15 +162,19 @@ func TestCacheWriteTokensRoundTrip(t *testing.T) {
 	if !strings.Contains(s, `"cached_tokens":30`) {
 		t.Fatalf("cached_tokens 没写回：%s", s)
 	}
-	// 没有写入量时不造键。
+	// F-16：官方 openai 3.76.1 ResponseUsage 中 input_tokens_details 与
+	// 内层 cache_write_tokens 均为 api:required，无写入量时写合法零值 0
+	// 占位而非省略键（省略会让官方 TypeAdapter(ResponseUsage) 校验失败），
+	// 也不会伪造成非零写入量。同步校验 cached_tokens 为 0。
 	plain := &ir.Response{ID: "resp_2", Model: "gpt-x",
 		Usage: ir.Usage{InputTokens: 10, OutputTokens: 5}}
 	out2, err := EncodeResponse(plain)
 	if err != nil {
 		t.Fatalf("EncodeResponse: %v", err)
 	}
-	if strings.Contains(string(out2), "input_tokens_details") {
-		t.Fatalf("没给被伪造：%s", out2)
+	if !strings.Contains(string(out2), `"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":0}`) ||
+		!strings.Contains(string(out2), `"output_tokens_details":{"reasoning_tokens":0}`) {
+		t.Fatalf("空 details 未写官方 required 零值键：%s", out2)
 	}
 }
 

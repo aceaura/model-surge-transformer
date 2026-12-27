@@ -1,6 +1,7 @@
 package responses
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -424,8 +425,33 @@ func TestStreamEncodeEmitsPartDoneFramesInOfficialOrder(t *testing.T) {
 		!strings.Contains(s, `"type":"response.output_text.done"`) {
 		t.Fatalf("output_text.done 没带完整终态：\n%s", s)
 	}
-	if !strings.Contains(s, `"part":{"type":"output_text","text":"正文"}`) ||
-		!strings.Contains(s, `"type":"response.content_part.done"`) {
+	// 注意 part 经 MarshalJSON 补齐 annotations 后按键名字典序排列，
+	// 不能再按字面键序匹配子串，改为解析 JSON 核对字段值。
+	foundPartDone := false
+	for _, line := range strings.Split(s, "\n") {
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		var fr map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(line[len("data: "):]), &fr); err != nil {
+			continue
+		}
+		var typ string
+		_ = json.Unmarshal(fr["type"], &typ)
+		if typ != "response.content_part.done" {
+			continue
+		}
+		var part struct {
+			Type        string  `json:"type"`
+			Text        *string `json:"text"`
+			Annotations []any   `json:"annotations"`
+		}
+		if err := json.Unmarshal(fr["part"], &part); err == nil &&
+			part.Type == "output_text" && part.Text != nil && *part.Text == "正文" && part.Annotations != nil {
+			foundPartDone = true
+		}
+	}
+	if !foundPartDone {
 		t.Fatalf("content_part.done 没带完整终态：\n%s", s)
 	}
 }

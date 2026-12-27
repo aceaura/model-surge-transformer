@@ -216,7 +216,7 @@ func (i wireItem) MarshalJSON() ([]byte, error) {
 
 type wireSummary struct {
 	Type string `json:"type"`
-	Text string `json:"text,omitempty"`
+	Text string `json:"text"`
 }
 
 // wireRespItem 是响应侧专用的条目结构，零值有意义的字段不带 omitempty。
@@ -289,43 +289,44 @@ func (i wireRespItem) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	var required map[string]string
 	switch i.Type {
 	case itemFunctionCall:
-		required = map[string]string{
+		return fillObjectDefaults(data, map[string]any{
 			"call_id": i.CallID, "name": i.Name, "arguments": i.Arguments,
-		}
+		}, "")
 	case itemCustomToolCall:
-		required = map[string]string{
+		return fillObjectDefaults(data, map[string]any{
 			"call_id": i.CallID, "name": i.Name, "input": i.Input,
+		}, "")
+	case itemReasoning:
+		// ResponseReasoningItem 的 id 与 summary 均为官方 required：无摘要时
+		// summary 恒写 []（含普通空摘要与 content 通道 reasoning）。
+		var summary any = []wireSummary{}
+		if i.Summary != nil {
+			summary = i.Summary
 		}
-	}
-	// content 通道的 reasoning 条目：summary 官方 required 但内容为空数组，
-	// omitempty 会把它丢掉，这里显式补 "summary":[]（正文走 content 通道）。
-	needEmptySummary := i.Type == itemReasoning && i.summaryPlaceholder
-	if len(required) == 0 && !needEmptySummary {
-		return data, nil
-	}
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(data, &obj); err != nil {
-		return nil, err
-	}
-	for key, val := range required {
-		if _, ok := obj[key]; ok {
-			continue
+		return fillObjectDefaults(data, map[string]any{
+			"summary": summary,
+		}, "rs_")
+	case itemMessage:
+		// ResponseOutputMessage 的 id/role/status/content 均 required。
+		status := i.Status
+		if status == "" {
+			status = "in_progress"
 		}
-		enc, err := json.Marshal(val)
-		if err != nil {
-			return nil, err
+		role := i.Role
+		if role == "" {
+			role = roleAssistant
 		}
-		obj[key] = enc
-	}
-	if needEmptySummary {
-		if _, ok := obj["summary"]; !ok {
-			obj["summary"] = json.RawMessage("[]")
+		var content any = []wirePart{}
+		if len(i.Content) > 0 && string(i.Content) != "null" {
+			content = json.RawMessage(i.Content)
 		}
+		return fillObjectDefaults(data, map[string]any{
+			"role": role, "status": status, "content": content,
+		}, "msg_")
 	}
-	return json.Marshal(obj)
+	return data, nil
 }
 
 type wirePart struct {
@@ -366,7 +367,31 @@ func (p wirePart) MarshalJSON() ([]byte, error) {
 		return p.Raw, nil
 	}
 	type plain wirePart
-	return json.Marshal(plain(p))
+	data, err := json.Marshal(plain(p))
+	if err != nil {
+		return nil, err
+	}
+	// 只补响应侧 part 的官方 required 键；input_* part 属于请求体，
+	// 不多写键以免改变上游 prompt cache 的前缀字节。
+	switch p.Type {
+	case partOutputText:
+		var anns any = []annotation{}
+		if p.Annotations != nil {
+			anns = p.Annotations
+		}
+		return fillObjectDefaults(data, map[string]any{
+			"text": "", "annotations": anns,
+		}, "")
+	case partRefusal:
+		return fillObjectDefaults(data, map[string]any{
+			"refusal": "",
+		}, "")
+	case partSummaryText, partReasoningText:
+		return fillObjectDefaults(data, map[string]any{
+			"text": "",
+		}, "")
+	}
+	return data, nil
 }
 
 // annotation 是 url_citation 标注。字段是平的（chat 形态嵌一层
@@ -375,7 +400,7 @@ func (p wirePart) MarshalJSON() ([]byte, error) {
 type annotation struct {
 	Type       string `json:"type"`
 	URL        string `json:"url"`
-	Title      string `json:"title,omitempty"`
+	Title      string `json:"title"`
 	StartIndex int    `json:"start_index"`
 	EndIndex   int    `json:"end_index"`
 }
@@ -635,6 +660,6 @@ var requiredIndexFields = map[string][]string{
 	// 恒 0，omitempty 会吞掉零值键，靠这张表补写。
 	evReasoningSummaryPartAdded: {"output_index", "summary_index"},
 	evReasoningSummaryPartDone:  {"output_index", "summary_index"},
-	evReasoningTextDelta:        {"output_index"},
-	evReasoningTextDone:         {"output_index"},
+	evReasoningTextDelta:        {"output_index", "content_index"},
+	evReasoningTextDone:         {"output_index", "content_index"},
 }

@@ -204,7 +204,9 @@ func TestStreamEncodeCitationWithoutBlock(t *testing.T) {
 	if strings.Contains(raw, "event: "+evOutputTextAnnotationAdded) {
 		t.Errorf("citation without a block must not emit frames:\n%s", raw)
 	}
-	if strings.Contains(raw, `"output"`) {
+	// F-16：response 快照恒带 required "output" 键（无条目时为 []），
+	// 因此判「没开条目」改查无 output_item.added 且 output 为空数组。
+	if strings.Contains(raw, "event: "+evOutputItemAdded) || !strings.Contains(raw, `"output":[]`) {
 		t.Errorf("no item must be opened:\n%s", raw)
 	}
 }

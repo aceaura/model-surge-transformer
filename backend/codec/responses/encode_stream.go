@@ -255,10 +255,10 @@ type openItem struct {
 	cites  []ir.Citation
 	callID string
 	name   string
-	// itemID 是同族上游给的条目原号（ToolUse/Thinking.ItemID）。非空时
-	// added/done 帧的 item.id 原样带回：store=true 链上上游按它索引，换成
-	// 空或合成号会让 item_reference 错指。为空（外族/上游没给）则不写 id，
-	// 与本仓既有行为一致——不凭空合成假号。
+	// itemID 优先取同族上游给的条目原号（ToolUse/Thinking.ItemID），
+	// 原样带回 added/done/completed 三处 item.id；外族或上游未给时在
+	// openBlock 按 (响应作用域, output_index) 一次性合成确定性局部 ID
+	//（§20.5.1），绑定 item 终生，绝不中途换号。
 	itemID string
 	// toolKind 记调用形态：custom 的入参是自由文本，增量事件名、终态
 	// 条目类型与入参校验都不同。只在 EvBlockStart 给了 ToolUse.Kind 时
@@ -643,6 +643,19 @@ func (e *streamEncoder) openBlock(index int, kind ir.BlockType, block *ir.Block)
 			e.contentChannel++
 		}
 	}
+	if item.itemID == "" {
+		prefix := "msg_"
+		switch kind {
+		case ir.BlockThinking:
+			prefix = "rs_"
+		case ir.BlockToolUse:
+			prefix = "fc_"
+		}
+		item.itemID = synthLocalID(prefix, e.messageID(), item.outputIndex)
+	}
+	if kind == ir.BlockToolUse && item.callID == "" {
+		item.callID = synthLocalID("call_", e.messageID(), item.outputIndex)
+	}
 
 	out, err := e.frame(evOutputItemAdded, wireStreamEvent{
 		Type:        evOutputItemAdded,
@@ -801,6 +814,27 @@ func (e *streamEncoder) closeBlockAs(index int, status string) ([][]byte, error)
 		}
 		out = append(out, partDone...)
 	}
+	if item.kind == ir.BlockToolUse {
+		// 参数终态 .done 帧：arguments/input 是该调用的完整入参全文，
+		// 不是新增量；空串也须显式写出（官方 required 键）。
+		doneKind := evFunctionArgsDone
+		if item.toolKind == ir.ToolCustom {
+			doneKind = evCustomToolInputDone
+		}
+		ev := wireStreamEvent{
+			Type: doneKind, OutputIndex: item.outputIndex, ItemID: item.itemID,
+		}
+		if item.toolKind == ir.ToolCustom {
+			ev.Input = item.args
+		} else {
+			ev.Arguments = item.args
+		}
+		argsDone, err := e.frame(doneKind, ev)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, argsDone...)
+	}
 	frames, err := e.frame(evOutputItemDone, wireStreamEvent{
 		Type:        evOutputItemDone,
 		OutputIndex: item.outputIndex,
@@ -873,10 +907,11 @@ func (e *streamEncoder) Finish() [][]byte {
 // 再来一份不增加信息，而为此在编码器里维护一份副本等于把聚合职责搬进来。
 func (e *streamEncoder) failedFrames(err *ir.Error) [][]byte {
 	resp := &wireResponse{
-		ID:     e.messageID(),
-		Object: "response",
-		Model:  e.model,
-		Status: "failed",
+		ID:        e.messageID(),
+		Object:    "response",
+		Model:     e.model,
+		Status:    "failed",
+		CreatedAt: e.created,
 	}
 	_, env := errorEnvelope(err)
 	resp.Error = &env.Error
@@ -938,18 +973,21 @@ func (e *streamEncoder) frame(kind string, payload wireStreamEvent) ([][]byte, e
 	}
 	// 补齐放在这个单一漏斗处：所有流帧都经过 frame，补一次即全覆盖。
 	// 不去掉 wireStreamEvent 的 omitempty：同一结构体也用于入站解码，
-	// 且序号字段并非每个事件类型都有，无条件写出会造出本协议里不存在的形状。
-	data, err = backfillIndexFields(kind, data)
+	// 且序号/正文键并非每个事件类型都有，无条件写出会造出本协议里不存在的形状。
+	data, err = backfillRequiredStreamFields(kind, data)
 	if err != nil {
 		return nil, err
 	}
 	return [][]byte{codec.EncodeFrame(kind, data)}, nil
 }
 
-// backfillIndexFields 给该事件类型声明的序号字段补上缺失的零值。
-func backfillIndexFields(kind string, data []byte) ([]byte, error) {
+// backfillRequiredStreamFields 给该事件类型声明的序号与值必填字段补缺失的
+// 合法零值（序号 "0"、空字符串 ""、logprobs 空数组 []）。只补缺席键，
+// 已存在的键（哪怕值是空串或 0）一律不动。
+func backfillRequiredStreamFields(kind string, data []byte) ([]byte, error) {
 	required := requiredIndexFields[kind]
-	if len(required) == 0 {
+	extra := requiredValueFields[kind]
+	if len(required) == 0 && len(extra) == 0 {
 		return data, nil
 	}
 	var obj map[string]json.RawMessage
@@ -963,16 +1001,24 @@ func backfillIndexFields(kind string, data []byte) ([]byte, error) {
 			missing = true
 		}
 	}
+	for f, val := range extra {
+		if v, ok := obj[f]; !ok || string(v) == "null" {
+			obj[f] = json.RawMessage(val)
+			missing = true
+		}
+	}
 	if !missing {
 		return data, nil
 	}
 	return json.Marshal(obj)
 }
 
-// wire 把条目状态转成 wire 形态。status 为空表示条目刚开启。
+// wire 把条目状态转成 wire 形态。status 为空表示条目刚开启（in_progress）。
 func (i *openItem) wire(status string) *wireRespItem {
+	if status == "" {
+		status = "in_progress"
+	}
 	out := &wireRespItem{Status: status}
-	// 同族上游给过条目原号就带回；为空则 id 键缺席（omitempty），不合成假号。
 	out.ID = i.itemID
 	switch i.kind {
 	case ir.BlockToolUse:
@@ -1005,7 +1051,7 @@ func (i *openItem) wire(status string) *wireRespItem {
 		out.Type = itemMessage
 		out.Role = roleAssistant
 		parts := []wirePart{}
-		if i.text != "" {
+		if i.text != "" || i.partOpen {
 			if i.kind == ir.BlockRefusal {
 				parts = append(parts, wirePart{Type: partRefusal, Refusal: i.text})
 			} else {
@@ -1068,7 +1114,8 @@ func EncodeResponse(resp *ir.Response) ([]byte, error) {
 			return err
 		}
 		out.Output = append(out.Output, wireRespItem{
-			Type: itemMessage, Role: roleAssistant, Status: "completed", Content: content,
+			Type: itemMessage, ID: synthLocalID("msg_", out.ID, len(out.Output)),
+			Role: roleAssistant, Status: "completed", Content: content,
 		})
 		parts = nil
 		return nil
@@ -1098,7 +1145,11 @@ func EncodeResponse(resp *ir.Response) ([]byte, error) {
 			if b.Thinking == nil {
 				continue
 			}
-			item := wireRespItem{Type: itemReasoning, Status: "completed", ID: b.Thinking.ItemID}
+			rsID := b.Thinking.ItemID
+			if rsID == "" {
+				rsID = synthLocalID("rs_", out.ID, len(out.Output))
+			}
+			item := wireRespItem{Type: itemReasoning, Status: "completed", ID: rsID}
 			if b.Thinking.ContentChannel {
 				// 正文来自 content 通道（reasoning_text）：原样写回 content
 				// 数组。summary 官方 required 但这条本就为空，发空数组占位；
@@ -1124,12 +1175,20 @@ func EncodeResponse(resp *ir.Response) ([]byte, error) {
 			if b.ToolUse == nil {
 				continue
 			}
+			itemID := b.ToolUse.ItemID
+			if itemID == "" {
+				itemID = synthLocalID("fc_", out.ID, len(out.Output))
+			}
+			callID := b.ToolUse.ID
+			if callID == "" {
+				callID = synthLocalID("call_", out.ID, len(out.Output))
+			}
 			if b.ToolUse.Kind == ir.ToolCustom {
 				// 自由文本原文回本族专属槽位：投影是给外族降级用的，
 				// 写回本族会多包一层 {"input":…}。
 				out.Output = append(out.Output, wireRespItem{
 					Type: itemCustomToolCall, Status: "completed",
-					ID: b.ToolUse.ItemID, CallID: b.ToolUse.ID, Name: b.ToolUse.Name,
+					ID: itemID, CallID: callID, Name: b.ToolUse.Name,
 					Input:  b.ToolUse.InputText,
 					Caller: b.ToolUse.ResponsesCaller, Namespace: b.ToolUse.ResponsesNamespace,
 					Async: b.ToolUse.ResponsesAsync,
@@ -1142,7 +1201,7 @@ func EncodeResponse(resp *ir.Response) ([]byte, error) {
 			args := b.ToolUse.Input
 			out.Output = append(out.Output, wireRespItem{
 				Type: itemFunctionCall, Status: "completed",
-				ID: b.ToolUse.ItemID, CallID: b.ToolUse.ID, Name: b.ToolUse.Name, Arguments: args,
+				ID: itemID, CallID: callID, Name: b.ToolUse.Name, Arguments: args,
 				Caller: b.ToolUse.ResponsesCaller, Namespace: b.ToolUse.ResponsesNamespace,
 				Async: b.ToolUse.ResponsesAsync,
 			})
@@ -1198,11 +1257,17 @@ func RenderError(err *ir.Error) (int, []byte) {
 // 错误只能作为流内的 error 事件表达。
 func RenderStreamError(err *ir.Error) [][]byte {
 	_, env := errorEnvelope(err)
-	data, marshalErr := json.Marshal(wireStreamEvent{
-		Type:    evError,
-		Code:    env.Error.Code,
-		Message: env.Error.Message,
-		Param:   env.Error.Param,
+	// ResponseErrorEvent 的 message 是 api:required：空串也必须写出，
+	// 不能因 wireStreamEvent.Message 带 omitempty 而缺席。
+	data, marshalErr := json.Marshal(struct {
+		Type           string `json:"type"`
+		SequenceNumber int64  `json:"sequence_number"`
+		Code           string `json:"code,omitempty"`
+		Message        string `json:"message"`
+		Param          string `json:"param,omitempty"`
+	}{
+		Type: evError, SequenceNumber: 0, Code: env.Error.Code,
+		Message: env.Error.Message, Param: env.Error.Param,
 	})
 	if marshalErr != nil {
 		return nil
