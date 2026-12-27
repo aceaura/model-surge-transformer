@@ -221,6 +221,7 @@ func (d *streamDecoder) mergeAddedArgs(pend *pendingCall, addedArgs string) stri
 }
 
 func (d *streamDecoder) newToolUseBlock(item wireRespItem, custom bool) ir.Block {
+	d.sawToolCall = true
 	tid := resolveToolCallID(item.CallID, item.ID)
 	if tid != item.CallID {
 		d.notes = append(d.notes, noteToolCallIDFallback)

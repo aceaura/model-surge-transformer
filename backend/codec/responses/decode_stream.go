@@ -42,6 +42,10 @@ type streamDecoder struct {
 	// 必须在流里记而不是只看收尾帧：收尾帧的 response 对象可能不带
 	// 完整 output（上游实现不一），那时只有中途的 part 帧见过拒答。
 	refused bool
+	// sawToolCall 记录流里实际开过工具块（function_call / custom_tool_call）。
+	// 与 refused 同理：有的上游 response.completed 不带完整 output，
+	// 但工具块已经下发给客户端，stop_reason 必须报 tool_use 而非 end_turn。
+	sawToolCall bool
 	// notes 记录改写说明，走响应侧诊断通道。
 	notes []string
 	// closed 是已闭合块的槽位键。part 级 done 帧可能在块闭合后才到
@@ -666,6 +670,11 @@ func (d *streamDecoder) complete(ev wireStreamEvent) []ir.Event {
 	// 那是上游更明确的表态（比如同时被截断）。
 	if d.refused && (d.stopReason == "" || d.stopReason == ir.StopEndTurn) {
 		d.stopReason = ir.StopContentFilter
+	}
+	// 拒答优先于工具调用（与 stopReasonFor 同口径），故工具兜底放在拒答之后，
+	// 且只覆盖空/end_turn：max_tokens、content_filter、incomplete 等更明确原因不动。
+	if d.sawToolCall && (d.stopReason == "" || d.stopReason == ir.StopEndTurn) {
+		d.stopReason = ir.StopToolUse
 	}
 	delta := ir.Event{Type: ir.EvMessageDelta, StopReason: d.stopReason, Usage: d.usage,
 		ServiceTier: d.serviceTier, CompletedAt: completedAt,
