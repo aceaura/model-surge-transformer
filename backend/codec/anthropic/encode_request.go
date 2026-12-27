@@ -252,6 +252,9 @@ func encodeBlocks(blocks []ir.Block) (json.RawMessage, error) {
 			return nil, err
 		}
 		if ok {
+			if b.Type == ir.BlockToolUse {
+				wb.Name = codec.CrossFamilyToolUseName(b.ToolUse)
+			}
 			out = append(out, wb)
 		}
 	}

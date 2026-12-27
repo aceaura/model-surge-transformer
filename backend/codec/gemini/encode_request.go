@@ -219,8 +219,8 @@ func newToolNameCursor(req *ir.Request) *toolNameCursor {
 	c := &toolNameCursor{byID: map[string][]string{}, pos: map[string]int{}}
 	for _, m := range req.Messages {
 		for _, b := range m.Content {
-			if b.Type == ir.BlockToolUse && b.ToolUse != nil && b.ToolUse.ID != "" && b.ToolUse.Name != "" {
-				c.byID[b.ToolUse.ID] = append(c.byID[b.ToolUse.ID], b.ToolUse.Name)
+			if b.Type == ir.BlockToolUse && b.ToolUse != nil && b.ToolUse.ID != "" && codec.CrossFamilyToolUseName(b.ToolUse) != "" {
+				c.byID[b.ToolUse.ID] = append(c.byID[b.ToolUse.ID], codec.CrossFamilyToolUseName(b.ToolUse))
 			}
 		}
 	}
@@ -346,7 +346,7 @@ func encodeMessage(m ir.Message, names *toolNameCursor, keepToolID bool) ([]wire
 			// 回指靠 name，但 id 是本协议的可选字段：上游原生的 id 带上，
 			// 能让它原样穿过一轮，省掉下一轮解码时的合成。
 			part := wirePart{FunctionCall: &wireFunctionCall{
-				Name: b.ToolUse.Name,
+				Name: codec.CrossFamilyToolUseName(b.ToolUse),
 				Args: args,
 				ID:   outboundToolID(b.ToolUse.ID, keepToolID),
 			}}

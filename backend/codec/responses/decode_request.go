@@ -874,17 +874,7 @@ func appendNamespaceTools(out *ir.Request, ns wireTool, taken map[string]bool) {
 }
 
 func qualifyNamespaceToolName(namespaceName, childName string) string {
-	childName = strings.TrimSpace(childName)
-	if childName == "" || namespaceName == "" || strings.HasPrefix(childName, "mcp__") {
-		return childName
-	}
-	if childName == namespaceName || strings.HasPrefix(childName, namespaceName+"__") {
-		return childName
-	}
-	if strings.HasSuffix(namespaceName, "__") {
-		return namespaceName + childName
-	}
-	return namespaceName + "__" + childName
+	return codec.QualifyNamespaceFunctionName(namespaceName, childName)
 }
 
 func decodeToolChoice(raw json.RawMessage, notes *[]string) (*ir.ToolChoice, error) {

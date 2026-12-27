@@ -247,7 +247,7 @@ func encodeMessage(m ir.Message) ([]wireMessage, error) {
 			calls = append(calls, wireToolCall{
 				ID:       b.ToolUse.ID,
 				Type:     "function",
-				Function: wireFunctionCall{Name: b.ToolUse.Name, Arguments: args},
+				Function: wireFunctionCall{Name: codec.CrossFamilyToolUseName(b.ToolUse), Arguments: args},
 			})
 		case ir.BlockThinking:
 			if b.Thinking != nil {
