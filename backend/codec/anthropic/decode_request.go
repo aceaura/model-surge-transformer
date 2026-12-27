@@ -1,6 +1,7 @@
 package anthropic
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 
@@ -361,6 +362,15 @@ func decodeBlock(b wireBlock, raw json.RawMessage) (ir.Block, bool, error) {
 		// 诊断报出。此前 wireBlock 未建模该键，逐字段重建的 image 块把它静默丢掉。
 		if b.Type == blockImage && b.Transformations != nil {
 			media.OversizedImage = b.Transformations.OversizedImage
+		}
+		if b.Type == blockDocument && b.Source.Type == "text" {
+			// PlainTextSourceParam.data 是原始 UTF-8 纯文本，不是 base64；IR Media.Data
+			// 约定一律存 base64。先转码再入槽，否则 Chat/Responses 编码器会把它原样
+			// 拼进 data:<mime>;base64,<...>，产出解不开的非 base64 字符串。
+			media.Data = base64.StdEncoding.EncodeToString([]byte(b.Source.Data))
+			if media.MediaType == "" {
+				media.MediaType = "text/plain"
+			}
 		}
 		if b.Type == blockDocument {
 			// document 块的两项配置（用途旁注 context 与引用开关 citations.enabled）
