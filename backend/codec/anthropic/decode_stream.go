@@ -163,7 +163,28 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		if block.ToolUse != nil {
 			d.sawToolUse = true
 		}
+		// content_block_start 偶尔自带非空初始 text / thinking（部分实现与代理
+		// 合并首帧）。IR 约定正文与思考只走增量事件：骨架必须清空这两个字段、
+		// 把初始内容补发为紧随 EvBlockStart 的增量帧。否则跨族编码器
+		// （chat/gemini/responses 只认增量、忽略开块骨架正文）会静默丢掉首段内容，
+		// 同族聚合器若同时读骨架与增量还会重复计数。
+		var initText, initThinking string
+		if block.Type == ir.BlockText && block.Opaque == nil && block.Text != "" {
+			initText = block.Text
+			block.Text = ""
+		}
+		if block.Type == ir.BlockThinking && block.Thinking != nil &&
+			!block.Thinking.Redacted && block.Thinking.Text != "" {
+			initThinking = block.Thinking.Text
+			block.Thinking.Text = ""
+		}
 		out := []ir.Event{{Type: ir.EvBlockStart, Index: ev.Index, Block: &block}}
+		if initText != "" {
+			out = append(out, ir.Event{Type: ir.EvTextDelta, Index: ev.Index, Text: initText})
+		}
+		if initThinking != "" {
+			out = append(out, ir.Event{Type: ir.EvThinkingDelta, Index: ev.Index, Text: initThinking})
+		}
 		// 有实现在开启帧就给出完整入参且不再发增量。IR 约定入参只走增量事件，
 		// 所以补发一帧：留在块里会被下游编码器按「开启帧入参必为空」丢掉。
 		if block.ToolUse != nil && block.ToolUse.Input != "" {
