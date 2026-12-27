@@ -21,6 +21,7 @@ type streamEncoder struct {
 	// 错误之后再发内容或 message_stop，客户端会把这轮当成功而存下残缺历史。
 	errored    bool
 	openBlocks map[int]bool
+	textBlocks map[int]bool
 	// indexMap 把上游块号映射为按 content_block_start 发出顺序分配的 0 基
 	// 稠密客户端块号；nextClientIndex 单调递增、关块后不回收复用旧号。
 	indexMap        map[int]int
@@ -247,7 +248,7 @@ func (e *streamEncoder) HeartbeatFrame() []byte {
 }
 
 func newStreamEncoder() *streamEncoder {
-	return &streamEncoder{openBlocks: map[int]bool{}, toolPending: map[int]bool{},
+	return &streamEncoder{openBlocks: map[int]bool{}, textBlocks: map[int]bool{}, toolPending: map[int]bool{},
 		toolArgs: map[int][]byte{}, text: map[int]string{}, indexMap: map[int]int{}}
 }
 
@@ -436,6 +437,9 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 				}
 			}
 		}
+		if block.Type == blockText {
+			e.textBlocks[ev.Index] = true
+		}
 		e.open(ev.Index)
 		// content_block 以原文槽位写出：不透明块的 wireBlock.Raw 要整块逐字带回，
 		// 普通块经 marshalStartBlock 补齐官方 required 的 text/thinking/signature 键。
@@ -475,17 +479,18 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 
 	case ir.EvCitation:
 		// 不走 encodeDelta 的自动开块：引用没有正文可发，为它单开一个块
-		// 会让客户端多出一个空文本块。块没开就直接丢——上游没给过这个
-		// index 的任何帧，凭空补开等于伪造块结构。
-		if !e.openBlocks[ev.Index] {
+		// 会让客户端多出一个空文本块。从未开启为文本块的 index 直接丢；
+		// 已闭合的文本块仍按 indexMap 寻址补发，由客户端按 index 归并。
+		ci, mapped := e.clientIndex(ev.Index)
+		if !mapped || !e.textBlocks[ev.Index] {
 			return nil, nil
 		}
 		// 逐条编帧：本协议的 citations_delta 一帧只带一条引用。
 		// 带 Raw 的原样转出，投影来的重建；cited_text 反推不出的条目
 		// 由 encodeCitations 整条丢弃，这里同步计数，Notes() 收尾报出。
+		// 文本块已闭合（如 thoughtSignature 提前关块）仍可补发同 index 的 delta。
 		e.droppedCitations += countUnresolvableCitations(e.text[ev.Index], ev.Citations)
 		var out [][]byte
-		ci, _ := e.clientIndex(ev.Index)
 		for _, raw := range encodeCitations(e.text[ev.Index], ev.Citations) {
 			frame, err := marshalFrame(evContentBlockDelta, contentBlockDeltaEvent{
 				Type:  evContentBlockDelta,
