@@ -352,7 +352,13 @@ func shapeToolSchema(t *ir.Tool, caps Capabilities, c *noteCollector) {
 		raw = filled
 	}
 
-	res, err := schemadialect.Normalize([]byte(raw), caps.SchemaDialect)
+	dialect := caps.SchemaDialect
+	if c.name == ProtocolGemini {
+		// 空 required:[] 等价于省略（零信息损失），放在 shapeTools 卫生层而非
+		// 声明的 SchemaDialect 字面量里，与 fillObjectType / 根组合展平同列。
+		dialect.DropEmptyRequired = true
+	}
+	res, err := schemadialect.Normalize([]byte(raw), dialect)
 	if err != nil {
 		c.replaceLoss("tool schema", "schema is not valid JSON, replaced with an empty object schema (tool parameter constraints lost)")
 		t.Schema = emptyObjectSchema

@@ -106,13 +106,19 @@ type Dialect struct {
 	CollapseUnionType bool
 	// OmitEmptyProperties 为真时顶层 properties 为空对象则整体省略。
 	OmitEmptyProperties bool
+	// DropEmptyRequired 为真时剔除所有对象节点上空数组形态的 required: []。
+	// JSON Schema 里空 required 与省略 required 完全等价（不要求任何键），
+	// 因此删除不丢任何约束、不报 DroppedKeys；而 Gemini 的 OpenAPI Schema
+	// 槽拒收显式空 required（Bifrost withoutEmptyRootRequired 同规）。
+	DropEmptyRequired bool
 }
 
 // Empty 判断本方言是否什么都不改。
 func (d Dialect) Empty() bool {
 	return len(d.Drop) == 0 && len(d.Allow) == 0 && !d.StringEnumOnly &&
 		!d.PinConst && !d.NormalizeAnyOfNullable && !d.EnsureArrayItems &&
-		!d.UppercaseType && !d.CollapseUnionType && !d.OmitEmptyProperties
+		!d.UppercaseType && !d.CollapseUnionType && !d.OmitEmptyProperties &&
+		!d.DropEmptyRequired
 }
 
 // Result 是一次归一化的结果。
@@ -257,6 +263,13 @@ func (s *state) walk(node any, depth int) any {
 		s.ensureArrayItems(obj)
 	}
 	s.normalizeEnum(obj)
+	if s.dialect.DropEmptyRequired {
+		if req, ok := obj["required"].([]any); ok && len(req) == 0 {
+			delete(obj, "required")
+			// 无损清理（空集等价于省略）：只标 changed 以回写新字节，不记 dropped。
+			s.changed = true
+		}
+	}
 
 	for _, k := range sortedKeys(obj) {
 		if opaqueKeys[k] || conditionalKeys[k] {
