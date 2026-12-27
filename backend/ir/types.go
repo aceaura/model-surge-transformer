@@ -127,6 +127,12 @@ type Block struct {
 	//（msg_…）：同族响应编码按它把同一条目的文本块编回同一 message 条目并原值
 	// 回写 id，而不是丢掉上游 item id 换成本地合成值。其余协议与请求路径不读。
 	MessageItemID string `json:"message_item_id,omitempty"`
+	// PromptCacheBreakpoint 是 OpenAI 两系（chat_completions / responses）内容 part
+	// 顶层原生 prompt_cache_breakpoint 对象的 JSON 原文（形如 {"mode":"explicit","ttl":"12h"}）。
+	// 刻意与 Anthropic CacheCtl 分开：Anthropic 断点跨族零泄漏是锁定契约，而本槽位
+	// 是 OpenAI 两系共有维度——同族往返与 Chat↔Responses 互转都原生回写，投给
+	// anthropic / gemini 由 DescribeLossy 报丢弃。string 值拷贝 Clone 安全。
+	PromptCacheBreakpoint string `json:"prompt_cache_breakpoint,omitempty"`
 }
 
 // Container 代码执行容器的标识与技能声明（仅 Anthropic 一族）。

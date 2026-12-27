@@ -328,7 +328,9 @@ func encodeMessage(m ir.Message) ([]wireMessage, error) {
 func encodeContent(blocks []ir.Block) (json.RawMessage, error) {
 	onlyText := true
 	for _, b := range blocks {
-		if b.Type != ir.BlockText {
+		// 带显式缓存断点的纯文本块必须保留 part 数组形态，折叠成裸字符串
+		// 会把断点一起折叠蒸发。
+		if b.Type != ir.BlockText || b.PromptCacheBreakpoint != "" {
 			onlyText = false
 			break
 		}
@@ -345,7 +347,7 @@ func encodeContent(blocks []ir.Block) (json.RawMessage, error) {
 	for _, b := range blocks {
 		switch b.Type {
 		case ir.BlockText:
-			parts = append(parts, wirePart{Type: partText, Text: b.Text})
+			parts = append(parts, wirePart{Type: partText, Text: b.Text, PromptCacheBreakpoint: promptCacheBreakpointRaw(b.PromptCacheBreakpoint)})
 		case ir.BlockImage, ir.BlockAudio, ir.BlockDocument, ir.BlockFile:
 			if b.Media == nil {
 				return nil, fmt.Errorf("%s block without payload", b.Type)
@@ -362,6 +364,7 @@ func encodeContent(blocks []ir.Block) (json.RawMessage, error) {
 			if !ok {
 				part = wirePart{Type: partText, Text: codec.DowngradeMedia(b).Text}
 			}
+			part.PromptCacheBreakpoint = promptCacheBreakpointRaw(b.PromptCacheBreakpoint)
 			parts = append(parts, part)
 		case ir.BlockOpaque:
 			// 不透明块：同族逐字回吐，跨族报错（理由见 ir.BlockOpaque）。

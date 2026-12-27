@@ -179,8 +179,14 @@ func encodeMessage(m ir.Message) ([]wireItem, error) {
 	for bi, b := range m.Content {
 		switch b.Type {
 		case ir.BlockText:
-			parts = append(parts, wirePart{Type: textPartType(m.Role), Text: b.Text,
-				Annotations: encodeAnnotations(b.Text, b.Citations)})
+			tp := textPartType(m.Role)
+			pt := wirePart{Type: tp, Text: b.Text,
+				Annotations: encodeAnnotations(b.Text, b.Citations)}
+			// output_text 官方参数没有 prompt_cache_breakpoint 槽位，只写 input_* part。
+			if tp != partOutputText {
+				pt.PromptCacheBreakpoint = promptCacheBreakpointRaw(b.PromptCacheBreakpoint)
+			}
+			parts = append(parts, pt)
 		case ir.BlockRefusal:
 			// 历史里的拒绝回本族专属槽位：并进 output_text 会让上游与
 			// 客户端都把拒绝当普通回答，「模型拒绝过」这一事实丢失。
@@ -196,12 +202,16 @@ func encodeMessage(m ir.Message) ([]wireItem, error) {
 				if !ok {
 					continue
 				}
+				part.PromptCacheBreakpoint = promptCacheBreakpointRaw(b.PromptCacheBreakpoint)
 				parts = append(parts, part)
 				continue
 			}
 			part, ok := encodeMediaPart(b)
 			if !ok {
 				part = wirePart{Type: textPartType(m.Role), Text: codec.DowngradeMedia(b).Text}
+			}
+			if part.Type != partOutputText {
+				part.PromptCacheBreakpoint = promptCacheBreakpointRaw(b.PromptCacheBreakpoint)
 			}
 			parts = append(parts, part)
 		case ir.BlockToolUse:

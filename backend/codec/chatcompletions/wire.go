@@ -177,10 +177,20 @@ type wirePart struct {
 	// InputAudio 的 format 是裸格式名（"wav"、"mp3"）而非完整 media type。
 	InputAudio *wireInputAudio `json:"input_audio,omitempty"`
 	File       *wireFile       `json:"file,omitempty"`
+	// PromptCacheBreakpoint 是官方内容 part 的显式缓存断点标记
+	// （{"mode":"explicit","ttl":"30m"|"12h"}），同族与 Responses 互投原样保留。
+	PromptCacheBreakpoint json.RawMessage `json:"prompt_cache_breakpoint,omitempty"`
 	// Raw 同族回写的不透明 part 原文（ir.BlockOpaque）。标 json:"-" 不参与逐字段
 	// 序列化：MarshalJSON 见到它就把整个 part 原样吐出去（与 anthropic wireBlock.Raw
 	// 同一手法）。逐字段重建会丢掉本协议没建模的 part 型/键。
 	Raw json.RawMessage `json:"-"`
+}
+
+func promptCacheBreakpointRaw(s string) json.RawMessage {
+	if s == "" {
+		return nil
+	}
+	return json.RawMessage(s)
 }
 
 // MarshalJSON 有原文的不透明 part 整块原样写出，其余按字段序列化。

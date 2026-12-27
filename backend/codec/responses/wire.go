@@ -386,6 +386,10 @@ type wirePart struct {
 	// 经注记报出，内容不建模。
 	LogProbs json.RawMessage `json:"logprobs,omitempty"`
 
+	// PromptCacheBreakpoint 是官方 input_text / input_image / input_file / input_audio
+	// part 的显式缓存断点标记；output_text 无此槽位，编码侧按 part.Type 门控。
+	PromptCacheBreakpoint json.RawMessage `json:"prompt_cache_breakpoint,omitempty"`
+
 	// Raw 是同族回吐的不透明 part 原文（ir.BlockOpaque 且 !Opaque.Item）。
 	// 标 json:"-" 不参与逐字段序列化，由 MarshalJSON 优先整块吐出：未知 part
 	// 型的键集本服务不认识，逐字段重建必丢键，只有原文能逐字保真。
@@ -727,4 +731,11 @@ var requiredIndexFields = map[string][]string{
 	evReasoningSummaryPartDone:  {"output_index", "summary_index"},
 	evReasoningTextDelta:        {"output_index", "content_index"},
 	evReasoningTextDone:         {"output_index", "content_index"},
+}
+
+func promptCacheBreakpointRaw(s string) json.RawMessage {
+	if s == "" {
+		return nil
+	}
+	return json.RawMessage(s)
 }

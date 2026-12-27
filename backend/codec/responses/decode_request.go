@@ -657,10 +657,15 @@ func decodePart(raw json.RawMessage) (ir.Block, int, error) {
 		}
 		return ir.Block{}, 0, fmt.Errorf("content part is not a valid object: %w", err)
 	}
+	pcb := ""
+	if p.Type != partOutputText && p.Type != partRefusal &&
+		len(p.PromptCacheBreakpoint) > 0 && string(p.PromptCacheBreakpoint) != "null" {
+		pcb = string(p.PromptCacheBreakpoint)
+	}
 	switch p.Type {
 	case partInputText, partOutputText, "":
 		cs, dropped := decodeAnnotations(p.Annotations)
-		return ir.Block{Type: ir.BlockText, Text: p.Text, Citations: cs}, dropped, nil
+		return ir.Block{Type: ir.BlockText, Text: p.Text, Citations: cs, PromptCacheBreakpoint: pcb}, dropped, nil
 	case partRefusal:
 		// 拒绝正文是可见内容而非元数据，且本族有专属槽位：解成独立的
 		// refusal 块，同族往返才能原样回到 refusal part。并进文本块会让
@@ -679,13 +684,13 @@ func decodePart(raw json.RawMessage) (ir.Block, int, error) {
 		if media.Detail == "" {
 			media.Detail = nested
 		}
-		return ir.Block{Type: ir.BlockImage, Media: media}, 0, nil
+		return ir.Block{Type: ir.BlockImage, Media: media, PromptCacheBreakpoint: pcb}, 0, nil
 	case partInputAudio:
 		if p.InputAudio != nil {
 			return ir.Block{Type: ir.BlockAudio, Media: &ir.Media{
 				MediaType: audioMediaType(p.InputAudio.Format),
 				Data:      p.InputAudio.Data,
-			}}, 0, nil
+			}, PromptCacheBreakpoint: pcb}, 0, nil
 		}
 		// 扁平 input_audio（官方 ResponseInputAudioURLParam / ResponseInputAudioFileParam）：
 		// audio_url（data URL 或链接）或顶层 file_id 二选一，format 可选。此前只认
@@ -703,7 +708,7 @@ func decodePart(raw json.RawMessage) (ir.Block, int, error) {
 		if media.Data == "" && media.URL == "" && media.FileID == "" {
 			return ir.Block{}, 0, fmt.Errorf("input_audio part needs a payload")
 		}
-		return ir.Block{Type: ir.BlockAudio, Media: media}, 0, nil
+		return ir.Block{Type: ir.BlockAudio, Media: media, PromptCacheBreakpoint: pcb}, 0, nil
 	case partInputFile:
 		media := &ir.Media{Name: p.Filename}
 		if p.FileData != "" {
@@ -726,7 +731,7 @@ func decodePart(raw json.RawMessage) (ir.Block, int, error) {
 			// 上游拿一个 id 去当链接抓。
 			media.FileID = p.FileID
 		}
-		return ir.Block{Type: codec.MediaKindFor(codec.SniffMediaType(media)), Media: media}, 0, nil
+		return ir.Block{Type: codec.MediaKindFor(codec.SniffMediaType(media)), Media: media, PromptCacheBreakpoint: pcb}, 0, nil
 	case partSummaryText:
 		return ir.Block{
 			Type:     ir.BlockThinking,

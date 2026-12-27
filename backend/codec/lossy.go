@@ -491,6 +491,9 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 
 func describeBlocksLossy(blocks []ir.Block, name string, caps Capabilities, note func(field, why string)) {
 	for _, b := range blocks {
+		if b.PromptCacheBreakpoint != "" && name != ProtocolChatCompletions && name != ProtocolResponses {
+			note("prompt_cache_breakpoint", "no explicit prompt cache breakpoint field on content parts")
+		}
 		if b.CacheCtl != "" && !caps.CacheControl {
 			note("cache_control", "no per-block cache markers")
 		}

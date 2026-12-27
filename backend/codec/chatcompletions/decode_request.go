@@ -440,16 +440,20 @@ func decodePart(raw json.RawMessage) (ir.Block, error) {
 		}
 		return ir.Block{}, fmt.Errorf("content part is not valid: %w", err)
 	}
+	pcb := ""
+	if len(p.PromptCacheBreakpoint) > 0 && string(p.PromptCacheBreakpoint) != "null" {
+		pcb = string(p.PromptCacheBreakpoint)
+	}
 	switch p.Type {
 	case partText, "":
-		return ir.Block{Type: ir.BlockText, Text: p.Text}, nil
+		return ir.Block{Type: ir.BlockText, Text: p.Text, PromptCacheBreakpoint: pcb}, nil
 	case partImageURL:
 		if p.ImageURL == nil {
 			return ir.Block{}, fmt.Errorf("image_url part needs a url")
 		}
 		media := decodeImageURL(p.ImageURL.URL)
 		media.Detail = p.ImageURL.Detail
-		return ir.Block{Type: ir.BlockImage, Media: media}, nil
+		return ir.Block{Type: ir.BlockImage, Media: media, PromptCacheBreakpoint: pcb}, nil
 	case partInputAudio:
 		if p.InputAudio == nil {
 			return ir.Block{}, fmt.Errorf("input_audio part needs a payload")
@@ -457,7 +461,7 @@ func decodePart(raw json.RawMessage) (ir.Block, error) {
 		return ir.Block{Type: ir.BlockAudio, Media: &ir.Media{
 			MediaType: audioMediaType(p.InputAudio.Format),
 			Data:      p.InputAudio.Data,
-		}}, nil
+		}, PromptCacheBreakpoint: pcb}, nil
 	case partFile:
 		if p.File == nil {
 			return ir.Block{}, fmt.Errorf("file part needs a payload")
@@ -483,7 +487,7 @@ func decodePart(raw json.RawMessage) (ir.Block, error) {
 			// 上游拿一个 id 去当链接抓。
 			media.FileID = p.File.FileID
 		}
-		return ir.Block{Type: codec.MediaKindFor(codec.SniffMediaType(media)), Media: media}, nil
+		return ir.Block{Type: codec.MediaKindFor(codec.SniffMediaType(media)), Media: media, PromptCacheBreakpoint: pcb}, nil
 	default:
 		// 未知 part 型原样留成不透明块，不降级成文本也不报错：降级会把别家载荷
 		// 拼进正文，而 OpenAI 两系的客户端确实会发来本仓没建模的 part 型。同族
