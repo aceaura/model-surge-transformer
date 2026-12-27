@@ -104,7 +104,7 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 
 	switch {
 	case req.Thinking.On():
-		r := &wireReasoning{Effort: req.Thinking.Effort, Summary: req.Thinking.Summary,
+		r := &wireReasoning{Effort: req.Thinking.Effort, Summary: codec.ResolveOpenAIReasoningSummary(req.Thinking.Summary),
 			Context: req.Thinking.Context, Mode: req.Thinking.Mode}
 		// 只有 token 预算没有档位时（来自 Anthropic 客户端）折成档位：
 		// 本协议无预算概念，不折等于把思考请求整个丢掉。
@@ -133,9 +133,11 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 		// 开关没表态、只给了子参数（如单一个 summary）：子参数照送，
 		// effort 一维不写——补档位是替客户端发明「要思考」的意图，
 		// 省略则上游按自己的默认走，两者都不是客户端说过的话。
-		if t := req.Thinking; t != nil &&
-			(t.Summary != "" || len(t.Context) > 0 || len(t.Mode) > 0) {
-			w.Reasoning = &wireReasoning{Summary: t.Summary, Context: t.Context, Mode: t.Mode}
+		if t := req.Thinking; t != nil {
+			s := codec.ResolveOpenAIReasoningSummary(t.Summary)
+			if s != "" || len(t.Context) > 0 || len(t.Mode) > 0 {
+				w.Reasoning = &wireReasoning{Summary: s, Context: t.Context, Mode: t.Mode}
+			}
 		}
 	}
 	if id := req.Metadata["user_id"]; id != "" {

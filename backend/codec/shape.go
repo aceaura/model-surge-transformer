@@ -59,6 +59,7 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 	}
 	if name == ProtocolResponses {
 		shapeOpenAIReasoningContext(req, c)
+		shapeOpenAIReasoningSummary(req, c)
 		shapeOpenAIUserFieldBound(req, c)
 	}
 	shapeParams(req, caps, c)
