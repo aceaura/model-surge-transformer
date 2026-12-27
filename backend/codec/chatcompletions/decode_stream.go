@@ -380,10 +380,15 @@ func (d *streamDecoder) decodeDelta(delta wireMessage) ([]ir.Event, error) {
 		out = append(out, ir.Event{Type: ir.EvThinkingDelta, Index: idx, Text: delta.ReasoningContent})
 	}
 	if delta.reasoningSignature != "" {
-		// 纯签名帧复用仍开着的 reasoning 槽位，使 signature_delta 落在该思考块闭块之前。
-		idx, opened := d.slot("reasoning", ir.BlockThinking)
-		out = append(out, opened...)
-		out = append(out, ir.Event{Type: ir.EvSigDelta, Index: idx, Text: delta.reasoningSignature, SignatureFrom: codec.ProtocolAnthropic})
+		// 纯签名帧只附着到仍开着的 reasoning 槽位，使 signature_delta 落在该思考块
+		// 闭块之前。reasoning 已闭块（例如正文或工具调用已开始后才收到迟到的
+		// reasoning_details 签名）时绝不能经 slot() 重开新 thinking 槽位：否则会把
+		// 一个 detached 签名变成正文/工具块之后的空思考块，Anthropic 重放拒空思考块。
+		if d.hasOpenSlot && d.openSlotKey == "reasoning" {
+			out = append(out, ir.Event{Type: ir.EvSigDelta, Index: d.openSlotIdx, Text: delta.reasoningSignature, SignatureFrom: codec.ProtocolAnthropic})
+		} else {
+			d.notes = append(d.notes, "dropped late reasoning signature detail after reasoning block closed")
+		}
 	}
 	if delta.reasoningAltDropped {
 		d.droppedReasoningAlt++
