@@ -257,6 +257,11 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		}
 		return nil, nil
 	}
+	// response.completed / failed 已发出终态（或错误），此后上游迟到帧一律封口忽略，
+	// 与 Anthropic 解码器 message_stop 后 d.stopped 守卫同契约。
+	if d.done {
+		return nil, nil
+	}
 
 	switch kind {
 	case evCreated, evInProgress:
