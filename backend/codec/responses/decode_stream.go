@@ -1280,10 +1280,33 @@ func streamError(ev wireStreamEvent, fallbackMsg string) *ir.Error {
 }
 
 func convertUsage(u wireUsage) ir.Usage {
-	out := ir.Usage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens}
+	// 规范键优先，缺失（零值）时才回退兼容别名与 total-input 差值（The-NeXT-AI
+	// normalizeOpenAIResponsesUsage / uni-api 同规则），官方 Responses 恒带规范键不触发。
+	input := u.InputTokens
+	if input == 0 && u.PromptTokens != 0 {
+		input = u.PromptTokens
+	}
+	output := u.OutputTokens
+	if output == 0 && u.CompletionTokens != 0 {
+		output = u.CompletionTokens
+	}
+	if output == 0 && u.TotalTokens > input {
+		output = u.TotalTokens - input
+	}
+	out := ir.Usage{InputTokens: input, OutputTokens: output}
 	if u.InputTokensDetails != nil {
 		out.CacheReadTokens = u.InputTokensDetails.CachedTokens
 		out.CacheWriteTokens = u.InputTokensDetails.CacheWriteTokens
+	}
+	if out.CacheReadTokens == 0 {
+		if u.CacheReadInputTokens != 0 {
+			out.CacheReadTokens = u.CacheReadInputTokens
+		} else if u.CacheReadTokens != 0 {
+			out.CacheReadTokens = u.CacheReadTokens
+		}
+	}
+	if out.CacheWriteTokens == 0 && u.CacheCreationTokens != 0 {
+		out.CacheWriteTokens = u.CacheCreationTokens
 	}
 	// 本协议的 output_tokens 已含推理，IR 同口径，故只记维度不做扣减。
 	if u.OutputTokensDetails != nil {

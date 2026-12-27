@@ -511,6 +511,13 @@ type wireUsage struct {
 	TotalTokens         int64              `json:"total_tokens,omitempty"`
 	InputTokensDetails  *wireInputDetails  `json:"input_tokens_details,omitempty"`
 	OutputTokensDetails *wireOutputDetails `json:"output_tokens_details,omitempty"`
+	// 非 OpenAI 官方兼容上游常用的别名键：入站解码在规范键为零时回退读取；
+	// 出站 renderUsage 不写这些键（零值 omitempty），线上字节不变。
+	PromptTokens         int64 `json:"prompt_tokens,omitempty"`
+	CompletionTokens     int64 `json:"completion_tokens,omitempty"`
+	CacheReadInputTokens int64 `json:"cache_read_input_tokens,omitempty"`
+	CacheReadTokens      int64 `json:"cache_read_tokens,omitempty"`
+	CacheCreationTokens  int64 `json:"cache_creation_tokens,omitempty"`
 }
 
 type wireInputDetails struct {
