@@ -1184,28 +1184,47 @@ func EncodeResponse(resp *ir.Response) ([]byte, error) {
 	}
 
 	var parts []wirePart
+	var curMsgID string
 	flush := func() error {
 		if len(parts) == 0 {
+			curMsgID = ""
 			return nil
 		}
 		content, err := json.Marshal(parts)
 		if err != nil {
 			return err
 		}
+		id := curMsgID
+		if id == "" {
+			id = synthLocalID("msg_", out.ID, len(out.Output))
+		}
 		out.Output = append(out.Output, wireRespItem{
-			Type: itemMessage, ID: synthLocalID("msg_", out.ID, len(out.Output)),
+			Type: itemMessage, ID: id,
 			Role: roleAssistant, Status: "completed", Content: content,
 		})
 		parts = nil
+		curMsgID = ""
 		return nil
 	}
 
 	for _, b := range resp.Content {
 		switch b.Type {
 		case ir.BlockText:
+			if len(parts) > 0 && b.MessageItemID != curMsgID {
+				if err := flush(); err != nil {
+					return nil, err
+				}
+			}
+			curMsgID = b.MessageItemID
 			parts = append(parts, wirePart{Type: partOutputText, Text: b.Text,
 				Annotations: encodeAnnotations(b.Text, b.Citations)})
 		case ir.BlockRefusal:
+			if len(parts) > 0 && b.MessageItemID != curMsgID {
+				if err := flush(); err != nil {
+					return nil, err
+				}
+			}
+			curMsgID = b.MessageItemID
 			// 拒绝正文回本族专属槽位：落进 output_text 会被客户端渲染成
 			// 普通回答，落进 default 则整个响应编码失败。
 			parts = append(parts, wirePart{Type: partRefusal, Refusal: b.Text})

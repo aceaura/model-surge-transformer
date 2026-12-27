@@ -123,6 +123,10 @@ type Block struct {
 	// type 与 ttl 是 cache_control 对象里两个独立键。丢了 ttl 会让 1h
 	// 断点静默降级成 5m——计费与命中率都变。
 	CacheTTL string `json:"cache_ttl,omitempty"`
+	// MessageItemID 是 Responses 非流式响应里所属 output message 条目的 item id
+	//（msg_…）：同族响应编码按它把同一条目的文本块编回同一 message 条目并原值
+	// 回写 id，而不是丢掉上游 item id 换成本地合成值。其余协议与请求路径不读。
+	MessageItemID string `json:"message_item_id,omitempty"`
 }
 
 // Container 代码执行容器的标识与技能声明（仅 Anthropic 一族）。

@@ -1162,6 +1162,11 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 				return nil, nil, ir.NewError(ir.ErrUpstream, 0, "",
 					fmt.Sprintf("undecodable output content: %v", err))
 			}
+			if item.ID != "" {
+				for bi := range blocks {
+					blocks[bi].MessageItemID = item.ID
+				}
+			}
 			nonURLCites += droppedNonURL
 			out.Content = append(out.Content, blocks...)
 		case itemFunctionCall:
