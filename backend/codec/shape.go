@@ -585,14 +585,27 @@ func shapeToolSchema(t *ir.Tool, caps Capabilities, c *noteCollector, forceAny b
 	if c.name == ProtocolChatCompletions || c.name == ProtocolResponses {
 		pr, perr := schemadialect.SanitizeOpenAIToolSchema([]byte(t.Schema))
 		if perr == nil {
+			isStrictTool := t.Strict != nil && *t.Strict
 			if pr.Changed {
 				t.Schema = string(pr.Out)
+				if isStrictTool {
+					// 删坏 patternProperties 键的补偿会把 additionalProperties:false 放宽成子 schema，
+					// 破坏 strict 契约（上游 strict 要求每个对象 additionalProperties 恒为布尔 false）。
+					// strict 工具在清洗后复检 StrictOpenAI 把对象重新闭合回 false。
+					if sr2, serr2 := schemadialect.StrictOpenAI([]byte(t.Schema)); serr2 == nil && sr2.Changed {
+						t.Schema = string(sr2.Out)
+					}
+				}
 			}
 			if pr.DroppedRegex > 0 {
 				c.drop("tool schema", "pattern or patternProperties regex rejected by OpenAI's Python re / strict grammar validator (lookaround, \\p{...} or JS named group) was removed")
 			}
 			if pr.WidenedAddProps {
-				c.replaceLoss("tool schema", "additionalProperties:false was relaxed to dropped patternProperties schemas so property names matching those rejected regexes stay allowed")
+				if isStrictTool {
+					c.replaceLoss("tool schema", "rejected patternProperties keys were removed without widening additionalProperties away from false so OpenAI strict tool schema remains closed")
+				} else {
+					c.replaceLoss("tool schema", "additionalProperties:false was relaxed to dropped patternProperties schemas so property names matching those rejected regexes stay allowed")
+				}
 			}
 			if pr.DroppedBoolExclusive {
 				c.drop("tool schema", "boolean exclusiveMinimum/exclusiveMaximum:true without a numeric bound cannot be expressed in numeric JSON Schema")
