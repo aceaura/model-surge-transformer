@@ -325,10 +325,12 @@ type wireToolChoiceObject struct {
 // wireResponse 同时解非流式响应与流式 chunk：前者填 Choices[].Message，
 // 后者填 Choices[].Delta，其余字段一致。
 type wireResponse struct {
-	ID      string       `json:"id"`
-	Object  string       `json:"object,omitempty"`
-	Created int64        `json:"created,omitempty"`
-	Model   string       `json:"model,omitempty"`
+	ID      string `json:"id"`
+	Object  string `json:"object,omitempty"`
+	Created int64  `json:"created,omitempty"`
+	// Model 官方 ChatCompletion / ChatCompletionChunk 必填键：上游未给模型名时
+	// 写空串也绝不能省略键（同 id 恒写口径），否则官方客户端模型校验报 missing。
+	Model   string       `json:"model"`
 	Choices []wireChoice `json:"choices"`
 	Usage   *wireUsage   `json:"usage,omitempty"`
 	// ServiceTier 是上游实际执行的档位，可能低于请求里点的那个。
