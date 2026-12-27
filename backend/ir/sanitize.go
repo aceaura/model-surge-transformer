@@ -160,13 +160,13 @@ func mergeAdjacentToolCallAssistants(r *Request) {
 
 // pairTools 治理工具调用与结果的配对关系。
 func pairTools(r *Request) []string {
+	notes := normalizeToolUseRoles(r)
 	mergeAdjacentToolCallAssistants(r)
 	uses, results, dups := indexTools(r)
 	if len(uses) == 0 && len(results) == 0 {
-		return nil
+		return notes
 	}
 
-	var notes []string
 	notes = append(notes, dups...)
 	notes = append(notes, demoteOrphans(r, uses)...)
 	// demoteOrphans 会把空 ToolUseID 等无处配对的结果降级成文本；results 必须
@@ -176,6 +176,70 @@ func pairTools(r *Request) []string {
 	notes = append(notes, dropUnanswered(r, results)...)
 	notes = append(notes, reorderResults(r)...)
 	return notes
+}
+
+// normalizeToolUseRoles 把落在非 assistant 消息里的 BlockToolUse 归位到 assistant 角色下。
+//
+// 工具声明只能由 assistant 发出（Anthropic 要求 tool_use 位于 assistant content，
+// Chat 的 tool_calls 只属于 assistant 消息），但客户端在 user/role 消息里塞入
+// tool_use 块时，pairTools 原先只按块类型索引与重排结果，从不纠正宣告方角色，
+// 结果把 tool_use 连同随后的 tool_result 一起留在 user 消息里发给上游换 400。
+func normalizeToolUseRoles(r *Request) []string {
+	isUse := func(b Block) bool { return b.Type == BlockToolUse }
+	moved := 0
+	var out []Message
+	for _, m := range r.Messages {
+		has := false
+		all := len(m.Content) > 0
+		for _, b := range m.Content {
+			if isUse(b) {
+				has = true
+			} else {
+				all = false
+			}
+		}
+		if m.Role == RoleAssistant || !has {
+			out = append(out, m)
+			continue
+		}
+		if all {
+			m.Role = RoleAssistant
+			m.AudioID = ""
+			out = append(out, m)
+			moved += len(m.Content)
+			continue
+		}
+		// 混合块消息按连续同类型段拆分：tool_use 段独立为 assistant 消息，
+		// 其余段保留原角色，块间相对顺序不变，后续 reorderResults 会把
+		// 对应 tool_result 放到紧邻 assistant 调用之后的 user 消息最前面。
+		for i := 0; i < len(m.Content); {
+			useSeg := isUse(m.Content[i])
+			j := i + 1
+			for j < len(m.Content) && isUse(m.Content[j]) == useSeg {
+				j++
+			}
+			seg := m
+			seg.Content = append([]Block(nil), m.Content[i:j]...)
+			if useSeg {
+				seg.Role = RoleAssistant
+				seg.AudioID = ""
+				moved += j - i
+			}
+			if i > 0 {
+				seg.ItemID = ""
+				if !useSeg {
+					seg.AudioID = ""
+				}
+			}
+			out = append(out, seg)
+			i = j
+		}
+	}
+	if moved == 0 {
+		return nil
+	}
+	r.Messages = out
+	return []string{fmt.Sprintf("reassigned %d tool_use block(s) from non-assistant messages to assistant role", moved)}
 }
 
 // indexTools 建立全局的调用与结果索引。
