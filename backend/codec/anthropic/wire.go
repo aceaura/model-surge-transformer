@@ -398,10 +398,12 @@ type wireCacheCreationUsage struct {
 // 完整 wireUsage 会把官方 schema 没有的键写进帧里。解码侧仍按 wireUsage 宽松读：
 // 官方 delta 帧的键是它的子集，多出来的 IR 维度保持零值。
 type wireMessageDeltaUsage struct {
-	InputTokens              int64                    `json:"input_tokens,omitempty"`
+	// 提示侧三键用指针 + omitempty：nil 表示上游 delta 未报（不合成 0），
+	// 非 nil 指针指向 0 表示上游显式报了 0，必须原样写出让客户端 SDK 覆盖。
+	InputTokens              *int64                   `json:"input_tokens,omitempty"`
 	OutputTokens             int64                    `json:"output_tokens"`
-	CacheReadInputTokens     int64                    `json:"cache_read_input_tokens,omitempty"`
-	CacheCreationInputTokens int64                    `json:"cache_creation_input_tokens,omitempty"`
+	CacheReadInputTokens     *int64                   `json:"cache_read_input_tokens,omitempty"`
+	CacheCreationInputTokens *int64                   `json:"cache_creation_input_tokens,omitempty"`
 	ServerToolUse            *wireServerToolUsage     `json:"server_tool_use,omitempty"`
 	OutputTokensDetails      *wireOutputTokensDetails `json:"output_tokens_details,omitempty"`
 	// Iterations 是上面「delta 帧不写完整 Usage 专属键」规矩的例外：官方

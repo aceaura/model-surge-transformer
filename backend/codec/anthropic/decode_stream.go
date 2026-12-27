@@ -25,6 +25,8 @@ type streamDecoder struct {
 	sentDelta       bool
 	stopReason      ir.StopReason
 	usage           *ir.Usage
+	terminalUsage   *ir.Usage
+	deltaPromptMask uint8
 	terminal        ir.TerminalInfo
 	// notes 记录改写说明，走响应侧诊断通道。
 	notes []string
@@ -150,6 +152,9 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 			out.AnthropicDiagnostics = normalizeDiagnostics(ev.Message.Diagnostics)
 			u := convertUsage(ev.Message.Usage)
 			out.Usage = &u
+			tu := u
+			d.terminalUsage = &tu
+			d.terminal.Usage = d.terminalUsage
 		}
 		return []ir.Event{out}, nil
 
@@ -298,12 +303,25 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 	case evMessageDelta:
 		if ev.Usage != nil {
 			u := convertUsage(*ev.Usage)
+			mask, hasOut := deltaPromptPresence(data)
 			if d.usage == nil {
 				d.usage = &u
 			} else {
 				ir.MergeUsage(d.usage, u)
 			}
-			d.terminal.Usage = d.usage
+			applyDeltaPromptOverwrite(d.usage, u, mask)
+			if d.terminalUsage == nil {
+				tu := u
+				d.terminalUsage = &tu
+			} else {
+				ir.MergeUsage(d.terminalUsage, u)
+				if hasOut {
+					d.terminalUsage.OutputTokens = u.OutputTokens
+				}
+			}
+			applyDeltaPromptOverwrite(d.terminalUsage, u, mask)
+			d.deltaPromptMask |= mask
+			d.terminal.Usage = d.terminalUsage
 		}
 		// 官方聚合器对 message_delta 的 stop_reason 是直接覆盖赋值：中段
 		// stop_reason:null 的进度帧会把已确认的 stop_reason 洗回 None。
@@ -321,6 +339,7 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		out.Container = decodeContainer(ev.Delta.Container)
 		out.StopDetails = decodeStopDetails(ev.Delta.StopDetails)
 		out.Usage = d.usage
+		out.DeltaPromptUsageMask = d.deltaPromptMask
 		d.sawBusinessStop = true
 		d.sawStopReason = true
 		d.sentDelta = true
@@ -344,7 +363,7 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 			d.stopReason = sr
 			d.sawStopReason = true
 			d.sentDelta = true
-			out = append(out, ir.Event{Type: ir.EvMessageDelta, StopReason: sr, Usage: d.usage})
+			out = append(out, ir.Event{Type: ir.EvMessageDelta, StopReason: sr, Usage: d.usage, DeltaPromptUsageMask: d.deltaPromptMask})
 			d.notes = append(d.notes,
 				"filled in stop_reason before message_stop: upstream omitted message_delta stop_reason; inferred "+string(sr))
 		}
@@ -355,7 +374,9 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 			d.terminal.State = ir.TerminalStateForStopReason(d.stopReason)
 		}
 		d.terminal.StopReason = d.stopReason
-		d.terminal.Usage = d.usage
+		if d.terminalUsage != nil {
+			d.terminal.Usage = d.terminalUsage
+		}
 		out = append(out, ir.Event{Type: ir.EvMessageStop})
 		return out, nil
 
@@ -380,10 +401,12 @@ func (d *streamDecoder) Finish() []ir.Event {
 	if d.sawBusinessStop {
 		d.terminal.State = ir.TerminalStateForStopReason(d.stopReason)
 		d.terminal.StopReason = d.stopReason
-		d.terminal.Usage = d.usage
+		if d.terminalUsage != nil {
+			d.terminal.Usage = d.terminalUsage
+		}
 		var out []ir.Event
 		if d.sawStopReason && !d.sentDelta {
-			out = append(out, ir.Event{Type: ir.EvMessageDelta, StopReason: d.stopReason, Usage: d.usage})
+			out = append(out, ir.Event{Type: ir.EvMessageDelta, StopReason: d.stopReason, Usage: d.usage, DeltaPromptUsageMask: d.deltaPromptMask})
 		}
 		out = append(out, ir.Event{Type: ir.EvMessageStop})
 		d.notes = append(d.notes,
@@ -417,10 +440,53 @@ func (d *streamDecoder) emitErrorOnce(e *ir.Error) []ir.Event {
 
 // TerminalInfo 实现 codec.StreamTerminalInfo 可选接口。
 func (d *streamDecoder) TerminalInfo() ir.TerminalInfo {
+	if d.terminal.Usage == nil && d.terminalUsage != nil {
+		d.terminal.Usage = d.terminalUsage
+	}
 	if d.terminal.Usage == nil && d.usage != nil {
 		d.terminal.Usage = d.usage
 	}
 	return d.terminal.Clone()
+}
+
+// deltaPromptPresence 读取 message_delta.usage 中非 null 的提示侧计数键与
+// output_tokens 是否出现，与官方 SDK「非 None 即覆盖」的判据一致。
+func deltaPromptPresence(data string) (mask uint8, hasOut bool) {
+	var top struct {
+		Usage map[string]json.RawMessage `json:"usage"`
+	}
+	if err := json.Unmarshal([]byte(data), &top); err != nil || top.Usage == nil {
+		return 0, false
+	}
+	present := func(k string) bool {
+		raw, ok := top.Usage[k]
+		return ok && string(raw) != "null"
+	}
+	if present("input_tokens") {
+		mask |= ir.PromptDeltaInputTokens
+	}
+	if present("cache_read_input_tokens") {
+		mask |= ir.PromptDeltaCacheRead
+	}
+	if present("cache_creation_input_tokens") {
+		mask |= ir.PromptDeltaCacheWrite
+	}
+	return mask, present("output_tokens")
+}
+
+func applyDeltaPromptOverwrite(dst *ir.Usage, src ir.Usage, mask uint8) {
+	if dst == nil {
+		return
+	}
+	if mask&ir.PromptDeltaInputTokens != 0 {
+		dst.InputTokens = src.InputTokens
+	}
+	if mask&ir.PromptDeltaCacheRead != 0 {
+		dst.CacheReadTokens = src.CacheReadTokens
+	}
+	if mask&ir.PromptDeltaCacheWrite != 0 {
+		dst.CacheWriteTokens = src.CacheWriteTokens
+	}
 }
 
 // DecodeResponse 解非流式响应。数据面对上游一律流式，

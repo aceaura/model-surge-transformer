@@ -33,6 +33,12 @@ const (
 	EvError EventType = "error"
 )
 
+const (
+	PromptDeltaInputTokens uint8 = 1 << iota
+	PromptDeltaCacheRead
+	PromptDeltaCacheWrite
+)
+
 type Event struct {
 	Type  EventType `json:"type"`
 	Index int       `json:"index,omitempty"`
@@ -75,8 +81,14 @@ type Event struct {
 	//（anthropic 的 message_delta.stop_details）。
 	StopDetails *StopDetails `json:"stop_details,omitempty"`
 	Usage       *Usage       `json:"usage,omitempty"`
-	MessageID   string       `json:"message_id,omitempty"`
-	Model       string       `json:"model,omitempty"`
+	// DeltaPromptUsageMask 标记上游 Anthropic message_delta.usage 里显式出现
+	//（非 null）的提示侧计数键（PromptDelta* 位掩码）。官方聚合器对出现的键直接
+	// 覆盖（含显式 0 与变小的缓存读计数），而普通 MergeUsage 忽略 0、缓存取 max；
+	// 出站编码器据此在 message_delta.usage 上补写显式 0，保持同族透传与官方
+	// SDK 聚合结果一致。仅 Anthropic 同族解码器填写，跨族 IR 事件保持 0。
+	DeltaPromptUsageMask uint8  `json:"-"`
+	MessageID            string `json:"message_id,omitempty"`
+	Model                string `json:"model,omitempty"`
 	// Created 是上游回显的创建时间（chat created / responses created_at，
 	// Unix 秒），只在 EvMessageStart 上有意义。零值=上游没给，出站才回退
 	// 本地钟——否则同族往返会把上游的真实创建时间换成代理本地钟，

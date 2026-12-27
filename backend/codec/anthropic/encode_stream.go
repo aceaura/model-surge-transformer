@@ -740,6 +740,20 @@ func (e *streamEncoder) messageDelta(ev ir.Event) ([]byte, error) {
 		ir.MergeUsage(&e.usage, *ev.Usage)
 		u = renderDeltaUsage(*ev.Usage)
 	}
+	// 上游 message_delta 显式上报了 0 的提示计数键补写指针 0（renderDeltaUsage
+	// 省略了零值）；未上报的键保持 nil，绝不由聚合值合成 0。
+	if ev.DeltaPromptUsageMask&ir.PromptDeltaInputTokens != 0 && u.InputTokens == nil {
+		zero := int64(0)
+		u.InputTokens = &zero
+	}
+	if ev.DeltaPromptUsageMask&ir.PromptDeltaCacheRead != 0 && u.CacheReadInputTokens == nil {
+		zero := int64(0)
+		u.CacheReadInputTokens = &zero
+	}
+	if ev.DeltaPromptUsageMask&ir.PromptDeltaCacheWrite != 0 && u.CacheCreationInputTokens == nil {
+		zero := int64(0)
+		u.CacheCreationInputTokens = &zero
+	}
 	out.Usage = &u
 	return marshalFrame(evMessageDelta, out)
 }
@@ -1096,10 +1110,19 @@ func renderUsage(u ir.Usage) wireUsage {
 // 非流式响应承担，delta 帧不丢可送达的信息。
 func renderDeltaUsage(u ir.Usage) wireMessageDeltaUsage {
 	out := wireMessageDeltaUsage{
-		InputTokens:              u.InputTokens,
-		OutputTokens:             u.OutputTokens,
-		CacheReadInputTokens:     u.CacheReadTokens,
-		CacheCreationInputTokens: u.CacheWriteTokens,
+		OutputTokens: u.OutputTokens,
+	}
+	if u.InputTokens != 0 {
+		v := u.InputTokens
+		out.InputTokens = &v
+	}
+	if u.CacheReadTokens != 0 {
+		v := u.CacheReadTokens
+		out.CacheReadInputTokens = &v
+	}
+	if u.CacheWriteTokens != 0 {
+		v := u.CacheWriteTokens
+		out.CacheCreationInputTokens = &v
 	}
 	if u.WebSearchRequests > 0 || u.WebFetchRequests > 0 {
 		out.ServerToolUse = &wireServerToolUsage{
