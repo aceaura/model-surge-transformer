@@ -39,8 +39,8 @@ type inboundStreamEncoder struct {
 	tools     map[int]*streamToolBuf
 	// thoughts 暂存各思考块的正文与签名，块收尾时合成一个
 	// {text, thought:true, thoughtSignature} part，避免把签名拆成孤立 part。
-	thoughts      map[int]*thoughtStreamBuf
-	thoughtOrder  []int
+	thoughts     map[int]*thoughtStreamBuf
+	thoughtOrder []int
 
 	sawText      bool
 	cites        []wireCitationSource
@@ -57,6 +57,7 @@ type inboundStreamEncoder struct {
 	droppedRedacted                int
 	droppedRefusals                int
 	badToolArgs                    int
+	customToolDowngraded           int
 	contentChannel                 int
 	toolCallerDropped              int
 	toolRespCallerDropped          int
@@ -76,10 +77,11 @@ type thoughtStreamBuf struct {
 }
 
 type streamToolBuf struct {
-	name string
-	id   string
-	sig  string
-	args strings.Builder
+	name   string
+	id     string
+	sig    string
+	args   strings.Builder
+	custom bool
 }
 
 func newInboundStreamEncoder() *inboundStreamEncoder {
@@ -171,6 +173,12 @@ func (e *inboundStreamEncoder) encodeEvent(ev ir.Event) ([][]byte, error) {
 			if ev.Block != nil && ev.Block.ToolUse != nil {
 				u := ev.Block.ToolUse
 				buf.name, buf.id = u.Name, u.ID
+				if u.Kind == ir.ToolCustom {
+					// Gemini functionCall.args is a JSON object (Struct): custom
+					// free-form input is wrapped as {"input":...} like non-stream ObjectInput.
+					buf.custom = true
+					e.customToolDowngraded++
+				}
 				a, r := codec.ToolProvenanceDropShape(u, Name)
 				if a {
 					e.toolCallerDropped++
@@ -364,8 +372,8 @@ func (e *inboundStreamEncoder) flushThoughtIdx(idx int) ([][]byte, error) {
 		return nil, nil
 	}
 	return e.frameParts([]wirePart{{
-		Text:            buf.text.String(),
-		Thought:         true,
+		Text:             buf.text.String(),
+		Thought:          true,
 		ThoughtSignature: buf.sig,
 	}})
 }
@@ -425,9 +433,14 @@ func (e *inboundStreamEncoder) flushTools(indices []int) ([][]byte, error) {
 			continue
 		}
 		delete(e.tools, idx)
-		raw := bytes.TrimSpace([]byte(buf.args.String()))
-		if len(raw) == 0 {
-			raw = []byte("{}")
+		var raw []byte
+		if buf.custom {
+			raw = ir.MarshalCustomInput(buf.args.String())
+		} else {
+			raw = bytes.TrimSpace([]byte(buf.args.String()))
+			if len(raw) == 0 {
+				raw = []byte("{}")
+			}
 		}
 		args, okNorm := ir.NormalizeToolInput(raw)
 		if !okNorm {
@@ -534,6 +547,9 @@ func (e *inboundStreamEncoder) Notes() []string {
 	}
 	if e.badToolArgs > 0 {
 		notes = append(notes, ir.RewrapNote(e.badToolArgs))
+	}
+	if e.customToolDowngraded > 0 {
+		notes = append(notes, codec.CustomToolDowngradeNote(e.customToolDowngraded))
 	}
 	if e.droppedContainer {
 		notes = append(notes, codec.ContainerDropNote())
