@@ -135,7 +135,7 @@ func encodeRequestWithOrphans(req *ir.Request) ([]byte, []string, error) {
 	cfg.Logprobs = lp.Logprobs
 	// Gemini seed 线宽是 int32：OpenAI 等来源的 64 位 seed 超界时夹紧而非发去 400。
 	cfg.Seed, _, _ = codec.ResolveGeminiSeed(req.Seed)
-	if !codec.GeminiRejectsPenaltyParams(req.Model) {
+	if !codec.GeminiRejectsPresenceFrequencyPenalty(req.Model) {
 		cfg.PresencePenalty = req.PresencePenalty
 		cfg.FrequencyPenalty = req.FrequencyPenalty
 	}

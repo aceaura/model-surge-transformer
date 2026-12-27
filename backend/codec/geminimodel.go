@@ -64,6 +64,21 @@ func GeminiJSONToolsConflict(req *ir.Request) bool {
 // 「Starting with gemini-3.7-flash, the request will fail with a 400 error」。
 // 未识别或非上述模型 fail-open 返回 false。
 func GeminiRejectsPenaltyParams(model string) bool {
+	// candidateCount 的 400 边界以 Firebase 文档点名的 3.7+/4.x/TTS 为准。
+	return geminiPenaltyGateModel(model, 7)
+}
+
+// GeminiRejectsPresenceFrequencyPenalty 判定目标 Gemini 模型是否会对
+// presencePenalty / frequencyPenalty 直接返回 HTTP 400。
+// Google Cloud content-generation-parameters 文档明确警告：“Custom values for
+// frequencyPenalty and presencePenalty aren't supported for Gemini 3.6 Flash and
+// later models and return an error if set.”（核对 2026-12-27），比 candidateCount
+// 的 3.7 边界低一代，故单独成谓词，避免把 candidateCount 误扩到 3.6。
+func GeminiRejectsPresenceFrequencyPenalty(model string) bool {
+	return geminiPenaltyGateModel(model, 6)
+}
+
+func geminiPenaltyGateModel(model string, minMinor int) bool {
 	if IsGemini4PlusModel(model) {
 		return true
 	}
@@ -83,7 +98,7 @@ func GeminiRejectsPenaltyParams(model string) bool {
 			i++
 		}
 		if i > 0 {
-			if minor, err := strconv.Atoi(rest[:i]); err == nil && minor >= 7 {
+			if minor, err := strconv.Atoi(rest[:i]); err == nil && minor >= minMinor {
 				return true
 			}
 		}
