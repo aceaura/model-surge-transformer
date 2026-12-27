@@ -37,6 +37,7 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 	if name == ProtocolAnthropic {
 		shapeAnthropicStrictSchemas(req, c)
 		shapeAnthropicThinkingModelCaps(req, caps, c)
+		shapeAnthropicThinkingReplay(req, c)
 		shapeAnthropicAdaptiveSampling(req, c)
 		shapeUnsupportedForcedToolChoice(req, c)
 		shapeAnthropicToolResultCache(req, c)
