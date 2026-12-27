@@ -962,7 +962,27 @@ func EncodeResponse(resp *ir.Response) ([]byte, error) {
 		w.StopReason = "end_turn"
 	}
 	blocks := make([]wireBlock, 0, len(resp.Content))
+	toolSeq := 0
 	for _, b := range resp.Content {
+		// 非流式响应侧兜底：上游（如 responses function_call 省略/置空 name）
+		// 投影出的 tool_use 可能缺 name/id，而 Anthropic tool_use 两者皆必填，
+		// wireBlock 的 omitempty 会把空值吞掉。只改本地浅拷贝，不动共享 encodeBlock
+		// 的请求与流式路径；与同族 DecodeResponseLossy 的 unknown_tool 补名纪律一致。
+		if b.Type == ir.BlockToolUse && b.ToolUse != nil {
+			toolSeq++
+			if b.ToolUse.Name == "" || b.ToolUse.ID == "" {
+				bc := b
+				tu := *b.ToolUse
+				if tu.Name == "" {
+					tu.Name = "unknown_tool"
+				}
+				if tu.ID == "" {
+					tu.ID = codec.SynthToolID(w.ID, tu.Name, toolSeq)
+				}
+				bc.ToolUse = &tu
+				b = bc
+			}
+		}
 		wb, ok, err := encodeBlock(b)
 		if err != nil {
 			return nil, err
