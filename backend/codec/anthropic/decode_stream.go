@@ -43,9 +43,12 @@ type streamDecoder struct {
 	// 非规范代理会在 content_block_stop 后复用 index（每块都发 index:0），
 	// 直接透传 ev.Index 会让后一块覆盖前一块。nextIR 单调递增保证同一线索
 	// 索引先后承载多个块时 IR 索引互不冲突；正常递增流映射后索引不变。
-	wireToIR  map[int]int
-	nextIR    int
+	wireToIR   map[int]int
+	nextIR     int
 	closedWire map[int]bool
+	// msgID / toolSeq 用于流式 tool_use 缺 id 时合成可配对且不冲突的工具 ID。
+	msgID   string
+	toolSeq int
 }
 
 func newStreamDecoder() *streamDecoder { return &streamDecoder{} }
@@ -135,6 +138,7 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 	case evMessageStart:
 		out := ir.Event{Type: ir.EvMessageStart}
 		if ev.Message != nil {
+			d.msgID = ev.Message.ID
 			out.MessageID = ev.Message.ID
 			out.Model = ev.Message.Model
 			// 上游回显的实际执行档位原值进 IR，跨族映射在出站编码做。
@@ -178,6 +182,16 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		}
 		if block.ToolUse != nil {
 			d.sawToolUse = true
+			// 非规范上游可能漏发 tool_use 的 name/id：响应解码侧补兜底名与合成 ID，
+			// 避免同族吐出空 id/name 导致官方 SDK 校验失败或 tool_result 配对冲突。
+			// 不动请求共用的 decodeRawBlock；此处仅改响应流副本的字段值。
+			if block.ToolUse.Name == "" {
+				block.ToolUse.Name = "unknown_tool"
+			}
+			if block.ToolUse.ID == "" {
+				d.toolSeq++
+				block.ToolUse.ID = codec.SynthToolID(d.msgID, block.ToolUse.Name, d.toolSeq)
+			}
 		}
 		// content_block_start 偶尔自带非空初始 text / thinking（部分实现与代理
 		// 合并首帧）。IR 约定正文与思考只走增量事件：骨架必须清空这两个字段、
@@ -477,6 +491,14 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 				out.StopReason = ir.StopToolUse
 				break
 			}
+		}
+	}
+	// 补名放在停因升格之后：升格判据只看上游原本给出非空 name 的块，
+	// 避免把 name:"" 配 end_turn 的上游异常组合改写成 tool_use 停因。
+	for i := range out.Content {
+		b := &out.Content[i]
+		if b.Type == ir.BlockToolUse && b.ToolUse != nil && b.ToolUse.Name == "" {
+			b.ToolUse.Name = "unknown_tool"
 		}
 	}
 	var notes []string
