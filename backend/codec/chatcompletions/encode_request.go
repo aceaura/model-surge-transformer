@@ -142,7 +142,7 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 	// 落 user 字段（顶层字段是滥用追踪的官方槽位）。
 	w.Metadata = req.ClientMetadata
 	if id := req.Metadata["user_id"]; id != "" {
-		w.User = id
+		w.User = codec.SanitizeOpenAIUserField(id)
 	}
 	return json.Marshal(w)
 }

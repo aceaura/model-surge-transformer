@@ -139,7 +139,7 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 		}
 	}
 	if id := req.Metadata["user_id"]; id != "" {
-		w.User = id
+		w.User = codec.SanitizeOpenAIUserField(id)
 	}
 	return json.Marshal(w)
 }
