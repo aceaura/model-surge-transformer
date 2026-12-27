@@ -36,9 +36,12 @@ type streamDecoder struct {
 	// 原 part，相邻第二个带签名/新文本的 thought part 必须另起块，不能把两个
 	// thoughtSignature 密文拼进同一个 BlockThinking（回放上游报 400 签名损坏）。
 	curThoughtSigSeen bool
-	seenCallIDs       map[string]struct{}
-	messageID         string
-	callCounter       int
+	// seenCallIDs 存已下发经典调用的规范签名（id+name+规范化args），
+	// 仅跨帧同签名重复视为累计快照重发；同帧并行或异参同名复用 id 不能丢。
+	seenCallIDs map[string]struct{}
+	usedToolIDs map[string]struct{}
+	messageID   string
+	callCounter int
 	// partialStack 保存当前尚未闭合的 progressive functionCall 槽位（按顺序块
 	// 模型通常 0 或 1 个；新开有名 progressive 块前先收口旧槽位避免块交错）。
 	partialStack []*partialToolSlot
@@ -414,6 +417,7 @@ func (d *streamDecoder) start(frame wireResponse) []ir.Event {
 
 func (d *streamDecoder) decodeParts(parts []wirePart) ([]ir.Event, error) {
 	var out []ir.Event
+	frameSigs := map[string]struct{}{}
 	for _, p := range parts {
 		if p.FunctionCall == nil && len(d.partialStack) > 0 {
 			out = append(out, d.closeAllPartialTools()...)
@@ -423,7 +427,7 @@ func (d *streamDecoder) decodeParts(parts []wirePart) ([]ir.Event, error) {
 			// 经典整参函数调用一次发齐开/参/闭三事件；Vertex/Gemini progressive
 			// 分片（partialArgs / willContinue）则按 jsonPath 增量组装到单个块里，
 			// 无名空壳只负责收口、绝不生成幽灵工具。
-			out = append(out, d.handleStreamFunctionCall(p)...)
+			out = append(out, d.handleStreamFunctionCall(p, frameSigs)...)
 
 		case p.Thought:
 			// 进入新的思考段会关闭当前正文块，后续正文属于独立新段，
@@ -851,7 +855,7 @@ func (d *streamDecoder) emitCall(call *wireFunctionCall, signature string) ([]ir
 //
 // 组装本身不报损（正常能力转换）；只有无处安放的孤儿 partialArgs 续片丢弃时
 // 才记 dropped 有损说明，且绝不给孤儿续片伪造 {} 块。
-func (d *streamDecoder) handleStreamFunctionCall(p wirePart) []ir.Event {
+func (d *streamDecoder) handleStreamFunctionCall(p wirePart, frameSigs map[string]struct{}) []ir.Event {
 	call := p.FunctionCall
 	willContinue := call.WillContinue != nil && *call.WillContinue
 	hasPartial := call.PartialArgs != nil
@@ -920,15 +924,21 @@ func (d *streamDecoder) handleStreamFunctionCall(p wirePart) []ir.Event {
 
 	default:
 		// Gemini alt=sse 累计 parts 快照或代理重发会跨帧重复携带同一非空 functionCall.id。
-		// 同一响应流内按非空 id 去重（空 id 视为无 id 绝不合并，保护并行无 id 调用）。
+		// 跨帧同 (id,name,args) 重发才是快照重发；同帧内两个 part 是并行调用、名字或入参
+		// 不同的同 id 调用也是不同调用，一律保留并由 callID 分配不冲突的工具 id（对齐 Bifrost
+		// streamCallID / callIDTaken：不丢调用，只为冲突分配新 id）。
 		if call.ID != "" {
 			if d.seenCallIDs == nil {
 				d.seenCallIDs = map[string]struct{}{}
 			}
-			if _, seen := d.seenCallIDs[call.ID]; seen {
+			sig := canonicalGeminiCallSig(call)
+			_, crossSeen := d.seenCallIDs[sig]
+			_, inFrame := frameSigs[sig]
+			if crossSeen && !inFrame {
 				return nil
 			}
-			d.seenCallIDs[call.ID] = struct{}{}
+			d.seenCallIDs[sig] = struct{}{}
+			frameSigs[sig] = struct{}{}
 		}
 		// 经典完整调用若跟在尚未收尾的渐进调用后，先把渐进块闭合再发完整块。
 		out := d.closeAllPartialTools()
@@ -964,11 +974,55 @@ func (d *streamDecoder) closeAllPartialTools() []ir.Event {
 // 才能把结果回指到调用。合成的 id 会随响应发给客户端，客户端下一轮带回来，
 // 编码请求时再由 id→name 表翻回名字。
 func (d *streamDecoder) callID(call *wireFunctionCall) string {
-	if call.ID != "" {
-		return call.ID
+	if d.usedToolIDs == nil {
+		d.usedToolIDs = map[string]struct{}{}
 	}
-	d.callCounter++
-	return codec.SynthToolID(d.messageID, call.Name, d.callCounter)
+	if call.ID != "" {
+		id := uniqueGeminiToolID(call.ID, d.usedToolIDs)
+		d.usedToolIDs[id] = struct{}{}
+		return id
+	}
+	for {
+		d.callCounter++
+		id := codec.SynthToolID(d.messageID, call.Name, d.callCounter)
+		if _, taken := d.usedToolIDs[id]; !taken {
+			d.usedToolIDs[id] = struct{}{}
+			return id
+		}
+	}
+}
+
+func canonicalGeminiCallSig(call *wireFunctionCall) string {
+	args := strings.TrimSpace(string(call.Args))
+	if args == "null" {
+		args = ""
+	}
+	if args != "" {
+		var v any
+		if err := json.Unmarshal([]byte(args), &v); err == nil {
+			if b, err := json.Marshal(v); err == nil {
+				args = string(b)
+			}
+		}
+	}
+	return call.ID + "\x00" + call.Name + "\x00" + args
+}
+
+// uniqueGeminiToolID 保留首次出现的上游 id；同 id 的不同调用追加 _2/_3 后缀避开冲突。
+func uniqueGeminiToolID(base string, used map[string]struct{}) string {
+	if _, taken := used[base]; !taken {
+		return base
+	}
+	prefix := base
+	if len(prefix) > 56 {
+		prefix = prefix[:56]
+	}
+	for n := 2; ; n++ {
+		id := fmt.Sprintf("%s_%d", prefix, n)
+		if _, taken := used[id]; !taken {
+			return id
+		}
+	}
 }
 
 // Finish 补终止事件。Gemini 无独立 message_stop，但必须以非空 finishReason
@@ -1099,6 +1153,7 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	}
 
 	var calls int
+	usedCallIDs := map[string]struct{}{}
 	var malformedReason, malformedFinishMsg string
 	var droppedCitations int
 	var logprobs int
@@ -1150,8 +1205,17 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 				calls++
 				id := p.FunctionCall.ID
 				if id == "" {
-					id = codec.SynthToolID(w.ResponseID, p.FunctionCall.Name, calls)
+					for n := calls; ; n++ {
+						cand := codec.SynthToolID(w.ResponseID, p.FunctionCall.Name, n)
+						if _, taken := usedCallIDs[cand]; !taken {
+							id = cand
+							break
+						}
+					}
+				} else {
+					id = uniqueGeminiToolID(id, usedCallIDs)
 				}
+				usedCallIDs[id] = struct{}{}
 				rawArgs := string(p.FunctionCall.Args)
 				if rawArgs == "null" {
 					rawArgs = ""
