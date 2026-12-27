@@ -50,7 +50,7 @@ type streamDecoder struct {
 	notes []string
 	// closed 是已闭合块的槽位键。part 级 done 帧可能在块闭合后才到
 	// （迟到的终态帧），那时回补会把内容追加到已定稿的条目上。
-	closed map[string]struct{}
+	closed       map[string]struct{}
 	closedItemID map[int]string
 	// itemDoneSeen 记录已处理过 response.output_item.done 的 output_index：
 	// response.completed.output 快照只回补从未收到过 item.done 的条目，
@@ -716,6 +716,19 @@ func (d *streamDecoder) complete(ev wireStreamEvent) []ir.Event {
 		// response.metadata 回显客户端关联键值，同族往返要带回。
 		if len(ev.Response.Metadata) > 0 {
 			metadata = ev.Response.Metadata
+		}
+	}
+	// 事件名 response.incomplete 本身已声明回合未完成：部分兼容网关内嵌 response 漏写
+	// status/incomplete_details（或误带 status:"completed"），只看内嵌字段会跌回 end_turn
+	// 甚至 tool_use，连 Responses 同族客户端都收到伪造的 response.completed（LiteLLM 同样
+	// 直接按 event_type=="response.incomplete" 判 length）。对齐非流与 status:"incomplete"
+	// 无 reason 的既定口径（StopMaxTokens）；保留流中拒答优先级，已明确的 content_filter/
+	// StopMaxMessages/StopSteered/StopIncomplete 等不动。
+	if ev.Type == evIncomplete {
+		if d.refused && (d.stopReason == "" || d.stopReason == ir.StopEndTurn) {
+			d.stopReason = ir.StopContentFilter
+		} else if d.stopReason == "" || d.stopReason == ir.StopEndTurn || d.stopReason == ir.StopToolUse {
+			d.stopReason = ir.StopMaxTokens
 		}
 	}
 	// 流里见过拒答就改判，除非收尾帧已经给出一个非正常结束的原因——
