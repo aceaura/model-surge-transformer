@@ -390,8 +390,53 @@ type wireMessageDeltaUsage struct {
 // 相同，usage 换成官方的 delta 专用形状。
 type messageDeltaEvent struct {
 	Type  string                 `json:"type"`
-	Delta *streamDelta           `json:"delta,omitempty"`
-	Usage *wireMessageDeltaUsage `json:"usage,omitempty"`
+	Delta *streamDelta           `json:"delta"`
+	Usage *wireMessageDeltaUsage `json:"usage"`
+}
+
+// 以下 out* 结构是出站流式帧的编码专用形状：官方 model_fields 中 required 的
+// index/text/partial_json/thinking/signature 一律不带 omitempty，保证 index=0、
+// 空字符串增量等合法零值不被删键（解码侧继续用宽松的 streamEvent/streamDelta）。
+type contentBlockStartEvent struct {
+	Type         string          `json:"type"`
+	Index        int             `json:"index"`
+	ContentBlock json.RawMessage `json:"content_block"`
+}
+
+type contentBlockDeltaEvent struct {
+	Type  string `json:"type"`
+	Index int    `json:"index"`
+	Delta any    `json:"delta"`
+}
+
+type contentBlockStopEvent struct {
+	Type  string `json:"type"`
+	Index int    `json:"index"`
+}
+
+type outTextDelta struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+type outInputJSONDelta struct {
+	Type        string `json:"type"`
+	PartialJSON string `json:"partial_json"`
+}
+
+type outThinkingDelta struct {
+	Type     string `json:"type"`
+	Thinking string `json:"thinking"`
+}
+
+type outSignatureDelta struct {
+	Type      string `json:"type"`
+	Signature string `json:"signature"`
+}
+
+type outCitationsDelta struct {
+	Type     string          `json:"type"`
+	Citation json.RawMessage `json:"citation"`
 }
 
 // SSE 事件名。

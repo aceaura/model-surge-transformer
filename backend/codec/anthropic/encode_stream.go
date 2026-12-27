@@ -2,6 +2,7 @@ package anthropic
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/aceaura/model-surge-transformer/backend/codec"
 	"github.com/aceaura/model-surge-transformer/backend/ir"
@@ -19,6 +20,10 @@ type streamEncoder struct {
 	// 错误之后再发内容或 message_stop，客户端会把这轮当成功而存下残缺历史。
 	errored    bool
 	openBlocks map[int]bool
+	// indexMap 把上游块号映射为按 content_block_start 发出顺序分配的 0 基
+	// 稠密客户端块号；nextClientIndex 单调递增、关块后不回收复用旧号。
+	indexMap        map[int]int
+	nextClientIndex int
 	// toolPending 记录已开启但还没见过任何 input 增量的 tool_use 块。
 	// 客户端（含官方 SDK）只从 input_json_delta 拼参数，一个 delta 都不发
 	// 等于参数是空串——拼出来不是合法 JSON，关块时要补一个 "{}"。
@@ -228,7 +233,78 @@ func (e *streamEncoder) HeartbeatFrame() []byte {
 
 func newStreamEncoder() *streamEncoder {
 	return &streamEncoder{openBlocks: map[int]bool{}, toolPending: map[int]bool{},
-		toolArgs: map[int][]byte{}, text: map[int]string{}}
+		toolArgs: map[int][]byte{}, text: map[int]string{}, indexMap: map[int]int{}}
+}
+
+// clientIndex 返回上游块号映射后的 0 基稠密客户端块号。官方 SDK 在
+// content_block_start 时按到达顺序 append 到 content，再按 event.index 索引该切片，
+// 故对外发出的块号必须与开块到达序严格一致（0,1,2,...），跳过或跳跃都不能留洞。
+func (e *streamEncoder) clientIndex(upstream int) (int, bool) {
+	idx, ok := e.indexMap[upstream]
+	return idx, ok
+}
+
+func (e *streamEncoder) assignClientIndex(upstream int) int {
+	if idx, ok := e.indexMap[upstream]; ok {
+		return idx
+	}
+	idx := e.nextClientIndex
+	e.nextClientIndex++
+	e.indexMap[upstream] = idx
+	return idx
+}
+
+// marshalStartBlock 序列化 content_block_start 的 content_block：补齐官方
+// TextBlock/ThinkingBlock/ToolUseBlock 的 required 键（空 text、空 thinking、
+// 空 signature 与空 input），避免客户端在首个 delta 上做 None += str 崩溃。
+// 只在键确实缺失时向末尾追加片段，不经过 map 重编码，保留原有字段顺序与字节形状；
+// 同族不透明原文块（block.Raw 非空）原样透传不改动。
+func marshalStartBlock(block wireBlock) (json.RawMessage, error) {
+	raw, err := json.Marshal(block)
+	if err != nil || len(block.Raw) > 0 || len(raw) < 2 || raw[0] != '{' {
+		return raw, err
+	}
+	var present map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &present); err != nil {
+		return nil, err
+	}
+	var add []string
+	switch block.Type {
+	case blockText:
+		if _, ok := present["text"]; !ok {
+			add = append(add, `"text":""`)
+		}
+	case blockThinking:
+		if _, ok := present["thinking"]; !ok {
+			add = append(add, `"thinking":""`)
+		}
+		if _, ok := present["signature"]; !ok {
+			add = append(add, `"signature":""`)
+		}
+	case blockToolUse, blockServerToolUse:
+		if _, ok := present["id"]; !ok {
+			add = append(add, `"id":""`)
+		}
+		if _, ok := present["name"]; !ok {
+			add = append(add, `"name":""`)
+		}
+		if _, ok := present["input"]; !ok {
+			add = append(add, `"input":{}`)
+		}
+	}
+	if len(add) == 0 {
+		return raw, nil
+	}
+	sep := ""
+	if len(present) > 0 {
+		sep = ","
+	}
+	out := make([]byte, 0, len(raw)+len(sep)+len(strings.Join(add, ",")))
+	out = append(out, raw[:len(raw)-1]...)
+	out = append(out, sep...)
+	out = append(out, strings.Join(add, ",")...)
+	out = append(out, '}')
+	return out, nil
 }
 
 func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
@@ -318,11 +394,12 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 			if !ok {
 				// 空壳跳过（见 encode_request.go 的 BlockThinking 分支）服务的是
 				// 请求/响应体完整性；流式开块是它的唯一例外：thinking 块的起始
-				// 快照必然正文为空、签名未到（增量随后才来），照跳会让后续
-				// thinking_delta 无块可落。官方起始帧本就是空壳形状
-				// {"type":"thinking"}，这里按原样开块。
-				if ev.Block.Type == ir.BlockThinking && ev.Block.Thinking != nil &&
-					!ev.Block.Thinking.Redacted {
+				// 快照必然正文为空、签名未到（增量随后才来），跨族骨架甚至可能
+				// 不带 Thinking 子结构（如 chat 解码器产出的骨架），照跳会让后续
+				// thinking_delta 无块可落。起始帧经 marshalStartBlock 写全
+				// thinking/signature 空串 required 键。
+				if ev.Block.Type == ir.BlockThinking &&
+					(ev.Block.Thinking == nil || !ev.Block.Thinking.Redacted) {
 					block = wireBlock{Type: blockThinking}
 				} else {
 					return out, nil
@@ -343,15 +420,13 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 		}
 		e.open(ev.Index)
 		// content_block 以原文槽位写出：不透明块的 wireBlock.Raw 要整块逐字带回，
-		// 先 marshal 成 BlockRaw 再进帧。streamEvent 的 content_block 槽位解码侧
-		// 也用它收原文（编解码共用一个 RawMessage 字段，见 wire.go），普通块经
-		// wireBlock.MarshalJSON 仍按字段序列化，产物与改动前一致。
-		rawBlock, err := json.Marshal(block)
+		// 普通块经 marshalStartBlock 补齐官方 required 的 text/thinking/signature 键。
+		rawBlock, err := marshalStartBlock(block)
 		if err != nil {
 			return nil, err
 		}
-		frame, err := marshalFrame(evContentBlockStart, streamEvent{
-			Type: evContentBlockStart, Index: ev.Index, BlockRaw: rawBlock,
+		frame, err := marshalFrame(evContentBlockStart, contentBlockStartEvent{
+			Type: evContentBlockStart, Index: e.assignClientIndex(ev.Index), ContentBlock: rawBlock,
 		})
 		if err != nil {
 			return nil, err
@@ -392,11 +467,12 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 		// 由 encodeCitations 整条丢弃，这里同步计数，Notes() 收尾报出。
 		e.droppedCitations += countUnresolvableCitations(e.text[ev.Index], ev.Citations)
 		var out [][]byte
+		ci, _ := e.clientIndex(ev.Index)
 		for _, raw := range encodeCitations(e.text[ev.Index], ev.Citations) {
-			frame, err := marshalFrame(evContentBlockDelta, streamEvent{
+			frame, err := marshalFrame(evContentBlockDelta, contentBlockDeltaEvent{
 				Type:  evContentBlockDelta,
-				Index: ev.Index,
-				Delta: &streamDelta{Type: deltaCitations, Citation: raw},
+				Index: ci,
+				Delta: outCitationsDelta{Type: deltaCitations, Citation: raw},
 			})
 			if err != nil {
 				return nil, err
@@ -569,8 +645,26 @@ func (e *streamEncoder) encodeDelta(ev ir.Event, delta *streamDelta) ([][]byte, 
 		}
 		out = append(out, opened...)
 	}
-	frame, err := marshalFrame(evContentBlockDelta, streamEvent{
-		Type: evContentBlockDelta, Index: ev.Index, Delta: delta,
+	ci, mapped := e.clientIndex(ev.Index)
+	if !mapped {
+		// 自动开块因空壳等原因被跳过时，不能发指向不存在客户端块的 delta。
+		return out, nil
+	}
+	var payload any
+	switch delta.Type {
+	case deltaText:
+		payload = outTextDelta{Type: deltaText, Text: delta.Text}
+	case deltaInputJSON:
+		payload = outInputJSONDelta{Type: deltaInputJSON, PartialJSON: delta.PartialJSON}
+	case deltaThinking:
+		payload = outThinkingDelta{Type: deltaThinking, Thinking: delta.Thinking}
+	case deltaSignature:
+		payload = outSignatureDelta{Type: deltaSignature, Signature: delta.Signature}
+	default:
+		payload = delta
+	}
+	frame, err := marshalFrame(evContentBlockDelta, contentBlockDeltaEvent{
+		Type: evContentBlockDelta, Index: ci, Delta: payload,
 	})
 	if err != nil {
 		return nil, err
@@ -609,11 +703,12 @@ func (e *streamEncoder) messageDelta(ev ir.Event) ([]byte, error) {
 	if out.Delta.StopReason == "" {
 		out.Delta.StopReason = "end_turn"
 	}
+	u := wireMessageDeltaUsage{OutputTokens: e.usage.OutputTokens}
 	if ev.Usage != nil {
 		ir.MergeUsage(&e.usage, *ev.Usage)
-		u := renderDeltaUsage(*ev.Usage)
-		out.Usage = &u
+		u = renderDeltaUsage(*ev.Usage)
 	}
+	out.Usage = &u
 	return marshalFrame(evMessageDelta, out)
 }
 
@@ -644,21 +739,25 @@ func (e *streamEncoder) closeAll() [][]byte {
 // 客户端只从 input_json_delta 拼参数，没补的话拼出空串而非合法 JSON
 // （sub2api 同款：clients assemble tool input exclusively from deltas）。
 func (e *streamEncoder) closeFrames(index int) [][]byte {
+	ci, mapped := e.clientIndex(index)
+	if !mapped {
+		return nil
+	}
 	var out [][]byte
 	e.finishToolArgs(index)
 	if e.toolPending[index] {
 		delete(e.toolPending, index)
-		if frame, err := marshalFrame(evContentBlockDelta, streamEvent{
+		if frame, err := marshalFrame(evContentBlockDelta, contentBlockDeltaEvent{
 			Type:  evContentBlockDelta,
-			Index: index,
-			Delta: &streamDelta{Type: deltaInputJSON, PartialJSON: "{}"},
+			Index: ci,
+			Delta: outInputJSONDelta{Type: deltaInputJSON, PartialJSON: "{}"},
 		}); err == nil {
 			out = append(out, frame)
 		}
 	}
 	e.close(index)
-	frame, err := marshalFrame(evContentBlockStop, streamEvent{
-		Type: evContentBlockStop, Index: index,
+	frame, err := marshalFrame(evContentBlockStop, contentBlockStopEvent{
+		Type: evContentBlockStop, Index: ci,
 	})
 	if err != nil {
 		return out
