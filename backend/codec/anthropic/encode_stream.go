@@ -953,10 +953,51 @@ func errorEnvelope(err *ir.Error) (int, wireErrorEnvelope) {
 		// 过载语义同时由 error.type="overloaded_error" 精确传达。
 		status = codec.StatusForKind(err.Kind)
 	}
+	typ := reconcileAnthropicErrorType(anthropicErrorType(err), status)
 	return status, wireErrorEnvelope{
 		Type:  "error",
-		Error: wireError{Type: anthropicErrorType(err), Message: err.Message},
+		Error: wireError{Type: typ, Message: err.Message},
 	}
+}
+
+// anthropicClientErrorTypes 是 error.type 九值封闭集中属 4xx 客户端责任类的成员；
+// 其余三个（api_error / timeout_error / overloaded_error）属 5xx 上游责任类。
+// 不校验类别会出现 HTTP 500 配 rate_limit_error 这类自相矛盾的信封：客户端按
+// HTTP 状态走重试、按 error.type 走限流冷却，两套处置互相打架。
+var anthropicClientErrorTypes = map[string]bool{
+	"invalid_request_error": true, "authentication_error": true, "permission_error": true,
+	"not_found_error": true, "rate_limit_error": true, "billing_error": true,
+}
+
+// reconcileAnthropicErrorType 保证 error.type 与渲染出的 HTTP 状态码同属 4xx 或
+// 5xx 类；发生冲突时以 status 派生同族类型。type 仍恒为官方九值之一。
+func reconcileAnthropicErrorType(typ string, status int) string {
+	isClientType := anthropicClientErrorTypes[typ]
+	if status >= 500 && isClientType {
+		switch status {
+		case 504:
+			return "timeout_error"
+		case 529:
+			return "overloaded_error"
+		default:
+			return "api_error"
+		}
+	}
+	if status >= 400 && status < 500 && !isClientType {
+		switch status {
+		case 401:
+			return "authentication_error"
+		case 403:
+			return "permission_error"
+		case 404:
+			return "not_found_error"
+		case 429:
+			return "rate_limit_error"
+		default:
+			return "invalid_request_error"
+		}
+	}
+	return typ
 }
 
 // anthropicErrorTypes 是官方 anthropic==0.105.2 ErrorType 的 9 值封闭 Literal
