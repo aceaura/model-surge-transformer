@@ -20,7 +20,22 @@ func SniffMediaType(m *ir.Media) string {
 	if m == nil {
 		return ""
 	}
-	if m.MediaType != "" {
+	// MIME 别名归一与通用二进制类型回落（Bifrost urlsourceinlining / LiteLLM
+	// image_handling 同范式）：image/jpg 不是 Anthropic/OpenAI 规范 media_type，
+	// application/x-pdf 也非规范 PDF 声明；application/octet-stream 不携带真实
+	// 格式信息，继续看文件名后缀、URL 后缀与头部魔数，认不出再退回原值。
+	bare := strings.ToLower(strings.TrimSpace(m.MediaType))
+	if i := strings.IndexByte(bare, ';'); i >= 0 {
+		bare = strings.TrimSpace(bare[:i])
+	}
+	switch bare {
+	case "image/jpg":
+		return "image/jpeg"
+	case "application/x-pdf":
+		return "application/pdf"
+	}
+	generic := bare == "application/octet-stream" || bare == "binary/octet-stream"
+	if m.MediaType != "" && !generic {
 		return m.MediaType
 	}
 	if ext := path.Ext(m.Name); ext != "" {
@@ -46,7 +61,10 @@ func SniffMediaType(m *ir.Media) string {
 			}
 		}
 	}
-	return sniffMagic(m.Data)
+	if t := sniffMagic(m.Data); t != "" {
+		return t
+	}
+	return m.MediaType
 }
 
 func mediaTypeByExt(ext string) string {
