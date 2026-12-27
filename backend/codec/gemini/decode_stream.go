@@ -86,6 +86,7 @@ type streamDecoder struct {
 	sawText   bool
 	// droppedCitations 计无处安放（候选无文本块）的来源标注数，经 Notes() 报出。
 	droppedCitations int
+	emittedCiteURLs  map[string]bool
 	// droppedLogprobs 计携带 logprobsResult 的候选数：逐 token 对数概率没有 IR
 	// 槽位，与 chat/responses 解码器同款处置（探测存在性→计数→LogProbsDropNote）。
 	droppedLogprobs int
@@ -336,10 +337,25 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 		// 上：聚合器按 EvCitation 的 Index 找块累加，块即使已闭合也仍在表里。
 		// 没有文本块可挂（纯函数调用候选）时计数经 Notes() 报出，不静默。
 		if cits := candidateCitations(cand); len(cits) > 0 {
-			if d.sawText {
-				out = append(out, ir.Event{Type: ir.EvCitation, Index: d.textIndex, Citations: cits})
-			} else {
-				d.droppedCitations += len(cits)
+			if d.emittedCiteURLs == nil {
+				d.emittedCiteURLs = map[string]bool{}
+			}
+			// Gemini 流式常在多帧（文本帧、grounding 更新帧、finishReason 收尾帧）
+			// 重复携带全量 groundingMetadata；跨帧按 URL 去重已发来源，避免下游
+			// Chat/Responses annotations 按递增 index 累出重复标注。
+			fresh := make([]ir.Citation, 0, len(cits))
+			for _, c := range cits {
+				if !d.emittedCiteURLs[c.URL] {
+					d.emittedCiteURLs[c.URL] = true
+					fresh = append(fresh, c)
+				}
+			}
+			if len(fresh) > 0 {
+				if d.sawText {
+					out = append(out, ir.Event{Type: ir.EvCitation, Index: d.textIndex, Citations: fresh})
+				} else {
+					d.droppedCitations += len(fresh)
+				}
 			}
 		}
 		// 逐 token 对数概率：IR 没有槽位，探测真载荷后计数报出（与 chat/responses
