@@ -60,6 +60,18 @@ func shapeAnthropicThinkingModelCaps(req *ir.Request, caps Capabilities, c *note
 			eff := strings.ToLower(strings.TrimSpace(t.Effort))
 			c.drop("thinking.type disabled", fmt.Sprintf(
 				"model %s rejects disabled thinking (always-on family or effort %q on Opus 5/Haiku 5), omitted the disabled thinking flag so the request is accepted (the model may still think)", req.Model, eff))
+		} else if eff := strings.ToLower(strings.TrimSpace(t.Effort)); eff != "" && eff != "none" {
+			// 关闭思考存活的模型上，output_config.effort 仍受模型支持与阶梯约束：
+			// 不支持 effort 的模型（Haiku 4.5 / Sonnet 4.5 / 3.x 等）即使 disabled 也 400。
+			if !anthropicSupportsNativeEffort(m) {
+				t.Effort = ""
+				c.drop("thinking effort", fmt.Sprintf(
+					"model %s does not support the output_config.effort parameter, removed effort from disabled thinking so the request is accepted", req.Model))
+			} else if snapped := snapAnthropicEffort(eff, anthropicEffortLadder(m)); snapped != "" && snapped != eff {
+				t.Effort = snapped
+				c.rewrite("thinking effort", fmt.Sprintf(
+					"model %s does not accept effort %q on its output_config.effort ladder, snapped down to the nearest supported level %q", req.Model, eff, snapped))
+			}
 		}
 		return
 	}
