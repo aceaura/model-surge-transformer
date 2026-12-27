@@ -33,19 +33,8 @@ func GeminiThinkingOffOmitsConfig(model string) bool {
 // 与 Bifrost geminiThinkingLevelSupport 表最低档对齐；未列出的模型按默认阶梯
 // [low, medium, high] 取最低档 low。
 func GeminiLowestThinkingLevel(model string) string {
-	m := openAIBareModelLower(model)
-	switch {
-	case strings.Contains(m, "gemini-3.1-flash-lite"):
-		return "minimal"
-	case strings.Contains(m, "gemini-3.6-flash"):
-		return "minimal"
-	case strings.Contains(m, "gemini-3.5-flash"):
-		return "minimal"
-	case strings.Contains(m, "gemini-3-flash"):
-		return "minimal"
-	default:
-		return "low"
-	}
+	rungs := geminiSupportedThinkingLevels(model)
+	return rungs[0]
 }
 
 // shapeGeminiThinkingOffModelGate 为上面的编码分支补有损诊断（编码分支在
