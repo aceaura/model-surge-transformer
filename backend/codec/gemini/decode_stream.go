@@ -30,15 +30,15 @@ type streamDecoder struct {
 
 	// current 是当前开着的块。本协议的 parts 没有索引，
 	// 只能靠「种类是否变化」判断该续写还是该另起一块。
-	current     *openBlock
-	nextIndex   int
+	current   *openBlock
+	nextIndex int
 	// curThoughtSigSeen 标记当前思考块是否已发出过 EvSigDelta：一个签名归属
 	// 原 part，相邻第二个带签名/新文本的 thought part 必须另起块，不能把两个
 	// thoughtSignature 密文拼进同一个 BlockThinking（回放上游报 400 签名损坏）。
 	curThoughtSigSeen bool
-	seenCallIDs map[string]struct{}
-	messageID   string
-	callCounter int
+	seenCallIDs       map[string]struct{}
+	messageID         string
+	callCounter       int
 	// partialStack 保存当前尚未闭合的 progressive functionCall 槽位（按顺序块
 	// 模型通常 0 或 1 个；新开有名 progressive 块前先收口旧槽位避免块交错）。
 	partialStack []*partialToolSlot
@@ -1162,6 +1162,20 @@ func convertError(status int, e *wireError) *ir.Error {
 				}
 			}
 			err := ir.NewError(k, status, e.Status, msg)
+			err.RetryAfter = retryAt
+			return err
+		}
+	}
+	// OpenAI 兼容网关常把错误条件写进字符串 code（如 rate_limit_exceeded），
+	// 此时没有 status 串或数值 code 可用，按 code 表归类并回填对应 HTTP 状态。
+	if e.CodeStr != "" && e.Code == 0 {
+		if k, ok := codec.KindForCode(e.CodeStr); ok {
+			outStatus := status
+			if outStatus == 0 || outStatus == http.StatusOK {
+				outStatus = codec.StatusForKind(k)
+			}
+			msg := codec.RefineMessage(e.Message)
+			err := ir.NewError(k, outStatus, e.CodeStr, msg)
 			err.RetryAfter = retryAt
 			return err
 		}

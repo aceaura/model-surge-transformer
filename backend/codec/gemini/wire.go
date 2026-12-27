@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"math"
 	"sort"
+	"strconv"
+	"strings"
 )
 
 // wireRequest 是 generateContent 的请求体。
@@ -785,6 +787,48 @@ type wireError struct {
 	// Details 是 google.rpc 的错误明细数组，按 @type 区分成员类型。
 	// 唯一被采信的是 RetryInfo——它是本协议里唯一结构化的到期信息。
 	Details []wireErrorDetail `json:"details,omitempty"`
+	// CodeStr 保存上游给的是非数值字符串 code（如 "rate_limit_exceeded"）时的原码。
+	// 入站宽容（官方 google-genai SDK 不强转 code 类型），出站仍只写数值 Code。
+	CodeStr string `json:"-"`
+}
+
+// UnmarshalJSON 容忍 OpenAI 兼容网关/代理把 code 写成字符串（"429" 或
+// "rate_limit_exceeded"）的错误信封；保持 Code 字段为 int 以免破坏包内构造点。
+// 对象/数组等真畸形 code 仍返回反序列化错误，交由坏帧分类处理。
+func (e *wireError) UnmarshalJSON(data []byte) error {
+	type alias wireError
+	var aux struct {
+		*alias
+		Code json.RawMessage `json:"code"`
+	}
+	a := alias(*e)
+	aux.alias = &a
+	uerr := json.Unmarshal(data, &aux)
+	// 与 encoding/json 原生部分填充语义一致：即使 message 等字段类型不符，
+	// 也要保留已解出的 status/code 并返回该类型错误（DecodeError 依赖此 salvage）。
+	*e = wireError(a)
+	e.Code, e.CodeStr = 0, ""
+	var cerr error
+	raw := strings.TrimSpace(string(aux.Code))
+	switch {
+	case raw == "" || raw == "null":
+	case strings.HasPrefix(raw, `"`):
+		var s string
+		if err := json.Unmarshal(aux.Code, &s); err != nil {
+			cerr = err
+		} else {
+			e.CodeStr = s
+			if n, err := strconv.Atoi(strings.TrimSpace(s)); err == nil {
+				e.Code = n
+			}
+		}
+	default:
+		cerr = json.Unmarshal(aux.Code, &e.Code)
+	}
+	if uerr != nil {
+		return uerr
+	}
+	return cerr
 }
 
 // wireErrorDetail 只解出 RetryInfo 需要的两个键。
