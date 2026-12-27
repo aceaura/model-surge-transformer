@@ -34,6 +34,7 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 	ensureNonEmptyMessages(req, c)
 	moveToolResultMedia(req, caps, c)
 	shapeTools(req, caps, c)
+	shapeResponseFormatObjectSchema(req, caps, c)
 	if name == ProtocolAnthropic {
 		shapeAnthropicStrictSchemas(req, c)
 		shapeAnthropicThinkingModelCaps(req, caps, c)
@@ -765,6 +766,40 @@ func thinkingSurvivesShaping(req *ir.Request, caps Capabilities) bool {
 		}
 	}
 	return true
+}
+
+// shapeResponseFormatObjectSchema 保证送进 OpenAI response_format.json_schema.schema、
+// Responses text.format.schema 与 Gemini responseSchema 信封的 Schema 是一枚 JSON
+// Schema 对象。官方类型契约（OpenAI JSONSchema.schema、Responses
+// ResponseFormatTextJSONSchemaConfigParam.schema 与 Anthropic JSONOutputFormatParam.schema
+// 均为 Dict[str, object]，Google responseSchema 为 OpenAPI Schema 对象）只收对象根；
+// 布尔 / 数字 / 字符串 / 数组 / null 根在 OpenAI 与 Gemini responseSchema 上会触发 400。
+// 非 JSON 原文更会让 Chat 与 Responses 编码器在 json.Marshal(json.RawMessage) 处直接报错，
+// 整轮转换失败。这里按目标能力回落：支持纯 JSON 模式的目标退到 Kind=ResponseFormatJSON
+// 并清空 Schema（Chat/Responses 落 json_object，Gemini 落 responseMimeType=application/json
+// 且不带 responseSchema），并用 replaceLoss 显式报结构约束丢失。
+// Anthropic（caps.ResponseFormat=false）没有纯 JSON 档，仍由 shapeAnthropicStrictSchemas
+// 的既有预检剥离 output_config.format 并注记，不在此重复改写。
+func shapeResponseFormatObjectSchema(req *ir.Request, caps Capabilities, c *noteCollector) {
+	if !caps.ResponseFormat {
+		return
+	}
+	rf := req.ResponseFormat
+	if rf == nil || rf.Kind != ir.ResponseFormatSchema || rf.Schema == "" {
+		return
+	}
+	var obj map[string]any
+	err := json.Unmarshal([]byte(rf.Schema), &obj)
+	if err == nil && obj != nil {
+		return
+	}
+	rf.Kind = ir.ResponseFormatJSON
+	rf.Schema = ""
+	why := "response schema root is not a JSON object"
+	if err != nil {
+		why = "response schema is not valid JSON"
+	}
+	c.replaceLoss("response_format schema", why+"; downgraded to plain JSON mode on a target that supports it (schema constraint no longer enforced)")
 }
 
 // shapeParams 解开参数互斥并套上数量上限。
