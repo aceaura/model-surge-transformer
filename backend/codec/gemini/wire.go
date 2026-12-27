@@ -626,8 +626,23 @@ func protoJSONRawKey(m map[string]json.RawMessage, camel, snake string) (json.Ra
 	return nil, false
 }
 
-// UnmarshalJSON 支持响应侧 protojson snake_case 别名（usage_metadata），
-// camelCase 优先；出站 Marshal 仍只写 camelCase tag。
+// applyProtoJSONKey 在 protojson 双名（camelCase 非 null 优先、snake_case 兜底）下
+// 把命中的原始值解进 dst；两键皆缺席或为 null 时不改动 dst。
+func applyProtoJSONKey[T any](raw map[string]json.RawMessage, camel, snake string, dst *T) error {
+	v, ok := protoJSONRawKey(raw, camel, snake)
+	if !ok {
+		return nil
+	}
+	var tmp T
+	if err := json.Unmarshal(v, &tmp); err != nil {
+		return err
+	}
+	*dst = tmp
+	return nil
+}
+
+// UnmarshalJSON 支持响应侧 protojson snake_case 别名，camelCase 优先；
+// 出站 Marshal 仍只写 camelCase tag。
 func (r *wireResponse) UnmarshalJSON(data []byte) error {
 	type plain wireResponse
 	var p plain
@@ -638,14 +653,43 @@ func (r *wireResponse) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-	if v, ok := protoJSONRawKey(raw, "usageMetadata", "usage_metadata"); ok {
-		var u wireUsage
-		if err := json.Unmarshal(v, &u); err != nil {
-			return err
-		}
-		p.UsageMetadata = &u
+	if err := applyProtoJSONKey(raw, "usageMetadata", "usage_metadata", &p.UsageMetadata); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "modelVersion", "model_version", &p.ModelVersion); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "responseId", "response_id", &p.ResponseID); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "promptFeedback", "prompt_feedback", &p.PromptFeedback); err != nil {
+		return err
 	}
 	*r = wireResponse(p)
+	return nil
+}
+
+// UnmarshalJSON 支持 Candidate 的 protojson snake_case 别名（finish_reason 等）。
+func (c *wireCandidate) UnmarshalJSON(data []byte) error {
+	type plain wireCandidate
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "finishReason", "finish_reason", &p.FinishReason); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "finishMessage", "finish_message", &p.FinishMessage); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "safetyRatings", "safety_ratings", &p.SafetyRatings); err != nil {
+		return err
+	}
+	*c = wireCandidate(p)
 	return nil
 }
 
@@ -782,6 +826,27 @@ type wireFeedback struct {
 	// 与候选级分账——共用候选措辞会把「评的是 prompt」误说成「评的是 candidate」。
 	// 官方 blockReasonMessage 字段不在 v1beta discovery 文档里（未证实存在），不建模。
 	SafetyRatings []wireSafetyRating `json:"safetyRatings,omitempty"`
+}
+
+// UnmarshalJSON 支持 PromptFeedback 的 protojson snake_case 别名（block_reason 等）。
+func (f *wireFeedback) UnmarshalJSON(data []byte) error {
+	type plain wireFeedback
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "blockReason", "block_reason", &p.BlockReason); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "safetyRatings", "safety_ratings", &p.SafetyRatings); err != nil {
+		return err
+	}
+	*f = wireFeedback(p)
+	return nil
 }
 
 type wireUsage struct {
