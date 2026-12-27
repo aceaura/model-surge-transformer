@@ -440,6 +440,16 @@ func DecodeResponse(body []byte) (*ir.Response, error) {
 			fmt.Sprintf("undecodable response block: %v", err))
 	}
 	out.Content = blocks
+	// 非流式上游 tool_use 缺 id 时合成配对 ID（只改响应路径，不动与请求共用的
+	// decodeBlocks），否则跨族编码到强制非空 id 的协议会被官方 SDK 拒收。
+	synthSeq := 0
+	for i := range out.Content {
+		b := &out.Content[i]
+		if b.Type == ir.BlockToolUse && b.ToolUse != nil && b.ToolUse.ID == "" {
+			synthSeq++
+			b.ToolUse.ID = codec.SynthToolID(out.ID, b.ToolUse.Name, synthSeq)
+		}
+	}
 	return out, nil
 }
 
