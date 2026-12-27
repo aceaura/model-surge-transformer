@@ -242,6 +242,13 @@ func (s *state) walk(node any, depth int) any {
 		return map[string]any{"description": "nested constraints omitted: depth limit"}
 	}
 
+	// anyOf 折叠/解包必须先于 const 归一与白名单剔除：单分支解包会把分支
+	// 里的关键字合并进当前节点，若放在白名单之后合并，分支携带的
+	// additionalProperties / minLength / const 等会绕过过滤原样泄进线上参数，
+	// 或只把根级同名键报进 DroppedKeys 造成「报了已丢、实际照发」的假说明。
+	if s.dialect.NormalizeAnyOfNullable {
+		s.normalizeAnyOfNullable(obj)
+	}
 	// const 转 enum 必须排在白名单剔除之前：否则 const 不在 Allow 表内会先被删。
 	if s.dialect.PinConst {
 		s.normalizeConst(obj)
@@ -254,9 +261,6 @@ func (s *state) walk(node any, depth int) any {
 			delete(obj, k)
 			s.markDropped(k)
 		}
-	}
-	if s.dialect.NormalizeAnyOfNullable {
-		s.normalizeAnyOfNullable(obj)
 	}
 	s.normalizeType(obj)
 	if s.dialect.EnsureArrayItems {
