@@ -375,6 +375,7 @@ type wirePart struct {
 	// FileID 同时是 input_image 的第二种合法载体。
 	Filename string `json:"filename,omitempty"`
 	FileData string `json:"file_data,omitempty"`
+	FileURL  string `json:"file_url,omitempty"` // input_file 外链载体（入站）
 	FileID   string `json:"file_id,omitempty"`
 	// Annotations 是 output_text 的来源标注，随 part 给出终态快照；
 	// 流式路径上的增量形态是 response.output_text.annotation.added 帧。

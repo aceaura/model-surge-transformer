@@ -656,6 +656,8 @@ func decodePart(raw json.RawMessage) (ir.Block, int, error) {
 			} else {
 				media.URL = p.FileData
 			}
+		} else if p.FileURL != "" {
+			media.URL = p.FileURL
 		} else {
 			// file_id 指向上游已存的文件，本服务不解引用：
 			// 原样进 FileID，同族编码时带回；当 URL 透传会让别族
