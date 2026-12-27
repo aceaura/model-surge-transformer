@@ -116,6 +116,15 @@ type streamDecoder struct {
 	// content 通道的推理塌缩进 summary：正文保留、通道语义丢失。按块键去重
 	// （同一块的 delta/done/itemDone 多帧只计一次），经 Notes() 报出。
 	contentChannel map[string]struct{}
+	// seenCites 记录每个正文槽位已实际发出的引用键，用于去掉
+	// annotation.added、content_part.done 与 output_item.done 三条来源之间
+	// 的重复回补（判等口径同 ir.DedupeCitations）。
+	seenCites map[string]map[citeSeenKey]struct{}
+}
+
+type citeSeenKey struct {
+	raw, url   string
+	start, end int
 }
 
 // slot 把「两级序号构成的键」绑到分配给它的 IR 块索引。
@@ -307,8 +316,13 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		if len(cs) == 0 {
 			return nil, nil
 		}
-		idx, ok := d.lookup(partKey(ev.OutputIndex, ev.ContentIndex))
+		key := partKey(ev.OutputIndex, ev.ContentIndex)
+		idx, ok := d.lookup(key)
 		if !ok {
+			return nil, nil
+		}
+		cs = d.freshCitations(key, cs)
+		if len(cs) == 0 {
 			return nil, nil
 		}
 		return []ir.Event{{Type: ir.EvCitation, Index: idx, Citations: cs}}, nil
@@ -717,7 +731,9 @@ func (d *streamDecoder) completeItemParts(oi int, raw json.RawMessage) []ir.Even
 // doneCitations 从 done 帧的 part 快照回补来源标注：漏发 annotation.added
 // 增量帧的网关，标注只在终态里出现。只挂到已存在的正文槽位（backfill
 // 可能刚补开）；没有槽位说明该 part 没有正文，标注无处依附。
-// 与增量帧的重叠由聚合器的 DedupeCitations 兜住，重复回补无害。
+// 官方 Responses 流会在 annotation.added、content_part.done、output_item.done
+// 三处携带同一批标注，而实时桥接 StreamDecoder 直接对接目标 StreamEncoder、
+// 不经过聚合器，故必须按槽位滤掉已发引用，否则客户端每条引用累加三份。
 func (d *streamDecoder) doneCitations(key string, p *wirePart) []ir.Event {
 	if p == nil {
 		return nil
@@ -733,7 +749,37 @@ func (d *streamDecoder) doneCitations(key string, p *wirePart) []ir.Event {
 	if !ok {
 		return nil
 	}
+	cs = d.freshCitations(key, cs)
+	if len(cs) == 0 {
+		return nil
+	}
 	return []ir.Event{{Type: ir.EvCitation, Index: idx, Citations: cs}}
+}
+
+// freshCitations 过滤掉该槽位此前已发出的引用（含本批内部重复），只保留新引用
+// 并记入已发集合；判等与 ir.DedupeCitations 保持一致。
+func (d *streamDecoder) freshCitations(key string, cs []ir.Citation) []ir.Citation {
+	if len(cs) == 0 {
+		return nil
+	}
+	seen := d.seenCites[key]
+	if seen == nil {
+		seen = map[citeSeenKey]struct{}{}
+		if d.seenCites == nil {
+			d.seenCites = map[string]map[citeSeenKey]struct{}{}
+		}
+		d.seenCites[key] = seen
+	}
+	var out []ir.Citation
+	for _, c := range cs {
+		k := citeSeenKey{raw: string(c.Raw), url: c.URL, start: c.Start, end: c.End}
+		if _, dup := seen[k]; dup {
+			continue
+		}
+		seen[k] = struct{}{}
+		out = append(out, c)
+	}
+	return out
 }
 
 // missingSuffix 判 done 帧携带的完整终态与已发出前缀的关系：终态是已发内容的
