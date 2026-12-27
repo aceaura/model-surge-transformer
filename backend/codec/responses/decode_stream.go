@@ -1290,9 +1290,10 @@ func convertUsage(u wireUsage) ir.Usage {
 	if u.OutputTokensDetails != nil {
 		out.ReasoningTokens = u.OutputTokensDetails.ReasoningTokens
 	}
-	// 本协议的 input_tokens 含缓存命中，而 IR 的 InputTokens 定义为
-	// 不含缓存的新鲜输入，故减去。上游数字不自洽时钳到 0，不出负数。
-	out.InputTokens -= out.CacheReadTokens
+	// 本协议的 input_tokens 含缓存命中与缓存写入子集，而 IR 的 InputTokens
+	// 定义为不含缓存读写的新鲜输入，故一并减去。上游数字不自洽时钳到 0，
+	// 不出负数。
+	out.InputTokens -= out.CacheReadTokens + out.CacheWriteTokens
 	if out.InputTokens < 0 {
 		out.InputTokens = 0
 	}
@@ -1300,8 +1301,8 @@ func convertUsage(u wireUsage) ir.Usage {
 }
 
 func renderUsage(u ir.Usage) wireUsage {
-	// 加回缓存命中：本协议的客户端期望 input_tokens 是输入总量。
-	input := u.InputTokens + u.CacheReadTokens
+	// 加回缓存命中与缓存写入：本协议的客户端期望 input_tokens 是输入总量。
+	input := u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens
 	out := wireUsage{
 		InputTokens:  input,
 		OutputTokens: u.OutputTokens,

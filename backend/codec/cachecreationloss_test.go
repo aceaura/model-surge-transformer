@@ -166,14 +166,14 @@ func TestForeignStreamsReportCacheDetailsLossOnce(t *testing.T) {
 			t.Errorf("%s 明细丢弃注记应恰一条，实得 %d：%v", name, n, notes)
 		}
 		// 合计与输入总量不陪葬：chat 有兼容层别名字段，responses 的
-		// input_tokens 含缓存命中（100+40）。
+		// input_tokens 含缓存命中与写入（100+40+30=170）。
 		switch name {
 		case codec.ProtocolChatCompletions:
 			if !strings.Contains(out, `"cache_write_tokens":30`) {
 				t.Errorf("%s 缓存写入合计丢了：%s", name, out)
 			}
 		case codec.ProtocolResponses:
-			if !strings.Contains(out, `"input_tokens":140`) {
+			if !strings.Contains(out, `"input_tokens":170`) {
 				t.Errorf("%s 输入总量丢了：%s", name, out)
 			}
 		}

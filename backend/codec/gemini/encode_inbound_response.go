@@ -255,7 +255,7 @@ func encodeFinishReason(reason ir.StopReason) string {
 // 推理与输出总量的精确往返），不写 *TokensDetails 以免与 UsageDropDims
 // 声明的丢弃维不一致。
 func encodeUsageMetadata(u ir.Usage, tier string) *wireUsage {
-	prompt := u.InputTokens + u.CacheReadTokens
+	prompt := u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens
 	if prompt < 0 {
 		prompt = 0
 	}
@@ -281,9 +281,9 @@ func encodeUsageMetadata(u ir.Usage, tier string) *wireUsage {
 	if prompt == 0 && out == 0 && cached == 0 && tier == "" {
 		return nil
 	}
-	// IR 未单列工具回喂输入槽位：编码回 promptTokenCount（已并入 InputTokens）
-	// 而不写 toolUsePromptTokenCount，官方四项和 totalTokenCount 与 IR 的
-	// InputTokens + CacheReadTokens + OutputTokens 严格相等且往返守恒。
+	// IR 未单列工具回喂输入槽位：编码回 promptTokenCount（已并入 InputTokens，
+	// 并含缓存读写子集）而不写 toolUsePromptTokenCount，totalTokenCount 与 IR 的
+	// InputTokens + CacheReadTokens + CacheWriteTokens + OutputTokens 严格相等且往返守恒。
 	return &wireUsage{
 		PromptTokenCount:     int64(prompt),
 		CandidatesTokenCount: int64(candOut),

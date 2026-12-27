@@ -1620,9 +1620,9 @@ func TestReasoningTokensSurviveWhereExpressible(t *testing.T) {
 	}
 }
 
-// cacheWriteUsageFixture 是带缓存写入量的一段流：输入总量 100（缓存命中 30、
-// 缓存写入 25、新鲜输入 70），输出 20。缓存写入按各协议口径都是独立计量的
-// 一笔，不含在输入总量里，所以守恒断言只管 70+30。
+// cacheWriteUsageFixture 是带缓存写入量的一段流：新鲜输入 70、缓存命中 30、
+// 缓存写入 25，输出 20。OpenAI 的 prompt_tokens/input_tokens 含缓存读写两个子集
+// （故 prompt_tokens=125），Anthropic 的 input_tokens 则只记新鲜输入 70。
 //
 // responses 与 gemini 不在此表：两家的用量结构里没有缓存写入字段，
 // 作为上游给不出这一维。
@@ -1648,11 +1648,12 @@ var cacheWriteUsageFixture = map[string]string{
 		``,
 	}, "\n"),
 
-	// 本协议没有官方的缓存写入字段，兼容层通行的别名是 cache_creation_tokens。
+	// 兼容层通行的缓存写入别名 cache_creation_tokens；OpenAI prompt_tokens 含缓存读写子集，
+	// 新鲜 70 + 命中 30 + 写入 25 → prompt_tokens=125。
 	codec.ProtocolChatCompletions: strings.Join([]string{
 		`data: {"id":"msg_w","object":"chat.completion.chunk","model":"native","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`,
 		``,
-		`data: {"id":"msg_w","object":"chat.completion.chunk","model":"native","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":30},"cache_creation_tokens":25}}`,
+		`data: {"id":"msg_w","object":"chat.completion.chunk","model":"native","choices":[],"usage":{"prompt_tokens":125,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":30},"cache_creation_tokens":25}}`,
 		``,
 		`data: [DONE]`,
 		``,
@@ -1685,9 +1686,16 @@ func TestCacheWriteTokensSurviveWhereExpressible(t *testing.T) {
 				rendered := renderStream(t, client, decodeStream(t, up, raw))
 				resp := aggregate(t, client, rendered)
 
-				if resp.Usage.InputTokens != 70 || resp.Usage.CacheReadTokens != 30 {
-					t.Errorf("input/cache_read = %d/%d, want 70/30\n%s",
-						resp.Usage.InputTokens, resp.Usage.CacheReadTokens, rendered)
+				wantInput := int64(70)
+				if !canExpress {
+					// 表达不了独立 cache_write 字段的目标（Gemini）在编码时已把
+					// CacheWrite 加回 promptTokenCount；再解回 IR 时这 25 个非缓存命中
+					// token 计入新鲜输入（70+25=95），token 总量不丢也不双算。
+					wantInput = 70 + 25
+				}
+				if resp.Usage.InputTokens != wantInput || resp.Usage.CacheReadTokens != 30 {
+					t.Errorf("input/cache_read = %d/%d, want %d/30\n%s",
+						resp.Usage.InputTokens, resp.Usage.CacheReadTokens, wantInput, rendered)
 				}
 				if resp.Usage.OutputTokens != 20 {
 					t.Errorf("output = %d, want 20\n%s", resp.Usage.OutputTokens, rendered)

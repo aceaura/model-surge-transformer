@@ -858,9 +858,11 @@ func convertUsage(u wireUsage) ir.Usage {
 		// 输出文本细分：与推理/音频并列的 completion_tokens 子集。
 		out.CompletionTextTokens = u.CompletionTokensDetails.TextTokens
 	}
-	// 本协议的 prompt_tokens 含缓存命中，而 IR 的 InputTokens 定义为
-	// 不含缓存的新鲜输入，故减去。上游数字不自洽时钳到 0，不出负数。
-	out.InputTokens -= out.CacheReadTokens
+	// 本协议的 prompt_tokens 含缓存命中与缓存写入（两者均为子集），而 IR 的
+	// InputTokens 定义为不含缓存读写的新鲜输入，故一并减去。漏减 CacheWrite
+	// 会在转 Anthropic 时与 cache_creation_input_tokens 双算。上游数字不自洽
+	// 时钳到 0，不出负数。
+	out.InputTokens -= out.CacheReadTokens + out.CacheWriteTokens
 	if out.InputTokens < 0 {
 		out.InputTokens = 0
 	}
@@ -868,8 +870,9 @@ func convertUsage(u wireUsage) ir.Usage {
 }
 
 func renderUsage(u ir.Usage) wireUsage {
-	// 加回缓存命中：本协议的客户端期望 prompt_tokens 是输入总量。
-	prompt := u.InputTokens + u.CacheReadTokens
+	// 加回缓存命中与缓存写入：本协议的客户端期望 prompt_tokens 是输入总量
+	// （含 cached_tokens 与 cache_write_tokens 子集）。
+	prompt := u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens
 	out := wireUsage{
 		PromptTokens:     prompt,
 		CompletionTokens: u.OutputTokens,

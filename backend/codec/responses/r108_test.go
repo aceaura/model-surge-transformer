@@ -138,7 +138,7 @@ func unquote(raw json.RawMessage) (string, bool) {
 // 丢掉这一维成本对账就做不了。
 func TestCacheWriteTokensRoundTrip(t *testing.T) {
 	body := `{"id":"resp_1","model":"gpt-x","status":"completed",` +
-		`"usage":{"input_tokens":100,"output_tokens":20,"total_tokens":120,` +
+		`"usage":{"input_tokens":125,"output_tokens":20,"total_tokens":145,` +
 		`"input_tokens_details":{"cached_tokens":30,"cache_write_tokens":25}}}`
 	resp, err := DecodeResponse([]byte(body))
 	if err != nil {
