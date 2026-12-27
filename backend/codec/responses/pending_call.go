@@ -299,6 +299,12 @@ func (d *streamDecoder) addToolCallItem(out []ir.Event, ev wireStreamEvent, cust
 func (d *streamDecoder) finishToolCallItem(out []ir.Event, ev wireStreamEvent, custom bool) []ir.Event {
 	oi := d.callOutputIndex(ev)
 	key := callKey(oi)
+	// 槽位块已闭合时，重复的 output_item.done 或下标错位的 response.completed
+	// 快照不得再开同 call_id 的新块（无名工具补名路径由 resolveUnnamedTools
+	// 在调用前显式清除 d.closed，不受影响）。
+	if _, closed := d.closed[key]; closed {
+		return out
+	}
 	full := ev.Item.Arguments
 	if custom {
 		full = ev.Item.Input
