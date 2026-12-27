@@ -119,6 +119,9 @@ func encodeRequestWithOrphans(req *ir.Request) ([]byte, []string, error) {
 		if budget == 0 {
 			budget = budgetForEffort(req.Thinking.Effort, req.MaxTokens)
 		}
+		// Gemini 2.5 各子型号对正预算有独立上下限（如 Pro 128..32768、Flash 上限 24576），
+		// 越界直发上游 400；动态预算 -1 与非 2.5 模型由谓词原样放行。
+		budget = codec.ClampGemini25ThinkingBudget(req.Model, budget)
 		tc.ThinkingBudget = &budget
 		cfg.ThinkingConfig = tc
 	}

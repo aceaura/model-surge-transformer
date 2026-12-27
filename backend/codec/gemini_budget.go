@@ -2,6 +2,7 @@ package codec
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/aceaura/model-surge-transformer/backend/ir"
 )
@@ -59,4 +60,62 @@ func shapeGeminiThinkingBudgetGate(req *ir.Request, c *noteCollector) {
 	c.rewrite("thinking budget", fmt.Sprintf(
 		"model %s rejects thinkingBudget (Gemini 4+); omitted thinkingBudget so the model uses its default dynamic thinking budget instead",
 		req.Model))
+}
+
+// gemini25BudgetRange 给出 Gemini 2.5 各子型号 thinkingBudget 的合法区间
+//（对齐 new-api geminiCapabilitiesFor 与官方模型文档）。只圈 gemini-2.5- 前缀，
+// 未识别的模型 ok=false，由调用方原样放行。
+func gemini25BudgetRange(model string) (lo, hi int, ok bool) {
+	m := strings.ToLower(strings.TrimSpace(model))
+	m = strings.TrimPrefix(m, "google/")
+	m = strings.TrimPrefix(m, "models/")
+	switch {
+	case strings.HasPrefix(m, "gemini-2.5-pro"):
+		return 128, 32768, true
+	case strings.HasPrefix(m, "gemini-2.5-flash-lite"):
+		return 512, 24576, true
+	case strings.HasPrefix(m, "gemini-2.5-"):
+		return 0, 24576, true
+	default:
+		return 0, 0, false
+	}
+}
+
+// ClampGemini25ThinkingBudget 把正预算夹进目标 Gemini 2.5 子型号的支持区间。
+// 动态预算（-1 等非正值）与非 2.5 模型（如 Gemini 3 显式预算、泛型名）原样保留。
+func ClampGemini25ThinkingBudget(model string, budget int) int {
+	if budget <= 0 {
+		return budget
+	}
+	lo, hi, ok := gemini25BudgetRange(model)
+	if !ok {
+		return budget
+	}
+	if budget < lo {
+		return lo
+	}
+	if budget > hi {
+		return hi
+	}
+	return budget
+}
+
+// shapeGemini25ThinkingBudgetClamp 与 gemini/encode_request.go 的正预算夹紧同谓词，
+// 保证改写线上 thinkingBudget 时给出有损注记（动态预算 -1 与非 2.5 不报）。
+func shapeGemini25ThinkingBudgetClamp(req *ir.Request, c *noteCollector) {
+	t := req.Thinking
+	if t == nil || !t.On() || t.BudgetTokens <= 0 || !GeminiSupportsThinkingBudget(req.Model) {
+		return
+	}
+	if GeminiNativeThinkingLevel(req.Model, t) != "" {
+		return
+	}
+	clamped := ClampGemini25ThinkingBudget(req.Model, t.BudgetTokens)
+	if clamped == t.BudgetTokens {
+		return
+	}
+	lo, hi, _ := gemini25BudgetRange(req.Model)
+	c.replaceLoss("thinking budget", fmt.Sprintf(
+		"thinking budget %d is outside supported range [%d,%d] for model %s; clamped to %d",
+		t.BudgetTokens, lo, hi, req.Model, clamped))
 }

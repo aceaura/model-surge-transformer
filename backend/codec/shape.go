@@ -58,6 +58,7 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 		shapeGeminiThinkingOffModelGate(req, c)
 		shapeGeminiThinkingLevelLadder(req, c)
 		shapeGeminiThinkingBudgetGate(req, c)
+		shapeGemini25ThinkingBudgetClamp(req, c)
 		shapeGeminiLogProbs(req, c)
 		shapeGeminiSeedRange(req, c)
 	}
