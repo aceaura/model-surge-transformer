@@ -299,7 +299,7 @@ func encodeBlock(b ir.Block) (wireBlock, bool, error) {
 			return out, false, nil
 		}
 		media := codec.SniffMediaType(b.Media)
-		container, ok := anthropicMediaContainer(media)
+		container, ok := anthropicBlockMediaContainer(b)
 		if !ok {
 			// 本协议只读图片与 PDF；其余附件降级为文本，
 			// 让模型知道这里本来有个文件而不是整轮请求被拒。
@@ -513,11 +513,34 @@ func anthropicMediaContainer(media string) (string, bool) {
 	}
 }
 
+// anthropicBlockMediaContainer 按块与媒体载荷给出 Anthropic 容器名。已知 MIME
+// 先走白名单；URL 载体且 MIME 完全嗅不出（URL 无扩展名、URL source 又不带
+// media_type）时，官方 image/document 容器名即唯一信号——Anthropic 上游拉取 URL
+// 后自行判定内容类型，出站 url source 也只需 type/url 两键，按容器块型放行。
+func anthropicBlockMediaContainer(b ir.Block) (string, bool) {
+	if b.Media == nil {
+		return "", false
+	}
+	media := codec.SniffMediaType(b.Media)
+	if container, ok := anthropicMediaContainer(media); ok {
+		return container, true
+	}
+	if b.Media.URL != "" && media == "" {
+		if b.Type == ir.BlockImage {
+			return blockImage, true
+		}
+		if b.Type == ir.BlockDocument {
+			return blockDocument, true
+		}
+	}
+	return "", false
+}
+
 // mediaDowngraded 报告一个媒体块是否会被 encodeBlock 降级为文本：有载荷、
-// 但嗅出的 media type 不在本协议白名单（图片 + PDF）内。空壳（无载荷）走的是
-// 整块跳过路径、不是降级，故不算在内。判据与 encodeBlock 的 !ok 分支同源
-// （同样调 anthropicMediaContainer），非流式响应扫描与流式开块共用它，两条
-// 路径报同一件事、不会漂移。
+// 但嗅出的 media type 不在本协议白名单（图片 + PDF）内且非可凭 URL 投递的图片/文档。
+// 空壳（无载荷）走的是整块跳过路径、不是降级，故不算在内。判据与 encodeBlock 的
+// !ok 分支同源（同样调 anthropicBlockMediaContainer），非流式响应扫描与流式开块
+// 共用它，两条路径报同一件事、不会漂移。
 func mediaDowngraded(b ir.Block) bool {
 	switch b.Type {
 	case ir.BlockImage, ir.BlockAudio, ir.BlockDocument, ir.BlockFile:
@@ -527,7 +550,7 @@ func mediaDowngraded(b ir.Block) bool {
 	if b.Media == nil || !b.Media.HasPayload() {
 		return false
 	}
-	_, ok := anthropicMediaContainer(codec.SniffMediaType(b.Media))
+	_, ok := anthropicBlockMediaContainer(b)
 	return !ok
 }
 

@@ -558,7 +558,12 @@ func describeBlocksLossy(blocks []ir.Block, name string, caps Capabilities, note
 			// 跳过（describeImageLossy 已报「无可投递载荷」），不能再叠一条说它
 			// 被降级——否则同一处丢弃报出两条互相矛盾的处置。b.Media==nil 沿用
 			// 旧行为：chat 编码器会把无载荷图片降级成文本 part，那条注记是准的。
-			if (b.Media == nil || b.Media.HasPayload()) && !caps.AcceptsMedia(SniffMediaType(b.Media)) {
+			// anthropic 的 image/document 凭 url source 两键即可投递（上游拉取后自行嗅探），
+			// URL 无扩展名导致嗅不出 MIME 时编码器并不降级，诊断口径须与编码器一致。
+			anthropicURLContainerOK := name == ProtocolAnthropic && b.Media != nil &&
+				b.Media.URL != "" && SniffMediaType(b.Media) == "" &&
+				(b.Type == ir.BlockImage || b.Type == ir.BlockDocument)
+			if (b.Media == nil || b.Media.HasPayload()) && !anthropicURLContainerOK && !caps.AcceptsMedia(SniffMediaType(b.Media)) {
 				note(string(b.Type)+" blocks", "unsupported media type, downgraded to text")
 			}
 			// 类型在白名单里（上面那条因此不报），但只带远程 URL、没有内联字节，

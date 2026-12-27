@@ -407,7 +407,11 @@ func decodeBlock(b wireBlock, raw json.RawMessage) (ir.Block, bool, error) {
 		// 类型 → MediaKindFor 一律落 BlockFile，会丢掉「这是图片还是文档」。容器名
 		// 此刻是唯一信号，按 wire 块型还原，保证同族往返图片仍是图片、文档仍是文档
 		//（跨族投递与有损诊断仍区分图片与通用文档）。
-		if b.Source.Type == "file" {
+		// type=url 源同理：官方 URLImageSourceParam / URLPDFSourceParam 只有 type 与 url、
+		// 本就不带 media_type；CDN 签名链接等无扩展名 URL 嗅不出后缀时，也应按容器名
+		// 还原块型，而不是把图片/PDF 误判成 BlockFile 再降级成文本。若 URL 后缀已明确
+		// 嗅出类型（如 .png/.mp3），SniffMediaType 非空，仍优先按 media type 判定。
+		if b.Source.Type == "file" || (b.Source.Type == "url" && codec.SniffMediaType(media) == "") {
 			if b.Type == blockImage {
 				out.Type = ir.BlockImage
 			} else {
