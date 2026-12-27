@@ -322,7 +322,8 @@ func newStreamEncoder() *streamEncoder {
 }
 
 func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
-	if e.errored {
+	// [DONE] 已发出即封口：迟到块/迟到消息不得在终止帧之后再产 chunk（对齐 Anthropic）。
+	if e.errored || e.stopped {
 		return nil, nil
 	}
 	switch ev.Type {

@@ -289,7 +289,8 @@ func newStreamEncoder() *streamEncoder {
 }
 
 func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
-	if e.errored {
+	// response.completed 已发出即封口：迟到事件不得再开条目或发增量（对齐 Anthropic）。
+	if e.errored || e.stopped {
 		return nil, nil
 	}
 	switch ev.Type {

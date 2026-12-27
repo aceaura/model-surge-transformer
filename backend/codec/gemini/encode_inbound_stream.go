@@ -82,7 +82,8 @@ func newInboundStreamEncoder() *inboundStreamEncoder {
 }
 
 func (e *inboundStreamEncoder) Encode(ev ir.Event) ([][]byte, error) {
-	if e.errored || e.finished {
+	// terminalFrame 已携带 finishReason（含 usage），发出后同样封口，不再漏出迟到内容帧。
+	if e.errored || e.finished || e.terminalSent {
 		return nil, nil
 	}
 	switch ev.Type {
