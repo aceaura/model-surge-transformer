@@ -339,6 +339,9 @@ func (d *streamDecoder) decodeParts(parts []wirePart) ([]ir.Event, error) {
 			out = append(out, d.handleStreamFunctionCall(p)...)
 
 		case p.Thought:
+			// 进入新的思考段会关闭当前正文块，后续正文属于独立新段，
+			// 不能继续拿上一段正文的前缀游标做累计/回退截断。
+			d.emittedText.Reset()
 			out = append(out, d.switchTo(ir.BlockThinking)...)
 			// 推理正文只做 NUL 清理，不做累计检测：thought 与正文是两条
 			// 独立的文本流，共用一个前缀游标会让 thought 的重复前缀
@@ -627,6 +630,8 @@ func (d *streamDecoder) closeCurrent() []ir.Event {
 
 // emitCall 把一个完整的函数调用发成开块、入参、闭块三个事件。
 func (d *streamDecoder) emitCall(call *wireFunctionCall, signature string) ([]ir.Event, error) {
+	// 工具块打断正文流：下一段正文从新块起算，前缀游标随块重置。
+	d.emittedText.Reset()
 	out := d.closeCurrent()
 	if call != nil && call.Name != "" && (len(call.Args) == 0 || json.Valid(call.Args)) {
 		d.sawUsableTool = true
@@ -682,6 +687,7 @@ func (d *streamDecoder) handleStreamFunctionCall(p wirePart) []ir.Event {
 	switch {
 	case isStreamingChunk && call.Name != "":
 		// 签名从 part 上取而不是从 thought part 上取（同 emitCall）。
+		d.emittedText.Reset()
 		out := d.closeCurrent()
 		out = append(out, d.closeAllPartialTools()...)
 
