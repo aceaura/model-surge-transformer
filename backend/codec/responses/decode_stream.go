@@ -564,7 +564,7 @@ func (d *streamDecoder) itemDone(ev wireStreamEvent) []ir.Event {
 		}
 		// 签名排在闭块之前：之后到的签名增量聚合器不收（那个块已经不在
 		// open 列里），会静默丢掉。
-		if s.key == reasoning && ev.Item.EncryptedContent != "" {
+		if s.key == reasoning && ev.Item != nil && ev.Item.EncryptedContent != "" {
 			switch {
 			case s.sig == "":
 				out = append(out, ir.Event{Type: ir.EvSigDelta, Index: s.index,
