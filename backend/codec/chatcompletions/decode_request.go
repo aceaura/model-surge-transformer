@@ -642,7 +642,7 @@ func decodeToolChoice(raw json.RawMessage, notes *[]string) (*ir.ToolChoice, err
 		// 槽位，靠 codec.ShapeRequest 的 enforceToolAllowlist 把声明的工具收窄
 		// 成白名单交集等价实现（见 ir.ToolChoice.AllowedTools / AllowlistNarrow）。
 		var obj struct {
-			AllowedTools struct {
+			AllowedTools *struct {
 				Mode  string            `json:"mode"`
 				Tools []json.RawMessage `json:"tools"`
 			} `json:"allowed_tools"`
@@ -650,8 +650,25 @@ func decodeToolChoice(raw json.RawMessage, notes *[]string) (*ir.ToolChoice, err
 		if err := json.Unmarshal(raw, &obj); err != nil {
 			return nil, fmt.Errorf("allowed_tools must be an object: %w", err)
 		}
-		if m := obj.AllowedTools.Mode; m != "" && m != "auto" && m != "required" {
+		// 官方 ChatCompletionAllowedToolChoiceParam.allowed_tools、
+		// ChatCompletionAllowedToolsParam.mode / .tools 均为 Required。
+		// 缺内层对象、缺 mode 或空 mode、tools 缺席/null/空数组时若静默落到
+		// Mode=Auto 且 AllowedTools 为空，AllowlistApplies()=false 会让
+		// 「只允许这零个工具」退化成「允许全部已声明工具」，方向完全反了。
+		// Responses 的缺省宽容形态由 responses/allowedtools_test.go 锁定，
+		// 这里只收紧 Chat 的必填信封校验；tools 里全是 MCP 等非函数选择子
+		// 时仍按既有契约解码留注记（tools 数组本身非空），不在此拒。
+		if obj.AllowedTools == nil {
+			return nil, fmt.Errorf("allowed_tools.allowed_tools object is required")
+		}
+		if obj.AllowedTools.Mode == "" {
+			return nil, fmt.Errorf("allowed_tools.mode is required and must be \"auto\" or \"required\"")
+		}
+		if m := obj.AllowedTools.Mode; m != "auto" && m != "required" {
 			return nil, fmt.Errorf("allowed_tools.mode must be \"auto\" or \"required\", got %q", m)
+		}
+		if len(obj.AllowedTools.Tools) == 0 {
+			return nil, fmt.Errorf("allowed_tools.tools must be a non-empty array of tool selectors")
 		}
 		out := &ir.ToolChoice{Mode: ir.ToolChoiceAuto}
 		if obj.AllowedTools.Mode == "required" {
