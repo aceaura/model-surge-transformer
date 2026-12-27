@@ -296,13 +296,14 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		}
 
 	case evOutputTextDelta, evRefusalDelta:
-		kind := ir.BlockText
-		if ev.Type == evRefusalDelta {
+		bt := ir.BlockText
+		if kind == evRefusalDelta || ev.Type == evRefusalDelta {
 			// part 开启帧可能整个缺席（上游只发 delta），所以两处都要记。
+			// kind 已兼容 SSE event 头，data 里省略 type 时也须判对。
 			d.refused = true
-			kind = ir.BlockRefusal
+			bt = ir.BlockRefusal
 		}
-		idx, opened := d.slot(partKey(d.callOutputIndex(ev), ev.ContentIndex), kind)
+		idx, opened := d.slot(partKey(d.callOutputIndex(ev), ev.ContentIndex), bt)
 		out := append(d.start(ev), opened...)
 		d.accText(idx, ev.Delta)
 		return append(out, ir.Event{Type: ir.EvTextDelta, Index: idx, Text: ev.Delta}), nil
@@ -373,6 +374,9 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 	case evRefusalDone:
 		// 终态帧携带完整拒绝正文：done-only 上游全靠这一帧。块型与
 		// delta 路径一致（refusal 独立块），backfill 只补缺失后缀。
+		if ev.Refusal != "" {
+			d.refused = true
+		}
 		return d.backfill(partKey(d.callOutputIndex(ev), ev.ContentIndex), ir.BlockRefusal,
 			ev.Refusal, ir.EvTextDelta), nil
 
@@ -387,6 +391,7 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		case partOutputText, partRefusal, "":
 			kind := ir.BlockText
 			if ev.Part.Type == partRefusal {
+				d.refused = true
 				kind = ir.BlockRefusal
 			}
 			key := partKey(d.callOutputIndex(ev), ev.ContentIndex)
@@ -743,6 +748,7 @@ func (d *streamDecoder) completeItemParts(oi int, raw json.RawMessage) []ir.Even
 			}
 			kind := ir.BlockText
 			if parts[n].Type == partRefusal {
+				d.refused = true
 				kind = ir.BlockRefusal
 			}
 			out = append(out, d.backfill(partKey(oi, n), kind,
