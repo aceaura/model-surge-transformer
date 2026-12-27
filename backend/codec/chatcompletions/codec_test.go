@@ -444,8 +444,18 @@ func TestFinishSynthesizesTerminationWhenUpstreamCutsOff(t *testing.T) {
 	if _, err := dec.Feed("", `{"id":"i","model":"m","choices":[{"index":0,"delta":{"content":"x"}}]}`); err != nil {
 		t.Fatalf("feed: %v", err)
 	}
-	// 上游没发 [DONE] 就断了：必须补出终止事件，否则客户端一直等。
+	// F-07：未见 finish_reason 的断流是 PrematureEOF，只发 EvError 不伪造 stop；
+	// 已见 finish_reason 但缺 [DONE] 时才补齐正常终止。
 	events := dec.Finish()
+	if len(events) != 1 || events[0].Type != ir.EvError {
+		t.Fatalf("premature Finish must return single EvError, got %+v", events)
+	}
+
+	dec2 := newStreamDecoder()
+	if _, err := dec2.Feed("", `{"id":"i","model":"m","choices":[{"index":0,"delta":{"content":"x"},"finish_reason":"length"}]}`); err != nil {
+		t.Fatalf("feed: %v", err)
+	}
+	events = dec2.Finish()
 	var sawStop bool
 	for _, ev := range events {
 		if ev.Type == ir.EvMessageStop {
@@ -453,7 +463,7 @@ func TestFinishSynthesizesTerminationWhenUpstreamCutsOff(t *testing.T) {
 		}
 	}
 	if !sawStop {
-		t.Errorf("Finish must synthesize message_stop, got %+v", events)
+		t.Errorf("Finish with finish_reason must synthesize message_stop, got %+v", events)
 	}
 	// 已经补过就不能再补一次。
 	if again := dec.Finish(); len(again) != 0 {
@@ -504,16 +514,17 @@ func TestUsageCacheSemanticsRoundTrip(t *testing.T) {
 }
 
 func TestStreamErrorIsFollowedByDone(t *testing.T) {
+	// F-07 / G6：错误帧本身即终止信号，随后直接 EOF，不再附 [DONE]
+	// （官方 SDK 在 data.error 处立即抛 APIError；无 [DONE] 防止下游把错误流当正常收尾）。
 	frames := RenderStreamError(ir.NewError(ir.ErrUpstream, 500, "", "boom"))
-	if len(frames) != 2 {
-		t.Fatalf("frames = %d, want 2 (error + done)", len(frames))
+	if len(frames) != 1 {
+		t.Fatalf("frames = %d, want 1 (single error frame, no [DONE])", len(frames))
 	}
 	if !strings.Contains(string(frames[0]), "boom") {
-		t.Errorf("first frame must carry the message: %s", frames[0])
+		t.Errorf("error frame must carry the message: %s", frames[0])
 	}
-	// 缺 [DONE] 客户端会认为流还没结束，一直挂着。
-	if !strings.Contains(string(frames[1]), doneSentinel) {
-		t.Errorf("second frame must be the done sentinel: %s", frames[1])
+	if strings.Contains(string(frames[0]), doneSentinel) {
+		t.Errorf("error frame must not carry [DONE]: %s", frames[0])
 	}
 }
 

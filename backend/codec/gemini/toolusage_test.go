@@ -66,7 +66,7 @@ func TestToolUsePromptTokensFoldIntoInput(t *testing.T) {
 // TestToolUsePromptTokensInStream 流式路径与非流式同口径。
 func TestToolUsePromptTokensInStream(t *testing.T) {
 	dec := newStreamDecoder()
-	if _, err := dec.Feed("", `{"candidates":[{"content":{"parts":[{"text":"hi"}]}}],`+
+	if _, err := dec.Feed("", `{"candidates":[{"content":{"parts":[{"text":"hi"}]},"finishReason":"STOP"}],`+
 		`"usageMetadata":{"promptTokenCount":10,"cachedContentTokenCount":2,"candidatesTokenCount":10,"toolUsePromptTokenCount":4}}`); err != nil {
 		t.Fatalf("Feed: %v", err)
 	}

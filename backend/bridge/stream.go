@@ -12,11 +12,40 @@ import (
 // ErrClosed 表示 Finish 之后再次 Feed。Finish 幂等：重复调用返回 nil。
 var ErrClosed = errors.New("bridge: stream already finished")
 
+// ErrNoEncoder 表示纯事件模式（enc == nil）下误调了 Feed / Finish。
+var ErrNoEncoder = errors.New("bridge: stream has no encoder")
+
 // Stream 一次上游流到一次客户端响应的桥。每流新建，禁止跨请求复用。
 type Stream struct {
-	dec      codec.StreamDecoder
-	enc      codec.StreamEncoder
-	finished bool
+	dec           codec.StreamDecoder
+	enc           codec.StreamEncoder
+	finished      bool
+	upstreamProto string
+	clientProto   string
+}
+
+// SetProtocols 记录桥两端协议名，供 Health() 快照携带（可选调用）。
+func (s *Stream) SetProtocols(upstreamProto, clientProto string) {
+	s.upstreamProto = upstreamProto
+	s.clientProto = clientProto
+}
+
+// TerminalInfo 返回上游解码器报告的终止事实；未实现可选接口时按已见错误保守返回。
+func (s *Stream) TerminalInfo() ir.TerminalInfo {
+	if ti, ok := s.dec.(codec.StreamTerminalInfo); ok {
+		return ti.TerminalInfo()
+	}
+	return ir.TerminalInfo{State: ir.TerminalInProgress}
+}
+
+// Health 返回桥健康只读快照。
+func (s *Stream) Health() codec.StreamHealth {
+	return codec.StreamHealth{
+		Terminal:         s.TerminalInfo(),
+		UpstreamProtocol: s.upstreamProto,
+		ClientProtocol:   s.clientProto,
+		Finished:         s.finished,
+	}
 }
 
 // New 建桥。dec/enc 必须是本次 Attempt 独立的实例。
@@ -28,6 +57,9 @@ func New(dec codec.StreamDecoder, enc codec.StreamEncoder) *Stream {
 func (s *Stream) Feed(event, data string) ([][]byte, error) {
 	if s.finished {
 		return nil, ErrClosed
+	}
+	if s.enc == nil {
+		return nil, ErrNoEncoder
 	}
 	evs, err := s.dec.Feed(event, data)
 	if err != nil {
@@ -45,6 +77,9 @@ func (s *Stream) Events(event, data string) ([]ir.Event, error) {
 }
 
 func (s *Stream) encode(evs []ir.Event) ([][]byte, error) {
+	if s.enc == nil {
+		return nil, ErrNoEncoder
+	}
 	var frames [][]byte
 	for _, ev := range evs {
 		fs, err := s.enc.Encode(ev)
@@ -57,19 +92,31 @@ func (s *Stream) encode(evs []ir.Event) ([][]byte, error) {
 }
 
 // Finish 冲刷上游残余事件并关闭客户端已开块、补终帧。幂等。
+// 若解码器 Finish 交出 EvError（如 PrematureEOF）或编码已出错，
+// 只保留错误终止帧，绝不再叠加 enc.Finish() 的正常收尾帧。
 func (s *Stream) Finish() [][]byte {
 	if s.finished {
 		return nil
 	}
 	s.finished = true
 	evs := s.dec.Finish()
+	if s.enc == nil {
+		return nil
+	}
 	frames, err := s.encode(evs)
-	if err != nil {
-		// 编码失败仍要尽力关块：Finish 的关块帧不依赖内容编码成功。
-		frames = append(frames, s.enc.Finish()...)
+	if err != nil || hasErrorEvent(evs) {
 		return frames
 	}
 	return append(frames, s.enc.Finish()...)
+}
+
+func hasErrorEvent(evs []ir.Event) bool {
+	for _, ev := range evs {
+		if ev.Type == ir.EvError {
+			return true
+		}
+	}
+	return false
 }
 
 // FinishEvents 只解码残余事件，供聚合路径收尾。幂等。

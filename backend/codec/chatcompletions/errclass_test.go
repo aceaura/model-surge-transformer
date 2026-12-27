@@ -125,8 +125,8 @@ func TestErrorEnvelopeOmitsEmptyParam(t *testing.T) {
 	}
 }
 
-// 本协议的流式形态是扁平的 choices[].delta，没有块生命周期，也就没有可
-// 悬空的状态机——无需闭合帧。但 [DONE] 必须发：客户端靠它判定流结束。
+// F-07 / G6：错误终止只发单帧 data.error，不带 finish_reason 也不带 [DONE]；
+// [DONE] 只属于正常完成终止，错误帧后直接 EOF 由官方 SDK 在 error 帧立即抛 APIError。
 func TestErrorStreamCarriesDoneWithoutFinishReason(t *testing.T) {
 	e := newStreamEncoder()
 	var joined string
@@ -146,14 +146,14 @@ func TestErrorStreamCarriesDoneWithoutFinishReason(t *testing.T) {
 	for _, f := range e.Finish() {
 		joined += string(f)
 	}
-	if !strings.Contains(joined, "[DONE]") {
-		t.Errorf("缺 [DONE]，客户端会挂到超时: %s", joined)
+	if strings.Contains(joined, "[DONE]") {
+		t.Errorf("错误收尾不得带 [DONE]: %s", joined)
 	}
 	if strings.Contains(joined, "finish_reason") {
 		t.Errorf("错误收尾不得带 finish_reason: %s", joined)
 	}
-	if strings.Count(joined, "[DONE]") != 1 {
-		t.Errorf("[DONE] 只该出现一次: %s", joined)
+	if !strings.Contains(joined, `"error"`) {
+		t.Errorf("错误收尾必须带 error 帧: %s", joined)
 	}
 }
 

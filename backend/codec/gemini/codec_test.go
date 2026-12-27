@@ -251,13 +251,25 @@ func TestStreamFoldsThoughtTokensIntoOutputAndInfersToolUse(t *testing.T) {
 
 func TestFinishSynthesizesTerminationBecauseThereIsNoTerminalFrame(t *testing.T) {
 	dec := newStreamDecoder()
+	// F-07：Gemini 的业务终止信号是候选非空 finishReason（无独立 message_stop），
+	// 见到 finishReason 后由 Finish 冲刷 IR 终止；无 finishReason 则判 PrematureEOF。
 	events, err := dec.Feed("", `{"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}`)
+	if err != nil {
+		t.Fatalf("feed: %v", err)
+	}
+	pe := dec.Finish()
+	if len(pe) != 1 || pe[0].Type != ir.EvError {
+		t.Fatalf("premature Finish must return single EvError, got %v", pe)
+	}
+
+	dec = newStreamDecoder()
+	events, err = dec.Feed("", `{"candidates":[{"content":{"parts":[{"text":"hi"}]},"finishReason":"STOP"}]}`)
 	if err != nil {
 		t.Fatalf("feed: %v", err)
 	}
 	for _, ev := range events {
 		if ev.Type == ir.EvMessageStop {
-			t.Fatal("the protocol has no terminal frame; termination must come from Finish")
+			t.Fatal("IR message_stop is emitted by Finish, not directly on finishReason chunk")
 		}
 	}
 	var kinds []ir.EventType

@@ -22,6 +22,7 @@ func TestStreamModerationDecodedIntoIR(t *testing.T) {
 	frames := []string{
 		`{"id":"c1","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"hi"}}]}`,
 		`{"id":"c1","model":"m","choices":[],"moderation":{"input":{"flagged":true},"output":{"flagged":false}}}`,
+		`{"id":"c1","model":"m","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
 		doneSentinel,
 	}
 	var agg ir.Aggregator

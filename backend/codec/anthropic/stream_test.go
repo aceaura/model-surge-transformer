@@ -200,18 +200,32 @@ func TestFinishClosesTruncatedStream(t *testing.T) {
 	}
 }
 
-// 上游没发 message_stop 时解码器要补一个，下游才知道流结束了。
+// F-07：已见非空 stop_reason 但缺 message_stop 时解码器补 message_stop（正常业务终止）；
+// 连 stop_reason 与 message_stop 都没见的断流判 PrematureEOF，只发一次 EvError 不伪造成功。
 func TestDecoderFinishSynthesizesStop(t *testing.T) {
 	dec := newStreamDecoder()
 	if _, err := dec.Feed(evMessageStart, `{"type":"message_start","message":{"id":"m"}}`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := dec.Feed(evMessageDelta, `{"type":"message_delta","delta":{"stop_reason":"end_turn"}}`); err != nil {
+		t.Fatal(err)
+	}
 	got := dec.Finish()
 	if len(got) != 1 || got[0].Type != ir.EvMessageStop {
-		t.Fatalf("Finish = %+v, want a synthesized message_stop", got)
+		t.Fatalf("confirmed stop Finish = %+v, want a synthesized message_stop", got)
 	}
 	if extra := dec.Finish(); extra != nil {
 		t.Errorf("Finish must be idempotent, got %+v", extra)
+	}
+
+	// 未见业务终止信号的断流：Finish 仅返回单个 EvError。
+	cut := newStreamDecoder()
+	if _, err := cut.Feed(evMessageStart, `{"type":"message_start","message":{"id":"m"}}`); err != nil {
+		t.Fatal(err)
+	}
+	pe := cut.Finish()
+	if len(pe) != 1 || pe[0].Type != ir.EvError {
+		t.Fatalf("premature Finish = %+v, want single EvError", pe)
 	}
 }
 

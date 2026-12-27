@@ -68,10 +68,43 @@ func rpcStatusForKind(kind ir.ErrorKind, httpStatus int) string {
 	}
 }
 
-// renderErrorBody 构造错误信封字节。
-// forStream=true 时省略数值 code：流内帧没有 HTTP 状态码，本族 streamDecoder
-// 在 code 非零时会优先按 HTTP 状态归类（KindForStatus），省略 code 才能让它走
-// status 字符串（codeKinds）精确还原 timeout / context_exceeded / content_filter。
+// streamCodeForStatus 给流内错误信封一个非零 gRPC 规范 HTTP code。
+// 官方 google-genai SDK 在 request_streamed 里直接调 APIError.raise_error(code)，
+// code 缺失（None）会让 400 <= status_code 抛 TypeError 而非 APIError。
+// 分类精确性改由本族 convertError 优先读 status 串（KindForCode）保证。
+func streamCodeForStatus(rpcStatus string, fallback int) int {
+	switch rpcStatus {
+	case "INVALID_ARGUMENT":
+		return 400
+	case "UNAUTHENTICATED":
+		return 401
+	case "PERMISSION_DENIED":
+		return 403
+	case "NOT_FOUND":
+		return 404
+	case "RESOURCE_EXHAUSTED":
+		return 429
+	case "DEADLINE_EXCEEDED":
+		return 504
+	case "UNAVAILABLE":
+		return 503
+	case "CONTEXT_LENGTH_EXCEEDED", "CONTENT_FILTER":
+		return 400
+	case "INTERNAL":
+		if fallback >= 500 && fallback < 600 {
+			return fallback
+		}
+		return 500
+	}
+	if fallback >= 400 {
+		return fallback
+	}
+	return 500
+}
+
+// renderErrorBody 构造错误信封字节。forStream=true 时保留非标准细分 status 串
+// （CONTEXT_LENGTH_EXCEEDED / CONTENT_FILTER）供本族解码器无损归类，同时写出
+// 非零数值 code 满足官方 google-genai 流内 APIError.raise_error(code) 契约。
 func renderErrorBody(err *ir.Error, forStream bool) (int, []byte) {
 	if err == nil {
 		err = ir.NewError(ir.ErrInternal, 500, "", "unknown error")
@@ -85,16 +118,13 @@ func renderErrorBody(err *ir.Error, forStream bool) (int, []byte) {
 	if forStream {
 		switch err.Kind {
 		case ir.ErrContextExceeded:
-			rpcStatus, code = "CONTEXT_LENGTH_EXCEEDED", 0
+			rpcStatus = "CONTEXT_LENGTH_EXCEEDED"
 		case ir.ErrContentFilter:
-			rpcStatus, code = "CONTENT_FILTER", 0
+			rpcStatus = "CONTENT_FILTER"
 		case ir.ErrTimeout:
-			rpcStatus, code = "DEADLINE_EXCEEDED", 0
+			rpcStatus = "DEADLINE_EXCEEDED"
 		case ir.ErrInvalidRequest, ir.ErrAuth, ir.ErrNotFound, ir.ErrRateLimit:
-			// 非上下文超限类的常规 HTTP 码都能经 KindForStatus 还原同一类：
-			// 401→Auth、404→NotFound、429→RateLimit、400→InvalidRequest。
 			if status == 413 || status == 408 || status == 425 || status == 402 {
-				code = 0
 				switch err.Kind {
 				case ir.ErrInvalidRequest:
 					rpcStatus = "INVALID_ARGUMENT"
@@ -105,14 +135,11 @@ func renderErrorBody(err *ir.Error, forStream bool) (int, []byte) {
 				}
 			}
 		default:
-			// Upstream / Internal / Canceled / Transport：用字符串 internal
-			// 或 unavailable 还原为 Upstream（KindForCode 的归宿），不带数值 code
-			// 以免 500/502/503 之外的码被 KindForStatus 误归。
-			code = 0
 			if rpcStatus != "UNAVAILABLE" {
 				rpcStatus = "INTERNAL"
 			}
 		}
+		code = streamCodeForStatus(rpcStatus, status)
 	}
 
 	detail := wireErrDetailOut{Type: "type.googleapis.com/google.rpc.BadRequest"}

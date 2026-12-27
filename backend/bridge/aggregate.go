@@ -8,11 +8,27 @@ import (
 // 零值可用；闸门撞限经 Overflow 查询，异常终止经 IncompleteTools 与
 // 响应完成态表达，调用方不得只看 error == nil 当正常响应。
 type Aggregate struct {
-	agg ir.Aggregator
+	agg     ir.Aggregator
+	lastErr *ir.Error
 }
 
-// Add 累积一个事件。
-func (a *Aggregate) Add(ev ir.Event) { a.agg.Add(ev) }
+// Add 累积一个事件；EvError 记入 LastError，不写入响应正文或终止原因。
+func (a *Aggregate) Add(ev ir.Event) {
+	if ev.Type == ir.EvError && ev.Err != nil {
+		errCopy := *ev.Err
+		a.lastErr = &errCopy
+	}
+	a.agg.Add(ev)
+}
+
+// LastError 返回聚合过程中见到的最后一个流内错误（无则 nil）。
+func (a *Aggregate) LastError() *ir.Error {
+	if a.lastErr == nil {
+		return nil
+	}
+	cp := *a.lastErr
+	return &cp
+}
 
 // AddAll 累积一批事件。
 func (a *Aggregate) AddAll(evs []ir.Event) {
@@ -30,3 +46,9 @@ func (a *Aggregate) IncompleteTools() []string { return a.agg.IncompleteTools() 
 // Response 物化聚合结果。异常终止时响应带完成状态与残片证据，
 // 不伪装正常 completed。
 func (a *Aggregate) Response() *ir.Response { return a.agg.Response() }
+
+// UnsafeToClose 返回不能照常收尾的块标签（截断工具入参、未签名思考块）。
+func (a *Aggregate) UnsafeToClose() []string { return a.agg.UnsafeToClose() }
+
+// HasOpenBlocks 报告是否有块在流结束时仍未收到闭合帧。
+func (a *Aggregate) HasOpenBlocks() bool { return a.agg.HasOpenBlocks() }

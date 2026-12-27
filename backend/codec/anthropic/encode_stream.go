@@ -488,6 +488,14 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 		return e.closeFrames(ev.Index), nil
 
 	case ir.EvMessageDelta:
+		// 官方聚合器对 message_delta.stop_reason 直接覆盖赋值：空 StopReason
+		// 的进度事件只合并 usage，不发 message_delta，避免把 stop_reason 洗成 null。
+		if ev.StopReason == "" {
+			if ev.Usage != nil {
+				ir.MergeUsage(&e.usage, *ev.Usage)
+			}
+			return nil, nil
+		}
 		// 档位也可能只在收尾帧到达（chat 系上游的后续 chunk 才带、
 		// 非流式响应投影成事件时就是这样）。message_delta 没有
 		// service_tier 槽位：message_start 已经带过就算了，没带过
@@ -538,10 +546,9 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 	case ir.EvError:
 		// 先闭合已开的块，再发错误帧。
 		//
-		// 闭合块与「宣告这轮正常结束」是两件事：前者让客户端 SDK 的块状态机
-		// 收束，后者才会让它以为这轮成功。只做前者——errored 置位后 Finish()
-		// 仍然什么都不补，message_delta 与 message_stop 一帧都不会出现。
-		out := e.closeAll()
+		// 错误收尾只发 content_block_stop：不补 "{}" 参数增量、不发 message_delta、
+		// 不发 message_stop，避免把半个工具参数伪装成合法空调用。
+		out := e.closeOpenBlocksForError()
 		e.errored = true
 		// 流内错误帧与非流式 RenderErrorLossy 渲染的是同一个 {type,message} 信封、
 		// 丢的是同一维 param：非流式经 RenderErrorLossy 报出，流式此前静默——同族
@@ -724,6 +731,29 @@ func (e *streamEncoder) close(index int) {
 }
 
 // closeAll 按开启顺序闭合仍开着的块。
+// closeOpenBlocksForError 仅闭合仍打开的块并清理工具追踪状态，不补任何参数增量。
+func (e *streamEncoder) closeOpenBlocksForError() [][]byte {
+	var out [][]byte
+	for _, idx := range e.blockOrder {
+		if !e.openBlocks[idx] {
+			continue
+		}
+		ci, mapped := e.clientIndex(idx)
+		e.close(idx)
+		delete(e.toolPending, idx)
+		delete(e.toolArgs, idx)
+		if !mapped {
+			continue
+		}
+		if frame, err := marshalFrame(evContentBlockStop, contentBlockStopEvent{
+			Type: evContentBlockStop, Index: ci,
+		}); err == nil {
+			out = append(out, frame)
+		}
+	}
+	return out
+}
+
 func (e *streamEncoder) closeAll() [][]byte {
 	var out [][]byte
 	for _, idx := range e.blockOrder {

@@ -2633,9 +2633,26 @@ func terminationCases() []terminationCase {
 	}
 }
 
-// TestTerminationMatrixClosesOutCleanly 是收尾矩阵：三类成色 × 4 上游 × 3 客户端。
-// 每格的共同要求是「客户端一定拿到合法终止标志」——断流不能让客户端挂在
-// 半开的流上等超时；各成色自己的要求由 verify 补充。
+// errorTerminatorForTest 是各协议断流（PrematureEOF）时的错误终态标志。
+func errorTerminatorForTest(protocol string) string {
+	switch protocol {
+	case codec.ProtocolAnthropic:
+		return "event: error"
+	case codec.ProtocolChatCompletions:
+		return `"code":"stream_premature_eof"`
+	case codec.ProtocolResponses:
+		return "response.failed"
+	case codec.ProtocolGemini:
+		return `"error"`
+	default:
+		return ""
+	}
+}
+
+// TestTerminationMatrixClosesOutCleanly 是收尾矩阵：三类成色 × 4 上游 × 4 客户端。
+// F-07 后无业务终止信号的断流不再伪造 message_stop/[DONE]/response.completed/finishReason，
+// 而是下发显式错误终态帧（也不补 [DONE]）；客户端拿到确定终态后报错退出，
+// 各成色对已有内容的保留由 verify 补充。
 func TestTerminationMatrixClosesOutCleanly(t *testing.T) {
 	for _, tc := range terminationCases() {
 		for _, up := range outboundNames() {
@@ -2646,8 +2663,11 @@ func TestTerminationMatrixClosesOutCleanly(t *testing.T) {
 			for _, client := range inboundNames() {
 				t.Run(tc.name+"/"+up+"→"+client, func(t *testing.T) {
 					rendered := renderStream(t, client, decodeStream(t, up, raw))
-					if want := terminator(client); !strings.Contains(rendered, want) {
-						t.Fatalf("断流后客户端未收到终止标志 %q\n%s", want, rendered)
+					if want := errorTerminatorForTest(client); !strings.Contains(rendered, want) {
+						t.Fatalf("断流后客户端未收到错误终态标志 %q\n%s", want, rendered)
+					}
+					if bad := terminator(client); bad != "" && strings.Contains(rendered, bad) {
+						t.Fatalf("断流不得伪装正常完成标志 %q\n%s", bad, rendered)
 					}
 					tc.verify(t, client, aggregator(t, up, raw), aggregator(t, client, rendered), rendered)
 				})

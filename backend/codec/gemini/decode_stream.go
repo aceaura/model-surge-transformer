@@ -22,6 +22,11 @@ import (
 type streamDecoder struct {
 	started bool
 	done    bool
+	// irHalted / errEmitted 实现 EvError 外部输出锁。
+	irHalted        bool
+	errEmitted      bool
+	sawBusinessStop bool
+	terminal        ir.TerminalInfo
 
 	// current 是当前开着的块。本协议的 parts 没有索引，
 	// 只能靠「种类是否变化」判断该续写还是该另起一块。
@@ -158,6 +163,9 @@ func (d *streamDecoder) Notes() []string {
 }
 
 func (d *streamDecoder) Feed(event, data string) ([]ir.Event, error) {
+	if d.done || d.irHalted {
+		return nil, nil
+	}
 	out, split, err := codec.FeedWithSplit(event, data, d.feedOne)
 	if split {
 		d.notes = append(d.notes, codec.MultipleJSONDocsNote)
@@ -185,7 +193,8 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 	}
 	// 错误可能以流内帧的形式出现，而非 HTTP 状态码。
 	if frame.Error != nil {
-		return []ir.Event{{Type: ir.EvError, Err: convertError(frame.Error.Code, frame.Error)}}, nil
+		d.done = true
+		return d.emitErrorOnce(convertError(0, frame.Error)), nil
 	}
 
 	var out []ir.Event
@@ -210,6 +219,10 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 	if frame.PromptFeedback != nil {
 		if frame.PromptFeedback.BlockReason != "" {
 			d.stopReason = ir.StopContentFilter
+			d.sawBusinessStop = true
+			d.terminal.SawTerminalSignal = true
+			d.terminal.StopReason = d.stopReason
+			d.terminal.State = ir.TerminalStateForStopReason(d.stopReason)
 			// 停因只说「被内容过滤挡了」，具体哪条策略命中在原文串里，带出。
 			d.notes = append(d.notes, codec.BlockReasonNote(frame.PromptFeedback.BlockReason))
 		}
@@ -263,6 +276,12 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 		if cand.FinishReason != "" {
 			sr := convertFinishReason(cand.FinishReason)
 			d.stopReason = sr
+			if sr != "" {
+				d.sawBusinessStop = true
+				d.terminal.SawTerminalSignal = true
+				d.terminal.StopReason = sr
+				d.terminal.State = ir.TerminalStateForStopReason(sr)
+			}
 			// 折进 content_filter 且失真（MALFORMED_FUNCTION_CALL / 未识别枚举）：
 			// 把原枚举回带报出，别把「重试即可」的失真标签静默贴给客户端。
 			if sr == ir.StopContentFilter && finishReasonMisfold(cand.FinishReason) {
@@ -630,13 +649,18 @@ func (d *streamDecoder) callID(call *wireFunctionCall) string {
 	return codec.SynthToolID(d.messageID, call.Name, d.callCounter)
 }
 
-// Finish 补终止事件。本协议的流没有终止标记，读完即结束，
-// 所以这些事件必然由这里产出，而不是像别的协议那样可能已在流内出现。
+// Finish 补终止事件。Gemini 无独立 message_stop，但必须以非空 finishReason
+// 为业务终止前提；无 finishReason 的 EOF 判 PrematureEOF 发一次 EvError，
+// 绝不把半截工具参数伪装成 StopToolUse/StopEndTurn。
 func (d *streamDecoder) Finish() []ir.Event {
-	if d.done {
+	if d.done || d.irHalted {
 		return nil
 	}
 	d.done = true
+	if !d.sawBusinessStop && d.stopReason == "" {
+		d.terminal.State = ir.TerminalPrematureEOF
+		return d.emitErrorOnce(codec.PrematureEOFError())
+	}
 	out := d.closeCurrent()
 	delta := ir.Event{Type: ir.EvMessageDelta, StopReason: d.stopReason, Usage: d.usage, ServiceTier: d.serviceTier}
 	if delta.StopReason == "" {
@@ -645,7 +669,40 @@ func (d *streamDecoder) Finish() []ir.Event {
 	if d.sawCall && delta.StopReason == ir.StopEndTurn {
 		delta.StopReason = ir.StopToolUse
 	}
+	d.terminal.SawTerminalSignal = true
+	d.terminal.StopReason = delta.StopReason
+	d.terminal.State = ir.TerminalStateForStopReason(delta.StopReason)
+	d.terminal.Usage = d.usage
 	return append(out, delta, ir.Event{Type: ir.EvMessageStop})
+}
+
+func (d *streamDecoder) emitErrorOnce(e *ir.Error) []ir.Event {
+	if d.errEmitted {
+		return nil
+	}
+	d.errEmitted = true
+	d.irHalted = true
+	d.terminal.SawErrorEvent = true
+	if d.terminal.State == "" || d.terminal.State == ir.TerminalInProgress {
+		if e != nil && e.Kind == ir.ErrCanceled {
+			d.terminal.State = ir.TerminalCanceled
+		} else {
+			d.terminal.State = ir.TerminalFailed
+		}
+	}
+	if e != nil {
+		d.terminal.ErrorKind = e.Kind
+		d.terminal.ErrorCode = e.Code
+	}
+	return []ir.Event{{Type: ir.EvError, Err: e}}
+}
+
+// TerminalInfo 实现 codec.StreamTerminalInfo 可选接口。
+func (d *streamDecoder) TerminalInfo() ir.TerminalInfo {
+	if d.terminal.Usage == nil && d.usage != nil {
+		d.terminal.Usage = d.usage
+	}
+	return d.terminal.Clone()
 }
 
 // DecodeResponse 解非流式响应。数据面对上游一律流式，
@@ -896,6 +953,13 @@ func convertError(status int, e *wireError) *ir.Error {
 	// 此时以体内的 code 为准。
 	if status == 0 {
 		status = e.Code
+		// 流内帧优先按 status 串精确归类（CONTEXT_LENGTH_EXCEEDED / CONTENT_FILTER /
+		// DEADLINE_EXCEEDED 不会被数值 HTTP code 的 KindForStatus 粗化成普通 400/504 upstream）。
+		if k, ok := codec.KindForCode(e.Status); ok {
+			msg := codec.RefineMessage(e.Message)
+			err := ir.NewError(k, status, e.Status, msg)
+			return err
+		}
 	}
 	// 消息位上可能是被字符串化的下游错误体，取出里面的真消息再归类：
 	// 上下文超限的判定要看消息文本，读到一串转义引号就判不出来了。

@@ -20,6 +20,12 @@ import (
 type streamDecoder struct {
 	started bool
 	done    bool
+	// irHalted / errEmitted 实现 EvError 外部输出锁；与业务终态锁 done 分离，
+	// 使裸 error 之后仍能吸收 response.failed 的内部详情而不重复输出 IR。
+	irHalted        bool
+	errEmitted      bool
+	sawBusinessStop bool
+	terminal        ir.TerminalInfo
 	// open 是仍开着的块，按分配顺序排列。用切片而非 map 是因为
 	// 闭合要按开启顺序，且 itemDone 要按键前缀成批查找。
 	open []slot
@@ -223,6 +229,12 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 	if kind == "" {
 		kind = ev.Type
 	}
+	if d.irHalted {
+		if kind == evFailed {
+			d.absorbFailed(ev)
+		}
+		return nil, nil
+	}
 
 	switch kind {
 	case evCreated, evInProgress:
@@ -402,17 +414,14 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		return d.complete(ev), nil
 
 	case evError:
-		// 错误是终止性的：收流，后续帧不再产生正常收尾（否则 completed
-		// 会把已经报错的流伪装成 StopEndTurn 正常结束）。
-		// 但不检查 d.done：错误详情可能迟于收尾帧到达（上游实现不一），
-		// 那时仍要把错误交出去。重复的错误帧用 sawError 去重。
-		d.done = true
-		if d.sawError {
+		// 裸 error 立即对外交一次 EvError 并锁死 IR 输出（irHalted），
+		// 但不置 done：后续 response.failed 仍可经 absorbFailed 合并内部详情。
+		if d.sawError || d.done {
 			return nil, nil
 		}
 		d.sawError = true
-		return []ir.Event{{Type: ir.EvError,
-			Err: streamError(ev, "upstream stream error")}}, nil
+		d.terminal.State = ir.TerminalFailed
+		return d.emitErrorOnce(streamError(ev, "upstream stream error")), nil
 
 	case evReasoningSummaryPartAdded:
 		// 推理摘要 part 边界标记：正文随 reasoning_summary_part.done 回补，
@@ -627,12 +636,28 @@ func (d *streamDecoder) rememberSig(key, sig string) {
 	}
 }
 
-// complete 收尾：闭合残留块，发 message_delta 与 message_stop。
+// complete 收尾：completed/incomplete 闭合残留块并发真实终止原因；
+// response.failed 只发一次 EvError，绝不补发正常 message_delta/message_stop。
 func (d *streamDecoder) complete(ev wireStreamEvent) []ir.Event {
 	if d.done {
 		return nil
 	}
+	if ev.Type == evFailed {
+		d.done = true
+		d.sawBusinessStop = true
+		d.terminal.SawTerminalSignal = true
+		d.terminal.State = ir.TerminalFailed
+		d.sawError = true
+		if ev.Response != nil && ev.Response.Usage != nil {
+			u := convertUsage(*ev.Response.Usage)
+			d.usage = &u
+		}
+		d.terminal.Usage = d.usage
+		return d.emitErrorOnce(streamError(ev, "upstream response failed"))
+	}
 	d.done = true
+	d.sawBusinessStop = true
+	d.terminal.SawTerminalSignal = true
 	out := d.start(ev)
 	out = append(out, d.closeAll()...)
 
@@ -675,16 +700,9 @@ func (d *streamDecoder) complete(ev wireStreamEvent) []ir.Event {
 	if delta.StopReason == "" {
 		delta.StopReason = ir.StopEndTurn
 	}
-	// failed 帧恒交错误再收束流：错误详情可能已在裸 error 帧交出去
-	// （sawError 去重），但 failed 不带任何错误体时也不能让流伪装成
-	// 正常结束——至少给一个兜底错误。
-	if ev.Type == evFailed && !d.sawError {
-		d.sawError = true
-		out = append(out, ir.Event{
-			Type: ir.EvError,
-			Err:  streamError(ev, "upstream response failed"),
-		})
-	}
+	d.terminal.StopReason = delta.StopReason
+	d.terminal.State = ir.TerminalStateForStopReason(delta.StopReason)
+	d.terminal.Usage = d.usage
 	return append(out, delta, ir.Event{Type: ir.EvMessageStop})
 }
 
@@ -813,12 +831,64 @@ func (d *streamDecoder) delivered(index int) string {
 	return ""
 }
 
-// Finish 处理上游没发终止帧就断流的情况。
+// Finish 处理上游没发终止帧就断流的情况：判 PrematureEOF 只发一次 EvError。
 func (d *streamDecoder) Finish() []ir.Event {
-	if d.done {
+	if d.done || d.irHalted {
 		return nil
 	}
-	return d.complete(wireStreamEvent{})
+	d.done = true
+	d.terminal.State = ir.TerminalPrematureEOF
+	return d.emitErrorOnce(codec.PrematureEOFError())
+}
+
+// absorbFailed 在已对外发出裸 error 后吸收后续 response.failed 的内部详情，
+// 只更新 TerminalInfo 与内部 usage/errCause，绝不向 IR 返回值追加事件。
+func (d *streamDecoder) absorbFailed(ev wireStreamEvent) {
+	d.sawBusinessStop = true
+	d.terminal.SawTerminalSignal = true
+	if ev.Response != nil && ev.Response.Usage != nil {
+		u := convertUsage(*ev.Response.Usage)
+		d.usage = &u
+		d.terminal.Usage = d.usage
+	}
+	if fe := streamError(ev, ""); fe != nil && fe.Message != "" {
+		// 合并后的详情写进 ErrorCode 旁注由 TerminalInfo 反映，首条已发出的
+		// 客户端错误帧字节不撤回；原始 code 保留用于服务端排障。
+		if fe.Code != "" {
+			d.terminal.ErrorCode = fe.Code
+		}
+	}
+}
+
+func (d *streamDecoder) emitErrorOnce(e *ir.Error) []ir.Event {
+	if d.errEmitted {
+		return nil
+	}
+	d.errEmitted = true
+	d.irHalted = true
+	d.terminal.SawErrorEvent = true
+	if d.terminal.State == "" || d.terminal.State == ir.TerminalInProgress {
+		if e != nil && e.Kind == ir.ErrCanceled {
+			d.terminal.State = ir.TerminalCanceled
+		} else {
+			d.terminal.State = ir.TerminalFailed
+		}
+	}
+	if e != nil {
+		d.terminal.ErrorKind = e.Kind
+		if e.Code != "" {
+			d.terminal.ErrorCode = e.Code
+		}
+	}
+	return []ir.Event{{Type: ir.EvError, Err: e}}
+}
+
+// TerminalInfo 实现 codec.StreamTerminalInfo 可选接口。
+func (d *streamDecoder) TerminalInfo() ir.TerminalInfo {
+	if d.terminal.Usage == nil && d.usage != nil {
+		d.terminal.Usage = d.usage
+	}
+	return d.terminal.Clone()
 }
 
 // slot 取键对应的块索引，首次出现时同时产出 block_start。

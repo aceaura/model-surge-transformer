@@ -125,7 +125,7 @@ func TestModalityUsageNonStreamingNoNoteWhenAllMapped(t *testing.T) {
 // 流式：模态明细经终止 EvMessageDelta 带回并聚合进 IR，不可归一的经 Notes() 报出。
 func TestModalityUsageStreaming(t *testing.T) {
 	dec := newStreamDecoder()
-	if _, err := dec.Feed("", `{"candidates":[{"content":{"parts":[{"text":"hi"}]}}],`+
+	if _, err := dec.Feed("", `{"candidates":[{"content":{"parts":[{"text":"hi"}]},"finishReason":"STOP"}],`+
 		`"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":50,`+
 		`"promptTokensDetails":[{"modality":"IMAGE","tokenCount":40}],`+
 		`"candidatesTokensDetails":[{"modality":"AUDIO","tokenCount":9},{"modality":"VIDEO","tokenCount":41}]}}`); err != nil {

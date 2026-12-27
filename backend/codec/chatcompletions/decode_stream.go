@@ -19,6 +19,13 @@ import (
 // 并在首次出现时补发 block_start、在流结束时补发 block_stop。
 type streamDecoder struct {
 	started bool
+	// irHalted / errEmitted 实现 EvError 外部输出锁。
+	irHalted   bool
+	errEmitted bool
+	// sawBusinessStop 记录主候选是否已给出非空 finish_reason。
+	sawBusinessStop bool
+	sawDoneSentinel bool
+	terminal        ir.TerminalInfo
 	// slots 把语义槽位映射到块索引。键是 "text" / "reasoning"。
 	// 工具调用不走这里：它要缓冲入参并延迟宣告，状态见 toolSlots。
 	slots map[string]int
@@ -116,6 +123,9 @@ func newStreamDecoder() *streamDecoder {
 }
 
 func (d *streamDecoder) Feed(event, data string) ([]ir.Event, error) {
+	if d.irHalted || d.done {
+		return nil, nil
+	}
 	out, split, err := codec.FeedWithSplit(event, data, d.feedOne)
 	if split {
 		d.notes = append(d.notes, codec.MultipleJSONDocsNote)
@@ -135,7 +145,12 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 		return nil, nil
 	}
 	if data == doneSentinel {
-		return d.finish(), nil
+		// [DONE] 只是传输结束哨兵，不单独代表业务正常完成。
+		d.sawDoneSentinel = true
+		if d.sawBusinessStop || d.stopReason != "" {
+			return d.finishConfirmed(), nil
+		}
+		return nil, nil
 	}
 
 	var chunk wireResponse
@@ -148,7 +163,8 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 	// 有些实现把错误塞进流内的 chunk 而非独立的 HTTP 状态码。
 	var env wireErrorEnvelope
 	if json.Unmarshal([]byte(data), &env) == nil && env.Error.Message != "" {
-		return []ir.Event{{Type: ir.EvError, Err: convertError(0, &env.Error)}}, nil
+		d.done = true
+		return d.emitErrorOnce(convertError(0, &env.Error)), nil
 	}
 
 	if chunk.ServiceTier != "" {
@@ -195,6 +211,12 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 		}
 		if choice.FinishReason != "" {
 			d.stopReason = convertFinishReason(choice.FinishReason)
+			if d.stopReason != "" {
+				d.sawBusinessStop = true
+				d.terminal.SawTerminalSignal = true
+				d.terminal.StopReason = d.stopReason
+				d.terminal.State = ir.TerminalStateForStopReason(d.stopReason)
+			}
 			// 块在此闭合，但 message_delta 要等 usage 帧，故不在这里发。
 			out = append(out, d.closeAll()...)
 		}
@@ -555,23 +577,69 @@ func (d *streamDecoder) Notes() []string {
 	return codec.DedupeNotes(notes)
 }
 
-// finish 收尾：闭合残留块，补一帧带 stop_reason 与 usage 的 message_delta，
-// 再发 message_stop。
+// finish 按终止契约收尾：仅在已确认 finish_reason 时冲刷真实终止原因；
+// 未见 finish_reason 的 EOF（含仅有 [DONE]）一律走 PrematureEOF 错误。
 func (d *streamDecoder) finish() []ir.Event {
-	if d.done {
+	if d.done || d.irHalted {
+		return nil
+	}
+	if d.sawBusinessStop || d.stopReason != "" {
+		return d.finishConfirmed()
+	}
+	d.done = true
+	d.terminal.State = ir.TerminalPrematureEOF
+	return d.emitErrorOnce(codec.PrematureEOFError())
+}
+
+func (d *streamDecoder) finishConfirmed() []ir.Event {
+	if d.done || d.irHalted {
 		return nil
 	}
 	d.done = true
 	out := d.closeAll()
 	delta := ir.Event{Type: ir.EvMessageDelta, StopReason: d.stopReason, Usage: d.usage,
 		ServiceTier: d.serviceTier, SystemFingerprint: d.fingerprint, Moderation: d.moderation}
-	if delta.StopReason == "" {
-		delta.StopReason = ir.StopEndTurn
+	d.terminal.SawTerminalSignal = true
+	d.terminal.StopReason = delta.StopReason
+	d.terminal.State = ir.TerminalStateForStopReason(delta.StopReason)
+	d.terminal.Usage = d.usage
+	if !d.sawDoneSentinel {
+		d.notes = append(d.notes,
+			"upstream stream ended after finish_reason without [DONE] sentinel; completed business termination with recorded stop_reason preserved")
 	}
 	return append(out, delta, ir.Event{Type: ir.EvMessageStop})
 }
 
-// Finish 处理上游没发 [DONE] 就断流的情况。
+func (d *streamDecoder) emitErrorOnce(e *ir.Error) []ir.Event {
+	if d.errEmitted {
+		return nil
+	}
+	d.errEmitted = true
+	d.irHalted = true
+	d.terminal.SawErrorEvent = true
+	if d.terminal.State == "" || d.terminal.State == ir.TerminalInProgress {
+		if e != nil && e.Kind == ir.ErrCanceled {
+			d.terminal.State = ir.TerminalCanceled
+		} else {
+			d.terminal.State = ir.TerminalFailed
+		}
+	}
+	if e != nil {
+		d.terminal.ErrorKind = e.Kind
+		d.terminal.ErrorCode = e.Code
+	}
+	return []ir.Event{{Type: ir.EvError, Err: e}}
+}
+
+// TerminalInfo 实现 codec.StreamTerminalInfo 可选接口。
+func (d *streamDecoder) TerminalInfo() ir.TerminalInfo {
+	if d.terminal.Usage == nil && d.usage != nil {
+		d.terminal.Usage = d.usage
+	}
+	return d.terminal.Clone()
+}
+
+// Finish 处理上游流结束时的收尾（正常终止冲刷或 PrematureEOF 错误）。
 func (d *streamDecoder) Finish() []ir.Event { return d.finish() }
 
 // DecodeResponse 解非流式响应。数据面对上游一律流式，

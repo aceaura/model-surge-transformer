@@ -58,7 +58,7 @@ func TestServiceTierAbsentStaysEmpty(t *testing.T) {
 // 聚合后落进 IR.Response.ServiceTier（与非流式同口径）。
 func TestServiceTierEchoDecodedStreaming(t *testing.T) {
 	dec := newStreamDecoder()
-	if _, err := dec.Feed("", `{"candidates":[{"content":{"parts":[{"text":"hi"}]}}],`+
+	if _, err := dec.Feed("", `{"candidates":[{"content":{"parts":[{"text":"hi"}]},"finishReason":"STOP"}],`+
 		`"usageMetadata":{"candidatesTokenCount":10,"serviceTier":"priority"}}`); err != nil {
 		t.Fatalf("Feed: %v", err)
 	}

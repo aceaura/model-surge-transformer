@@ -14,6 +14,17 @@ import (
 type streamDecoder struct {
 	// stopped 记录是否已见 message_stop，避免 Finish 重复补发。
 	stopped bool
+	// irHalted / errEmitted 实现 EvError 外部输出锁：一旦发出 EvError，
+	// Feed 与 Finish 后续返回恒为 nil，不补闭合块或 message_stop。
+	irHalted   bool
+	errEmitted bool
+	// sawBusinessStop 记录是否见过非空 stop_reason 的 message_delta 或 message_stop。
+	sawBusinessStop bool
+	sawStopReason   bool
+	sentDelta       bool
+	stopReason      ir.StopReason
+	usage           *ir.Usage
+	terminal        ir.TerminalInfo
 	// notes 记录改写说明，走响应侧诊断通道。
 	notes []string
 	// droppedUnknown 不认识的事件型/delta 型计数：静默丢弃会让官方新增的
@@ -53,6 +64,9 @@ func (d *streamDecoder) Notes() []string {
 }
 
 func (d *streamDecoder) Feed(event, data string) ([]ir.Event, error) {
+	if d.irHalted {
+		return nil, nil
+	}
 	out, split, err := codec.FeedWithSplit(event, data, d.feedOne)
 	if split {
 		d.notes = append(d.notes, codec.MultipleJSONDocsNote)
@@ -203,27 +217,50 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		return []ir.Event{{Type: ir.EvBlockStop, Index: ev.Index}}, nil
 
 	case evMessageDelta:
-		out := ir.Event{Type: ir.EvMessageDelta}
-		if ev.Delta != nil {
-			out.StopReason = convertStopReason(ev.Delta.StopReason)
-			out.StopSequence = adoptStopSequence(out.StopReason, ev.Delta.StopSequence)
-			// 容器回显也可能落在 message_delta 上（官方 Delta.container）。
-			out.Container = decodeContainer(ev.Delta.Container)
-			// 拒绝档的结构化分类同样只随 message_delta 抵达。
-			out.StopDetails = decodeStopDetails(ev.Delta.StopDetails)
-		}
 		if ev.Usage != nil {
 			u := convertUsage(*ev.Usage)
-			out.Usage = &u
+			if d.usage == nil {
+				d.usage = &u
+			} else {
+				ir.MergeUsage(d.usage, u)
+			}
+			d.terminal.Usage = d.usage
 		}
+		// 官方聚合器对 message_delta 的 stop_reason 是直接覆盖赋值：中段
+		// stop_reason:null 的进度帧会把已确认的 stop_reason 洗回 None。
+		// 因此只把携带非空 stop_reason 的终止帧作为 EvMessageDelta 交出，
+		// 中段 usage 帧只更新内部缓存，合并进终止帧统一交付。
+		if ev.Delta == nil || ev.Delta.StopReason == "" {
+			return nil, nil
+		}
+		out := ir.Event{Type: ir.EvMessageDelta}
+		out.StopReason = convertStopReason(ev.Delta.StopReason)
+		out.StopSequence = adoptStopSequence(out.StopReason, ev.Delta.StopSequence)
+		out.Container = decodeContainer(ev.Delta.Container)
+		out.StopDetails = decodeStopDetails(ev.Delta.StopDetails)
+		out.Usage = d.usage
+		d.sawBusinessStop = true
+		d.sawStopReason = true
+		d.sentDelta = true
+		d.stopReason = out.StopReason
+		d.terminal.SawTerminalSignal = true
+		d.terminal.StopReason = out.StopReason
+		d.terminal.State = ir.TerminalStateForStopReason(out.StopReason)
 		return []ir.Event{out}, nil
 
 	case evMessageStop:
 		d.stopped = true
+		d.sawBusinessStop = true
+		d.terminal.SawTerminalSignal = true
+		if d.terminal.State == "" || d.terminal.State == ir.TerminalInProgress {
+			d.terminal.State = ir.TerminalStateForStopReason(d.stopReason)
+		}
+		d.terminal.StopReason = d.stopReason
+		d.terminal.Usage = d.usage
 		return []ir.Event{{Type: ir.EvMessageStop}}, nil
 
 	case evError:
-		return []ir.Event{{Type: ir.EvError, Err: convertError(0, ev.Error)}}, nil
+		return d.emitErrorOnce(convertError(0, ev.Error)), nil
 
 	default:
 		// 未知事件型：跳过而非报错（上游新增事件不该让整个流失败），
@@ -233,14 +270,57 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 	}
 }
 
-// Finish 在上游没发 message_stop 就结束流时补一个：
-// 下游编码器依赖它闭合流，缺了客户端会一直等。
+// Finish 按终止契约收尾：已确认业务终止只补齐缺失的 message_stop；
+// 未达业务终止即 EOF 判 PrematureEOF，只发一次 EvError，绝不伪造 end_turn。
 func (d *streamDecoder) Finish() []ir.Event {
-	if d.stopped {
+	if d.irHalted || d.stopped {
 		return nil
 	}
 	d.stopped = true
-	return []ir.Event{{Type: ir.EvMessageStop}}
+	if d.sawBusinessStop {
+		d.terminal.State = ir.TerminalStateForStopReason(d.stopReason)
+		d.terminal.StopReason = d.stopReason
+		d.terminal.Usage = d.usage
+		var out []ir.Event
+		if d.sawStopReason && !d.sentDelta {
+			out = append(out, ir.Event{Type: ir.EvMessageDelta, StopReason: d.stopReason, Usage: d.usage})
+		}
+		out = append(out, ir.Event{Type: ir.EvMessageStop})
+		d.notes = append(d.notes,
+			"upstream stream ended after stop_reason without message_stop; completed business termination with terminal stop_reason preserved")
+		return out
+	}
+	d.terminal.State = ir.TerminalPrematureEOF
+	return d.emitErrorOnce(codec.PrematureEOFError())
+}
+
+func (d *streamDecoder) emitErrorOnce(e *ir.Error) []ir.Event {
+	if d.errEmitted {
+		return nil
+	}
+	d.errEmitted = true
+	d.irHalted = true
+	d.terminal.SawErrorEvent = true
+	if d.terminal.State == "" || d.terminal.State == ir.TerminalInProgress {
+		if e != nil && e.Kind == ir.ErrCanceled {
+			d.terminal.State = ir.TerminalCanceled
+		} else {
+			d.terminal.State = ir.TerminalFailed
+		}
+	}
+	if e != nil {
+		d.terminal.ErrorKind = e.Kind
+		d.terminal.ErrorCode = e.Code
+	}
+	return []ir.Event{{Type: ir.EvError, Err: e}}
+}
+
+// TerminalInfo 实现 codec.StreamTerminalInfo 可选接口。
+func (d *streamDecoder) TerminalInfo() ir.TerminalInfo {
+	if d.terminal.Usage == nil && d.usage != nil {
+		d.terminal.Usage = d.usage
+	}
+	return d.terminal.Clone()
 }
 
 // DecodeResponse 解非流式响应。数据面对上游一律流式，

@@ -128,7 +128,15 @@ func TestTruncatedPendingKeepsRaw(t *testing.T) {
 		t.Fatalf("feed: %v", err)
 	}
 
+	// F-07 后流结束须有业务终止原因才走正常冲刷：补 finish_reason=tool_calls。
+	finEvents, err := d.Feed("", `{"id":"c","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`)
+	if err != nil {
+		t.Fatalf("feed finish_reason: %v", err)
+	}
 	var agg ir.Aggregator
+	for _, ev := range finEvents {
+		agg.Add(ev)
+	}
 	for _, ev := range d.Finish() {
 		agg.Add(ev)
 	}
@@ -155,7 +163,14 @@ func TestCompletePendingSurvivesFinish(t *testing.T) {
 		t.Fatalf("feed: %v", err)
 	}
 
+	finEvents, err := d.Feed("", `{"id":"c","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`)
+	if err != nil {
+		t.Fatalf("feed finish_reason: %v", err)
+	}
 	var agg ir.Aggregator
+	for _, ev := range finEvents {
+		agg.Add(ev)
+	}
 	for _, ev := range d.Finish() {
 		agg.Add(ev)
 	}

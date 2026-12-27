@@ -158,9 +158,8 @@ func TestFinishAfterBareErrorIsSilent(t *testing.T) {
 	}
 }
 
-// 迟到的错误详情（completed 之后才来的裸 error 帧）仍要交出去：
-// 上游实现不一，错误帧可能排在收尾帧后面。
-func TestLateBareErrorAfterCompletedIsDelivered(t *testing.T) {
+// F-07 终态锁：response.completed 已是业务终态，迟到裸 error 不得推翻已完成结果。
+func TestLateBareErrorAfterCompletedIsDropped(t *testing.T) {
 	dec := newStreamDecoder()
 	if _, err := dec.Feed("response.completed",
 		`{"type":"response.completed","response":{"id":"r1","status":"completed"}}`); err != nil {
@@ -171,7 +170,10 @@ func TestLateBareErrorAfterCompletedIsDelivered(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Feed error: %v", err)
 	}
-	if len(events) != 1 || events[0].Type != ir.EvError || events[0].Err.Message != "late boom" {
-		t.Fatalf("events = %#v, want the late error delivered", events)
+	if len(events) != 0 {
+		t.Fatalf("events = %#v, want late error after completed dropped", events)
+	}
+	if dec.TerminalInfo().State != ir.TerminalCompleted {
+		t.Fatalf("terminal state = %q, want completed", dec.TerminalInfo().State)
 	}
 }

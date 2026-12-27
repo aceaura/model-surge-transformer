@@ -16,6 +16,7 @@ func TestStreamFingerprintOnStartAndFinish(t *testing.T) {
 	dec := newStreamDecoder()
 	frames := []string{
 		`{"id":"c1","model":"m","system_fingerprint":"fp_1","choices":[{"index":0,"delta":{"role":"assistant","content":"hi"}}]}`,
+		`{"id":"c1","model":"m","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
 		doneSentinel,
 	}
 	var start, delta *ir.Event
@@ -48,6 +49,7 @@ func TestStreamFingerprintLateArrival(t *testing.T) {
 	frames := []string{
 		`{"id":"c1","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"a"}}]}`,
 		`{"id":"c1","model":"m","system_fingerprint":"fp_late","choices":[{"index":0,"delta":{"content":"b"}}]}`,
+		`{"id":"c1","model":"m","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
 		doneSentinel,
 	}
 	var delta *ir.Event

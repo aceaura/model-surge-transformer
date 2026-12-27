@@ -158,7 +158,7 @@ func TestStreamErrorHasATerminalEvent(t *testing.T) {
 	// 各协议的失败终态信号。anthropic 的 error 帧自身即终态。
 	terminal := map[string]string{
 		codec.ProtocolAnthropic:       "event: error",
-		codec.ProtocolChatCompletions: "[DONE]",
+		codec.ProtocolChatCompletions: `"code":`,
 		codec.ProtocolResponses:       "response.failed",
 		codec.ProtocolGemini:          `"error"`,
 	}
@@ -168,8 +168,17 @@ func TestStreamErrorHasATerminalEvent(t *testing.T) {
 			t.Fatalf("新入站协议 %s 未登记它的失败终态信号", name)
 		}
 		t.Run(name, func(t *testing.T) {
-			if joined := errorStreamOf(t, name); !strings.Contains(joined, want) {
+			joined := errorStreamOf(t, name)
+			if !strings.Contains(joined, want) {
 				t.Errorf("缺失败终态 %s：%s", want, joined)
+			}
+			if name == codec.ProtocolChatCompletions {
+				if strings.Contains(joined, "[DONE]") {
+					t.Errorf("F-07 后 Chat 错误流不得再补 [DONE] 伪装传输正常收尾：%s", joined)
+				}
+				if !strings.Contains(joined, `"error"`) {
+					t.Errorf("Chat 失败终态应为 error 信封：%s", joined)
+				}
 			}
 		})
 	}

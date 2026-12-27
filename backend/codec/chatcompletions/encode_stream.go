@@ -612,14 +612,14 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 // usage 单独成帧是本协议 stream_options.include_usage 的约定形态：
 // 那一帧的 choices 为空数组。
 func (e *streamEncoder) finish() ([][]byte, error) {
-	// 关块帧没来就断流的工具调用在这里兜底校验：参数已发出，畸形的
-	// 只能计数报出。错误收尾也要报——错误之前下发的参数同样不可执行。
-	for idx := range e.toolArgs {
-		e.finishToolArgs(idx)
-	}
-	// 错误帧已自带 [DONE]，这里再发一套会让客户端读到两个终止。
+	// 错误/停止守卫必须在所有收尾动作之前：否则 EvError 之后补校验
+	// 会污染 badToolArgs 计数，非 EvError 的裸 Finish 会把半截工具补 "{}" 正常交付。
 	if e.stopped || e.errored {
 		return nil, nil
+	}
+	// 关块帧没来就断流的工具调用在这里兜底校验：参数已发出，畸形的只能计数报出。
+	for idx := range e.toolArgs {
+		e.finishToolArgs(idx)
 	}
 	e.stopped = true
 
@@ -882,18 +882,44 @@ func RenderError(err *ir.Error) (int, []byte) {
 	return status, body
 }
 
-// RenderStreamError 编流内错误。HTTP 200 已写出，状态码不可再改，
-// 错误只能作为一帧内含 error 的 data 送出，随后补 [DONE] 让客户端收束。
+// RenderStreamError 编流内错误。HTTP 200 已写出，状态码不可再改。
+// 错误帧本身就是终止信号：只发一帧 data.error 随后直接 EOF，不附 [DONE]、
+// 不发 finish_reason 或 usage 尾帧，避免下游把错误流当正常流收尾。
 func RenderStreamError(err *ir.Error) [][]byte {
 	_, env := errorEnvelope(err)
-	body, marshalErr := json.Marshal(env)
+	msg := env.Error.Message
+	if msg == "" {
+		msg = "upstream stream error"
+	}
+	code := env.Error.Code
+	if len(code) == 0 {
+		code = json.RawMessage("null")
+	}
+	// 专用渲染结构保证 param 键恒存在（nil 序列化为 null）且 message 非空。
+	body, marshalErr := json.Marshal(struct {
+		Error struct {
+			Message string          `json:"message"`
+			Type    string          `json:"type"`
+			Param   any             `json:"param"`
+			Code    json.RawMessage `json:"code"`
+		} `json:"error"`
+	}{Error: struct {
+		Message string          `json:"message"`
+		Type    string          `json:"type"`
+		Param   any             `json:"param"`
+		Code    json.RawMessage `json:"code"`
+	}{Message: msg, Type: env.Error.Type, Param: paramOrNil(env.Error.Param), Code: code}})
 	if marshalErr != nil {
 		return nil
 	}
-	return [][]byte{
-		codec.EncodeFrame("", body),
-		codec.EncodeFrame("", []byte(doneSentinel)),
+	return [][]byte{codec.EncodeFrame("", body)}
+}
+
+func paramOrNil(p string) any {
+	if p == "" {
+		return nil
 	}
+	return p
 }
 
 func errorEnvelope(err *ir.Error) (int, wireErrorEnvelope) {
