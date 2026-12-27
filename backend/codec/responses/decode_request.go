@@ -417,6 +417,22 @@ func appendItem(out *ir.Request, item wireItem, raw json.RawMessage) error {
 		}}, "")
 		return nil
 
+	case "compaction", "compaction_summary":
+		// 可还原明文摘要的压缩检查点（uni-api compact-v1:<base64url> 或 LiteLLM
+		// JSON content）：落成普通 user 摘要消息。否则跨族编 BlockOpaque 必硬报错，
+		// 压缩过的会话历史只要路由到 Anthropic/Chat/Gemini 就整轮失败。
+		if summary, ok := compactionCheckpointSummary(item); ok {
+			appendBlocks(out, ir.RoleUser, []ir.Block{{
+				Type: ir.BlockText,
+				Text: "Context summary from an earlier turn:\n" + summary,
+			}}, "")
+			return nil
+		}
+		// 原生 OpenAI 密文 compaction（gAAAA... 等本服务不可解）：保持 BlockOpaque，
+		// Responses 同族仍可逐字回吐给能解密的上游。
+		appendOpaqueItem(out, kind, raw)
+		return nil
+
 	default:
 		// 未知条目类型（官方 item union 里本服务未建模的托管条目，如
 		// file_search_call / computer_call_output / mcp_list_tools 等）整块归
