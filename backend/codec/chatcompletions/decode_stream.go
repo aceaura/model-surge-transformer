@@ -1090,6 +1090,12 @@ func convertUsage(u wireUsage) ir.Usage {
 		InputTokens:  u.PromptTokens,
 		OutputTokens: u.CompletionTokens,
 	}
+	// 与 responses.convertUsage 的 total-input 差值回退一致（uni-api / The-NeXT-AI 同规则）：
+	// 上游给全 prompt_tokens 与 total_tokens 而未给有效 completion_tokens（缺省或 0）时按差额补齐输出。
+	// 必须在下面减缓存之前用含缓存的 gross prompt_tokens 相减。
+	if out.OutputTokens == 0 && u.TotalTokens > u.PromptTokens {
+		out.OutputTokens = u.TotalTokens - u.PromptTokens
+	}
 	// 几种缓存字段名同义，按优先级取第一个非零的。
 	if u.PromptTokensDetails != nil {
 		out.CacheReadTokens = u.PromptTokensDetails.CachedTokens
@@ -1183,6 +1189,10 @@ func (d *streamDecoder) mergeStreamUsage(u wireUsage, data string) {
 	}
 	if nonNullUsageField(m, "total_tokens") {
 		w.TotalTokens = u.TotalTokens
+	} else if nonNullUsageField(m, "completion_tokens") {
+		// 显式给了 completion_tokens（含 0）却未给 total_tokens 的帧已权威确定输出，
+		// 清掉前帧缓存的旧 total，防止陈旧 total 经差额回退把输出复活。
+		w.TotalTokens = 0
 	}
 	if nonNullUsageField(m, "prompt_cache_hit_tokens") {
 		w.PromptCacheHitTokens = u.PromptCacheHitTokens
