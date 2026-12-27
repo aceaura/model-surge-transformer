@@ -53,7 +53,8 @@ type streamDecoder struct {
 	malformedFinishMsg string
 
 	stopReason ir.StopReason
-	usage      *ir.Usage
+	usage     *ir.Usage
+	usageWire wireUsage
 	// serviceTier 记上游回显的实际执行档位（随 usageMetadata 到达，通常只在
 	// 收尾帧带一次）。非空覆盖，经终止 EvMessageDelta 带回，与非流式同口径。
 	serviceTier string
@@ -113,6 +114,64 @@ type openBlock struct {
 }
 
 func newStreamDecoder() *streamDecoder { return &streamDecoder{} }
+
+// mergeGeminiUsageSnapshot 在未扣缓存的原始 usageMetadata 快照上按键存在覆盖：
+// Gemini usageMetadata 是累计快照而非增量，显式 0（如全命中缓存后的新鲜输入、清零的
+// thoughts）必须覆盖旧值，缺席键保留旧值；合并完成后统一 convertUsage 扣缓存。
+func mergeGeminiUsageSnapshot(dst *wireUsage, cur wireUsage, rawData string) {
+	var top map[string]json.RawMessage
+	var um map[string]json.RawMessage
+	if json.Unmarshal([]byte(rawData), &top) == nil && top != nil {
+		raw, ok := top["usageMetadata"]
+		if !ok {
+			raw = top["usage_metadata"]
+		}
+		if len(raw) > 0 {
+			_ = json.Unmarshal(raw, &um)
+		}
+	}
+	if um == nil {
+		*dst = cur
+		return
+	}
+	has := func(key string) bool {
+		v, ok := um[key]
+		return ok && string(v) != "null"
+	}
+	if has("promptTokenCount") {
+		dst.PromptTokenCount = cur.PromptTokenCount
+	}
+	if has("candidatesTokenCount") {
+		dst.CandidatesTokenCount = cur.CandidatesTokenCount
+	}
+	if has("cachedContentTokenCount") {
+		dst.CachedContentTokens = cur.CachedContentTokens
+	}
+	if has("thoughtsTokenCount") {
+		dst.ThoughtsTokenCount = cur.ThoughtsTokenCount
+	}
+	if has("toolUsePromptTokenCount") {
+		dst.ToolUsePromptTokenCount = cur.ToolUsePromptTokenCount
+	}
+	if has("totalTokenCount") {
+		dst.TotalTokenCount = cur.TotalTokenCount
+	}
+	if has("promptTokensDetails") {
+		dst.PromptTokensDetails = cur.PromptTokensDetails
+	}
+	if has("candidatesTokensDetails") {
+		dst.CandidatesTokensDetails = cur.CandidatesTokensDetails
+	}
+	if has("responseTokensDetails") {
+		dst.ResponseTokensDetails = cur.ResponseTokensDetails
+	}
+	if has("cacheTokensDetails") {
+		dst.CacheTokensDetails = cur.CacheTokensDetails
+	}
+	if has("toolUsePromptTokensDetails") {
+		dst.ToolUsePromptTokensDetails = cur.ToolUsePromptTokensDetails
+	}
+}
 
 // Notes 实现 codec.StreamNotes。
 //
@@ -217,13 +276,11 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 	out = append(out, d.start(frame)...)
 
 	if frame.UsageMetadata != nil {
-		u, droppedModality := convertUsage(*frame.UsageMetadata)
+		_, droppedModality := convertUsage(*frame.UsageMetadata)
 		d.droppedModalityDetails += droppedModality
-		if d.usage == nil {
-			d.usage = &u
-		} else {
-			ir.MergeUsage(d.usage, u)
-		}
+		mergeGeminiUsageSnapshot(&d.usageWire, *frame.UsageMetadata, data)
+		merged, _ := convertUsage(d.usageWire)
+		d.usage = &merged
 		if t := normalizeServiceTier(frame.UsageMetadata.ServiceTier); t != "" {
 			d.serviceTier = t
 		}
