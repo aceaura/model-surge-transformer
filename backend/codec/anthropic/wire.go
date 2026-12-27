@@ -186,11 +186,15 @@ type citationIn struct {
 // 官方这一形态根本没有它们。按判别式校验的上游会把多出来的键当非法输入拒掉，
 // 而客户端定位靠的是 cited_text，索引本来就用不上。
 type citationOut struct {
-	Type           string `json:"type"`
-	URL            string `json:"url,omitempty"`
+	Type string `json:"type"`
+	// URL 与 EncryptedIndex 是官方 CitationsWebSearchResultLocation 的必填键，
+	// 不能加 omitempty：跨族 URL 引用没有 Anthropic 签发的 encrypted_index，
+	// 省略键会让官方 SDK 的按 type 判别并集校验整条失败；空串是合法 str，
+	// 且不伪造上游加密索引。
+	URL            string `json:"url"`
 	Title          string `json:"title,omitempty"`
 	CitedText      string `json:"cited_text"`
-	EncryptedIndex string `json:"encrypted_index,omitempty"`
+	EncryptedIndex string `json:"encrypted_index"`
 }
 
 type wireSource struct {
