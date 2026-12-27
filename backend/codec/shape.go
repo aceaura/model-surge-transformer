@@ -49,6 +49,7 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 		shapeAnthropicToollessHistory(req, c)
 	}
 	if name == ProtocolChatCompletions || name == ProtocolResponses {
+		shapeOpenAINonReasoningOffGate(req, c)
 		shapeOpenAIJSONSchemaName(req, c)
 		shapeOpenAIReasoningSampling(req, c)
 		shapeOpenAIEffortLadder(req, c)
