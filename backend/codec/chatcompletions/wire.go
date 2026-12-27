@@ -156,8 +156,10 @@ type annotation struct {
 // urlCitation 的偏移量是 rune 下标、半开区间，且没有 omitempty：
 // start=0 是合法取值，省略会让 0 与「没有偏移」无法区分。
 type urlCitation struct {
-	URL        string `json:"url"`
-	Title      string `json:"title,omitempty"`
+	URL string `json:"url"`
+	// Title 官方 Chat AnnotationURLCitation 必填（无标题写空串）：省略键会让
+	// 官方 ChatCompletion 客户端模型校验直接报 url_citation.title Field required。
+	Title      string `json:"title"`
 	StartIndex int    `json:"start_index"`
 	EndIndex   int    `json:"end_index"`
 	CitedText  string `json:"cited_text,omitempty"`
