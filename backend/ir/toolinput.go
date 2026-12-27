@@ -1,8 +1,10 @@
 package ir
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // RawArgsKey 非法工具参数的原文落位键。工具调用的参数槽必须是 JSON 对象，
@@ -14,10 +16,10 @@ const RawArgsKey = "_modelsurge_raw_args"
 
 // NormalizeToolInput 把工具参数规整为 JSON 对象。
 // ok=false 表示原文不是合法 JSON 对象，已被挪进 RawArgsKey 键位；
-// 空输入视为「无参调用」，返回 {} 且 ok=true。
+// 空或纯空白输入视为「无参调用」，返回 {} 且 ok=true（R9-11）。
 // 合法对象原样透传（不做压缩，保持字节级保真）。
 func NormalizeToolInput(raw json.RawMessage) (json.RawMessage, bool) {
-	if len(raw) == 0 {
+	if len(bytes.TrimSpace(raw)) == 0 {
 		return json.RawMessage(`{}`), true
 	}
 	var v any
@@ -33,6 +35,15 @@ func NormalizeToolInput(raw json.RawMessage) (json.RawMessage, bool) {
 		return out, false
 	}
 	return raw, true
+}
+
+// ToolArguments 规整字符串形态的 function.arguments：空或纯空白补 "{}"，
+// 其余（含非空畸形原文）原样保留（R9-11：无参调用合法值是 {} 而非 ""）。
+func ToolArguments(raw string) string {
+	if strings.TrimSpace(raw) == "" {
+		return "{}"
+	}
+	return raw
 }
 
 // RewrapNote 对象槽位协议把畸形参数挪进 RawArgsKey 的说明。

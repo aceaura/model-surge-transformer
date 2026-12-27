@@ -644,14 +644,15 @@ func (d *streamDecoder) emitCall(call *wireFunctionCall, signature string) ([]ir
 		use.Signature = signature
 		use.SignatureFrom = Name
 	}
-	out = append(out,
-		ir.Event{Type: ir.EvBlockStart, Index: index, Block: &ir.Block{
-			Type:    ir.BlockToolUse,
-			ToolUse: use,
-		}},
-		ir.Event{Type: ir.EvToolInput, Index: index, Text: args},
-		ir.Event{Type: ir.EvBlockStop, Index: index},
-	)
+	out = append(out, ir.Event{Type: ir.EvBlockStart, Index: index, Block: &ir.Block{
+		Type:    ir.BlockToolUse,
+		ToolUse: use,
+	}})
+	// R9-11 省略 args 的无参调用不发空入参事件，由出站编码器统一补 "{}"/{}。
+	if args != "" {
+		out = append(out, ir.Event{Type: ir.EvToolInput, Index: index, Text: args})
+	}
+	out = append(out, ir.Event{Type: ir.EvBlockStop, Index: index})
 	return out, nil
 }
 

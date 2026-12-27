@@ -313,6 +313,9 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		// 函数调用条目只有一个 arguments 流，用 output_index 单独成键。
 		idx, opened := d.slotCall(ev.OutputIndex)
 		out := append(d.start(ev), opened...)
+		if ev.Delta == "" {
+			return out, nil
+		}
 		d.accText(idx, ev.Delta)
 		return append(out, ir.Event{Type: ir.EvToolInput, Index: idx, Text: ev.Delta}), nil
 
@@ -328,6 +331,9 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		d.customKinds[ev.OutputIndex] = true
 		idx, opened := d.slotCall(ev.OutputIndex)
 		out := append(d.start(ev), opened...)
+		if ev.Delta == "" {
+			return out, nil
+		}
 		d.accText(idx, ev.Delta)
 		return append(out, ir.Event{Type: ir.EvToolInput, Index: idx, Text: ev.Delta}), nil
 

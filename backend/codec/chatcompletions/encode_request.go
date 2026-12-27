@@ -226,7 +226,7 @@ func encodeMessage(m ir.Message) ([]wireMessage, error) {
 			// 非法。残缺参数不清空——{} 会让工具不带参数执行，是一次真实
 			// 副作用；原文透传让工具侧的解析失败暴露出来，损耗由
 			// DescribeLossy 报出。
-			args := b.ToolUse.Input
+			args := ir.ToolArguments(b.ToolUse.Input)
 			calls = append(calls, wireToolCall{
 				ID:       b.ToolUse.ID,
 				Type:     "function",

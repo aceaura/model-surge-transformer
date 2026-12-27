@@ -384,7 +384,7 @@ func (a *Aggregator) IncompleteTools() []string {
 		if b == nil || b.Type != BlockToolUse || b.ToolUse == nil {
 			continue
 		}
-		if json.Valid([]byte(b.ToolUse.Input)) {
+		if strings.TrimSpace(b.ToolUse.Input) == "" || json.Valid([]byte(b.ToolUse.Input)) {
 			continue
 		}
 		out = append(out, toolLabel(b.ToolUse, idx))

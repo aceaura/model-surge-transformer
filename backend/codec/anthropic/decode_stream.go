@@ -180,6 +180,11 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		case deltaText:
 			return []ir.Event{{Type: ir.EvTextDelta, Index: ev.Index, Text: ev.Delta.Text}}, nil
 		case deltaInputJSON:
+			// R9-11 官方常在 tool_use 开块后先发一条 partial_json:"" 的空增量；
+			// 空文本事件不发，避免下游误判已收到参数而跳过 "{}" 兜底或误报 IncompleteTools。
+			if ev.Delta.PartialJSON == "" {
+				return nil, nil
+			}
 			return []ir.Event{{Type: ir.EvToolInput, Index: ev.Index, Text: ev.Delta.PartialJSON}}, nil
 		case deltaThinking:
 			return []ir.Event{{Type: ir.EvThinkingDelta, Index: ev.Index, Text: ev.Delta.Thinking}}, nil

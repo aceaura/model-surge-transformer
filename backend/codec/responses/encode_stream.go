@@ -3,6 +3,7 @@ package responses
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/aceaura/model-surge-transformer/backend/codec"
@@ -531,6 +532,10 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		// R9-11 非 custom 的空白增量不发出也不污染终态 arguments。
+		if item.toolKind != ir.ToolCustom && strings.TrimSpace(ev.Text) == "" {
+			return out, nil
+		}
 		item.args += ev.Text
 		// custom 调用的入参增量走专属事件名：function_call_arguments.delta
 		// 会让客户端把自由文本当 JSON 参数去解析。
@@ -814,6 +819,19 @@ func (e *streamEncoder) closeBlockAs(index int, status string) ([][]byte, error)
 		out = append(out, partDone...)
 	}
 	if item.kind == ir.BlockToolUse {
+		// R9-11 无参/纯空白参数在关块补发 "{}" delta 并写入终态，
+		// 保证 delta 拼接方与只读 done 方的 arguments 都是 "{}"。
+		if item.toolKind != ir.ToolCustom && strings.TrimSpace(item.args) == "" {
+			item.args = "{}"
+			blankDelta, derr := e.frame(evFunctionArgsDelta, wireStreamEvent{
+				Type: evFunctionArgsDelta, OutputIndex: item.outputIndex,
+				ItemID: item.itemID, Delta: "{}",
+			})
+			if derr != nil {
+				return nil, derr
+			}
+			out = append(out, blankDelta...)
+		}
 		// 参数终态 .done 帧：arguments/input 是该调用的完整入参全文，
 		// 不是新增量；空串也须显式写出（官方 required 键）。
 		doneKind := evFunctionArgsDone
@@ -1201,7 +1219,7 @@ func EncodeResponse(resp *ir.Response) ([]byte, error) {
 			// arguments 是字符串槽位：畸形原文照转义嵌入，响应体不会因此
 			// 非法。不清空成 {}——那会让客户端把参数损坏的调用当无参调用
 			// 存进历史，损耗由 EncodeResponseLossy 报出。
-			args := b.ToolUse.Input
+			args := ir.ToolArguments(b.ToolUse.Input)
 			out.Output = append(out.Output, wireRespItem{
 				Type: itemFunctionCall, Status: "completed",
 				ID: itemID, CallID: callID, Name: b.ToolUse.Name, Arguments: args,

@@ -524,6 +524,11 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 		if e.skipDelta(ev.Index) {
 			return nil, nil
 		}
+		// R9-11 空白增量不删 toolPending、不发空 arguments 分片：
+		// 否则全是空分片时关块不会补 "{}"，客户端拿到 "" 报缺参 400。
+		if strings.TrimSpace(ev.Text) == "" {
+			return nil, nil
+		}
 		n := e.toolSlot(ev.Index)
 		e.toolArgs[ev.Index] = append(e.toolArgs[ev.Index], ev.Text...)
 		call := wireToolCall{Index: &n, Function: wireFunctionCall{Arguments: ev.Text}}
@@ -801,7 +806,8 @@ func EncodeResponse(resp *ir.Response) ([]byte, error) {
 			// arguments 是字符串槽位：畸形原文照转义嵌入，响应体不会因此
 			// 非法。不清空成 {}——那会让客户端把参数损坏的调用当无参调用
 			// 存进历史，损耗由 EncodeResponseLossy 报出。
-			args := b.ToolUse.Input
+			// R9-11 空白参数补 "{}"，非空畸形原文仍透传。
+			args := ir.ToolArguments(b.ToolUse.Input)
 			calls = append(calls, wireToolCall{
 				Index: &n, ID: b.ToolUse.ID, Type: "function",
 				Function: wireFunctionCall{Name: b.ToolUse.Name, Arguments: args},
