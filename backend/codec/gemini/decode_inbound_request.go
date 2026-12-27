@@ -104,7 +104,7 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 					Type: ir.BlockToolResult,
 					ToolResult: &ir.ToolResult{
 						ToolUseID: id,
-						Content:   []ir.Block{{Type: ir.BlockText, Text: text}},
+						Content:   functionResponseContent(text, fr.Parts),
 						IsError:   isErr,
 					},
 				})
@@ -204,6 +204,40 @@ func functionResponseText(raw json.RawMessage) (string, bool) {
 		}
 	}
 	return jsonValueText(raw), false
+}
+
+// functionResponseContent 把 functionResponse.response 的文本正文与
+// functionResponse.parts 的媒体附件合成 IR ToolResult.Content。
+//
+// Gemini 3 允许工具结果以多模态 FunctionResponsePart（inlineData/fileData）
+// 附在 response 对象旁返回（官方 types.FunctionResponse.parts）。此前只取
+// response 字符串，附件静默蒸发，模型看不到工具刚抓取的截图或文件。
+// 落到 Anthropic 等原生支持 tool_result 媒体的出站会原样投递；落到文本型
+// 工具结果出站则由既有 moveToolResultMedia 统一搬去紧随的用户消息并报注记。
+func functionResponseContent(text string, parts []wireFunctionResponsePart) []ir.Block {
+	var media []ir.Block
+	for _, rp := range parts {
+		if rp.InlineData != nil && rp.InlineData.Data != "" {
+			m := &ir.Media{
+				MediaType: rp.InlineData.MimeType,
+				Data:      rp.InlineData.Data,
+				Name:      rp.InlineData.DisplayName,
+			}
+			media = append(media, ir.Block{Type: codec.MediaKindFor(m.MediaType), Media: m})
+		}
+		if rp.FileData != nil && rp.FileData.FileURI != "" {
+			m := &ir.Media{
+				MediaType: rp.FileData.MimeType,
+				URL:       rp.FileData.FileURI,
+				Name:      rp.FileData.DisplayName,
+			}
+			media = append(media, ir.Block{Type: codec.MediaKindFor(m.MediaType), Media: m})
+		}
+	}
+	if text == "" && len(media) > 0 {
+		return media
+	}
+	return append([]ir.Block{{Type: ir.BlockText, Text: text}}, media...)
 }
 
 func jsonValueText(raw json.RawMessage) string {

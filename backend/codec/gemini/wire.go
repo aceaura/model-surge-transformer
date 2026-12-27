@@ -219,6 +219,81 @@ type wireFunctionResp struct {
 	// Response 必须是对象。纯文本结果要包一层。
 	Response json.RawMessage `json:"response"`
 	ID       string          `json:"id,omitempty"`
+	// Parts 是 Gemini 3 多模态工具结果（FunctionResponse.parts）的附件位：
+	// inlineData / fileData 与响应正文并列携带图片、PDF 等媒体。
+	// 出站 wrapResponse 不填此字段（omitempty 省略），行为不变。
+	Parts []wireFunctionResponsePart `json:"parts,omitempty"`
+}
+
+// wireFunctionResponsePart 对应官方 types.FunctionResponsePart 的媒体子集；
+// 未建模的元数据字段（mediaProcessing / mediaResolution 等）不参与内容表达。
+type wireFunctionResponsePart struct {
+	InlineData *wireBlob     `json:"inlineData,omitempty"`
+	FileData   *wireFileData `json:"fileData,omitempty"`
+}
+
+// UnmarshalJSON 同时兼容 camelCase（protojson 标准）与 snake_case（Google 服务器
+// 同样接受的 proto 原始字段名）。官方 google-genai Python SDK 对 FunctionResponse
+// 外层转 camelCase、对嵌套 parts 却按 model_dump 原样发出 inline_data / file_data /
+// mime_type / file_uri / display_name——只认 camelCase 会把真实客户端的附件整块丢掉。
+func (p *wireFunctionResponsePart) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	pick := func(camel, snake string, dst any) {
+		v, ok := raw[camel]
+		if !ok {
+			v, ok = raw[snake]
+		}
+		if ok && len(v) > 0 {
+			_ = json.Unmarshal(v, dst)
+		}
+	}
+	var blob *struct {
+		MimeType    string `json:"mimeType"`
+		MimeTypeSnk string `json:"mime_type"`
+		Data        string `json:"data"`
+		Name        string `json:"displayName"`
+		NameSnk     string `json:"display_name"`
+	}
+	pick("inlineData", "inline_data", &blob)
+	if blob != nil {
+		mt := blob.MimeType
+		if mt == "" {
+			mt = blob.MimeTypeSnk
+		}
+		dn := blob.Name
+		if dn == "" {
+			dn = blob.NameSnk
+		}
+		p.InlineData = &wireBlob{MimeType: mt, Data: blob.Data, DisplayName: dn}
+	}
+	var fd *struct {
+		FileURI     string `json:"fileUri"`
+		FileURISnk  string `json:"file_uri"`
+		MimeType    string `json:"mimeType"`
+		MimeTypeSnk string `json:"mime_type"`
+		Name        string `json:"displayName"`
+		NameSnk     string `json:"display_name"`
+	}
+	pick("fileData", "file_data", &fd)
+	if fd != nil {
+		uri := fd.FileURI
+		if uri == "" {
+			uri = fd.FileURISnk
+		}
+		mt := fd.MimeType
+		if mt == "" {
+			mt = fd.MimeTypeSnk
+		}
+		dn := fd.Name
+		if dn == "" {
+			dn = fd.NameSnk
+		}
+		p.FileData = &wireFileData{FileURI: uri, MimeType: mt, DisplayName: dn}
+	}
+	return nil
 }
 
 type wireTools struct {
