@@ -127,6 +127,91 @@ type wireFunctionCall struct {
 	Args json.RawMessage `json:"args,omitempty"`
 	// ID 是较新版本可选返回的调用标识。有就用，没有才合成。
 	ID string `json:"id,omitempty"`
+	// PartialArgs / WillContinue 是 Vertex/Gemini progressive tool streaming 的
+	// 增量参数分片：首片带 name + partialArgs（或仅 name + willContinue:true），
+	// 后续无名帧只带 partialArgs 续写，空壳或 willContinue:false 表示收尾。
+	PartialArgs  []wirePartialArg `json:"partialArgs,omitempty"`
+	WillContinue *bool            `json:"willContinue,omitempty"`
+}
+
+// wirePartialArg 是 functionCall.partialArgs 的一个 JSON 路径子段。
+// stringValue / numberValue / boolValue 用指针区分「缺省」与空值（空串续片合法）；
+// nullValue 是 Google 空值枚举占位，只要键存在即代表 null（记 hasNull）。
+type wirePartialArg struct {
+	JSONPath     string   `json:"jsonPath"`
+	StringValue  *string  `json:"stringValue,omitempty"`
+	NumberValue  *float64 `json:"numberValue,omitempty"`
+	BoolValue    *bool    `json:"boolValue,omitempty"`
+	WillContinue *bool    `json:"willContinue,omitempty"`
+	hasNull      bool
+}
+
+// UnmarshalJSON 同时接受 camelCase（官方 Gemini/Vertex）与 snake_case
+// （部分网关/SDK 序列化形态）两种键名。
+func (w *wireFunctionCall) UnmarshalJSON(data []byte) error {
+	type plain wireFunctionCall
+	var pl plain
+	if err := json.Unmarshal(data, &pl); err != nil {
+		return err
+	}
+	*w = wireFunctionCall(pl)
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if w.PartialArgs == nil {
+		if v, ok := raw["partial_args"]; ok {
+			_ = json.Unmarshal(v, &w.PartialArgs)
+		}
+	}
+	if w.WillContinue == nil {
+		if v, ok := raw["will_continue"]; ok {
+			_ = json.Unmarshal(v, &w.WillContinue)
+		}
+	}
+	return nil
+}
+
+func (p *wirePartialArg) UnmarshalJSON(data []byte) error {
+	type plain wirePartialArg
+	var pl plain
+	if err := json.Unmarshal(data, &pl); err != nil {
+		return err
+	}
+	*p = wirePartialArg(pl)
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if p.JSONPath == "" {
+		if v, ok := raw["json_path"]; ok {
+			_ = json.Unmarshal(v, &p.JSONPath)
+		}
+	}
+	if p.StringValue == nil {
+		if v, ok := raw["string_value"]; ok {
+			_ = json.Unmarshal(v, &p.StringValue)
+		}
+	}
+	if p.NumberValue == nil {
+		if v, ok := raw["number_value"]; ok {
+			_ = json.Unmarshal(v, &p.NumberValue)
+		}
+	}
+	if p.BoolValue == nil {
+		if v, ok := raw["bool_value"]; ok {
+			_ = json.Unmarshal(v, &p.BoolValue)
+		}
+	}
+	if p.WillContinue == nil {
+		if v, ok := raw["will_continue"]; ok {
+			_ = json.Unmarshal(v, &p.WillContinue)
+		}
+	}
+	_, hasCamelNull := raw["nullValue"]
+	_, hasSnakeNull := raw["null_value"]
+	p.hasNull = hasCamelNull || hasSnakeNull
+	return nil
 }
 
 type wireFunctionResp struct {

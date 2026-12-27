@@ -34,6 +34,9 @@ type streamDecoder struct {
 	nextIndex   int
 	messageID   string
 	callCounter int
+	// partialStack 保存当前尚未闭合的 progressive functionCall 槽位（按顺序块
+	// 模型通常 0 或 1 个；新开有名 progressive 块前先收口旧槽位避免块交错）。
+	partialStack []*partialToolSlot
 	// sawUsableTool 记录本次流里有没有名字非空的函数调用块：MALFORMED_*
 	// 只有带着可用工具块时才是「该执行工具」的正常回合，否则是上游坏回合。
 	sawUsableTool bool
@@ -324,19 +327,15 @@ func (d *streamDecoder) start(frame wireResponse) []ir.Event {
 func (d *streamDecoder) decodeParts(parts []wirePart) ([]ir.Event, error) {
 	var out []ir.Event
 	for _, p := range parts {
+		if p.FunctionCall == nil && len(d.partialStack) > 0 {
+			out = append(out, d.closeAllPartialTools()...)
+		}
 		switch {
 		case p.FunctionCall != nil:
-			// 函数调用不分片：整个 args 在一个 part 里到齐，
-			// 所以开块、发入参、闭块可以一次做完。
-			//
-			// 签名从 part 上取而不是从 thought part 上取：本协议把工具调用的
-			// 推理签名挂在 functionCall part 自身，丢掉它会让下一轮的调用被
-			// 上游当成未经签名的推理续写，退化为不带思考上下文的调用。
-			events, err := d.emitCall(p.FunctionCall, p.ThoughtSignature)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, events...)
+			// 经典整参函数调用一次发齐开/参/闭三事件；Vertex/Gemini progressive
+			// 分片（partialArgs / willContinue）则按 jsonPath 增量组装到单个块里，
+			// 无名空壳只负责收口、绝不生成幽灵工具。
+			out = append(out, d.handleStreamFunctionCall(p)...)
 
 		case p.Thought:
 			out = append(out, d.switchTo(ir.BlockThinking)...)
@@ -656,6 +655,111 @@ func (d *streamDecoder) emitCall(call *wireFunctionCall, signature string) ([]ir
 	return out, nil
 }
 
+// handleStreamFunctionCall 区分经典整参调用与 progressive 流式分片。
+//
+// 判据与 Vercel google-language-model.ts 对齐：
+//   - isStreamingChunk: partialArgs != nil，或 name 非空且外层 willContinue == true；
+//   - isTerminalChunk: name 空、无 args、无 partialArgs 且 willContinue 未给出
+//     （无名空壳只关当前开着的渐进工具，没开就什么都不产出）；
+//   - 其余（含仅 {name} 无参完整调用）走原 emitCall。
+//
+// 组装本身不报损（正常能力转换）；只有无处安放的孤儿 partialArgs 续片丢弃时
+// 才记 dropped 有损说明，且绝不给孤儿续片伪造 {} 块。
+func (d *streamDecoder) handleStreamFunctionCall(p wirePart) []ir.Event {
+	call := p.FunctionCall
+	willContinue := call.WillContinue != nil && *call.WillContinue
+	hasPartial := call.PartialArgs != nil
+	hasArgs := len(call.Args) > 0 && string(call.Args) != "null"
+	isStreamingChunk := hasPartial || (call.Name != "" && willContinue)
+	isTerminalChunk := call.Name == "" && !hasArgs && !hasPartial && (call.WillContinue == nil || !willContinue)
+
+	switch {
+	case isStreamingChunk && call.Name != "":
+		// 签名从 part 上取而不是从 thought part 上取（同 emitCall）。
+		out := d.closeCurrent()
+		out = append(out, d.closeAllPartialTools()...)
+
+		index := d.nextIndex
+		d.nextIndex++
+		use := &ir.ToolUse{ID: d.callID(call), Name: call.Name}
+		if p.ThoughtSignature != "" {
+			use.Signature = p.ThoughtSignature
+			use.SignatureFrom = Name
+		}
+		d.sawUsableTool = true
+		out = append(out, ir.Event{Type: ir.EvBlockStart, Index: index, Block: &ir.Block{
+			Type:    ir.BlockToolUse,
+			ToolUse: use,
+		}})
+
+		slot := &partialToolSlot{
+			blockIndex: index,
+			name:       call.Name,
+			acc:        newGeminiJSONAccumulator(),
+		}
+		d.partialStack = append(d.partialStack, slot)
+		if hasPartial {
+			if delta := slot.acc.processPartialArgs(call.PartialArgs); delta != "" {
+				out = append(out, ir.Event{Type: ir.EvToolInput, Index: index, Text: delta})
+			}
+			if !willContinue && allPartialArgsDone(call.PartialArgs) {
+				out = append(out, d.closePartialSlot(len(d.partialStack)-1)...)
+			}
+		}
+		return out
+
+	case isStreamingChunk:
+		// 无名 partialArgs 续片：喂给当前打开的渐进工具槽位；无槽位则是孤儿分片。
+		if len(d.partialStack) == 0 {
+			d.notes = append(d.notes, noteGeminiOrphanPartialArgs)
+			return nil
+		}
+		top := len(d.partialStack) - 1
+		slot := d.partialStack[top]
+		var out []ir.Event
+		if delta := slot.acc.processPartialArgs(call.PartialArgs); delta != "" {
+			out = append(out, ir.Event{Type: ir.EvToolInput, Index: slot.blockIndex, Text: delta})
+		}
+		if !willContinue && allPartialArgsDone(call.PartialArgs) {
+			out = append(out, d.closePartialSlot(top)...)
+		}
+		return out
+
+	case isTerminalChunk:
+		if len(d.partialStack) == 0 {
+			return nil
+		}
+		return d.closeAllPartialTools()
+
+	default:
+		// 经典完整调用若跟在尚未收尾的渐进调用后，先把渐进块闭合再发完整块。
+		out := d.closeAllPartialTools()
+		events, err := d.emitCall(call, p.ThoughtSignature)
+		if err != nil {
+			return out
+		}
+		return append(out, events...)
+	}
+}
+
+func (d *streamDecoder) closePartialSlot(pos int) []ir.Event {
+	slot := d.partialStack[pos]
+	d.partialStack = append(d.partialStack[:pos], d.partialStack[pos+1:]...)
+	var out []ir.Event
+	if delta := slot.acc.closingDelta(); delta != "" {
+		out = append(out, ir.Event{Type: ir.EvToolInput, Index: slot.blockIndex, Text: delta})
+	}
+	return append(out, ir.Event{Type: ir.EvBlockStop, Index: slot.blockIndex})
+}
+
+func (d *streamDecoder) closeAllPartialTools() []ir.Event {
+	var out []ir.Event
+	for len(d.partialStack) > 0 {
+		out = append(out, d.closePartialSlot(len(d.partialStack)-1)...)
+	}
+	return out
+}
+
 // callID 取上游给的 id，没有就合成一个。
 //
 // 本协议的 functionCall 通常只有 name，而另外三个协议都要求调用 id
@@ -684,13 +788,15 @@ func (d *streamDecoder) Finish() []ir.Event {
 	// MALFORMED_* 且没有可用工具块：半段文本/空回合不能按 end_turn 成功收尾，
 	// 发一次可重试 ErrUpstream（502），让客户端/重试器走重试而非继续执行半截回答。
 	if d.malformedReason != "" && !d.sawUsableTool {
-		out := d.closeCurrent()
+		out := d.closeAllPartialTools()
+		out = append(out, d.closeCurrent()...)
 		d.terminal.SawTerminalSignal = false
 		d.terminal.StopReason = ""
 		d.terminal.State = ir.TerminalFailed
 		return append(out, d.emitErrorOnce(malformedFinishError(d.malformedReason, d.malformedFinishMsg))...)
 	}
-	out := d.closeCurrent()
+	out := d.closeAllPartialTools()
+	out = append(out, d.closeCurrent()...)
 	delta := ir.Event{Type: ir.EvMessageDelta, StopReason: d.stopReason, Usage: d.usage, ServiceTier: d.serviceTier}
 	if delta.StopReason == "" {
 		delta.StopReason = ir.StopEndTurn
