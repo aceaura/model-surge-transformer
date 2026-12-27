@@ -111,33 +111,32 @@ func moveToolResultMedia(req *ir.Request, caps Capabilities, c *noteCollector) {
 	}
 	if moved {
 		req.Messages = out
-		c.put("tool_result content", ToolResultMediaMovedNote(c.name))
+		c.put(ToolResultMediaMovedNote(c.name))
 	}
 }
 
-// noteCollector 按字段名去重：同一字段在多个工具或多条消息上被改写只报一条。
+// noteCollector 按完整注记文本去重（F-05c）：不再按 field 先到先得。
+// drop（loss）与 rewrite（info）文本不同，永远不可能互相吞掉；不同工具在
+// 同一字段（如 "tool schema"）产生的不同丢失原因也各自保留。完全相同的
+// 重复注记仍只报一次，保持输出低噪且确定性排序。
 type noteCollector struct {
 	name string
-	seen map[string]string
+	seen map[string]bool
 }
 
 func (c *noteCollector) drop(field, why string) {
-	c.put(field, fmt.Sprintf("dropped %s (%s cannot express it: %s)", field, c.name, why))
+	c.put(fmt.Sprintf("dropped %s (%s cannot express it: %s)", field, c.name, why))
 }
 
 func (c *noteCollector) rewrite(field, why string) {
-	c.put(field, fmt.Sprintf("rewrote %s (%s cannot express it: %s)", field, c.name, why))
+	c.put(fmt.Sprintf("rewrote %s (%s cannot express it: %s)", field, c.name, why))
 }
 
-func (c *noteCollector) put(field, text string) {
+func (c *noteCollector) put(text string) {
 	if c.seen == nil {
-		c.seen = map[string]string{}
+		c.seen = map[string]bool{}
 	}
-	// 先到先得：同一字段上第一条原因通常是更具体的那条
-	// （方言剔除先于兜底补齐）。
-	if _, ok := c.seen[field]; !ok {
-		c.seen[field] = text
-	}
+	c.seen[text] = true
 }
 
 func (c *noteCollector) notes() []string {
@@ -145,8 +144,8 @@ func (c *noteCollector) notes() []string {
 		return nil
 	}
 	out := make([]string, 0, len(c.seen))
-	for _, v := range c.seen {
-		out = append(out, v)
+	for text := range c.seen {
+		out = append(out, text)
 	}
 	sort.Strings(out)
 	return out
@@ -206,7 +205,7 @@ func enforceToolAllowlist(req *ir.Request, c *noteCollector) {
 	}
 	kept, ok := req.AllowlistNarrow()
 	if !ok {
-		c.put("tool_choice.allowed_tools", fmt.Sprintf(
+		c.put(fmt.Sprintf(
 			"could not enforce the tool allowlist of %d name(s): none of them is a declared tool, "+
 				"so the full tool list went through and the model may call tools the client excluded",
 			len(req.ToolChoice.AllowedTools)))

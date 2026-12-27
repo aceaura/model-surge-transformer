@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/aceaura/model-surge-transformer/backend/codec"
+	"github.com/aceaura/model-surge-transformer/backend/codec/schemadialect"
 	"github.com/aceaura/model-surge-transformer/backend/ir"
 )
 
@@ -144,5 +145,39 @@ func TestDiagnosticVerbsAndForwardedWhitelist(t *testing.T) {
 	}
 	if diags := codec.DiagnosticsFromNotes(forwarded, "a", "b", codec.StageEncodeRequest); !codec.HasLoss(diags) {
 		t.Fatalf("forwarded logprobs loss was downgraded to info: %+v", diags)
+	}
+}
+
+// TestShapeToolSchemaInfoNeverSwallowsOtherToolLoss 走公开 ShapeRequest 验证
+// 工具 A 的 schema 补 type（info rewrite）不再吞掉工具 B 的 schema 深度超限（loss drop）。
+func TestShapeToolSchemaInfoNeverSwallowsOtherToolLoss(t *testing.T) {
+	// 工具 B 含目标方言不接受的 "not" 关键字 → 触发 loss drop。
+	bSchema := `{"type":"object","not":{"type":"string"}}`
+	caps := codec.Capabilities{SchemaDialect: schemadialect.Dialect{Drop: []string{"not"}}}
+	for _, tools := range [][]ir.Tool{
+		{
+			{Name: "a_info", Schema: `{"properties":{"q":{"type":"string"}}}`},
+			{Name: "b_loss", Schema: bSchema},
+		},
+		{
+			{Name: "b_loss", Schema: bSchema},
+			{Name: "a_info", Schema: `{"properties":{"q":{"type":"string"}}}`},
+		},
+	} {
+		req := &ir.Request{
+			Model: "m",
+			Messages: []ir.Message{{
+				Role: ir.RoleUser, Content: []ir.Block{{Type: ir.BlockText, Text: "hi"}},
+			}},
+			Tools: tools,
+		}
+		notes := codec.ShapeRequest(req, codec.ProtocolAnthropic, caps)
+		joined := strings.Join(notes, "\n")
+		if !strings.Contains(joined, "rewrote tool schema") || !strings.Contains(joined, "dropped tool schema") {
+			t.Fatalf("expected both tool schema rewrite(info) and drop(loss) notes, got %v", notes)
+		}
+		if diags := codec.DiagnosticsFromNotes(notes, "anthropic", "anthropic", codec.StageEncodeRequest); !codec.HasLoss(diags) {
+			t.Fatalf("loss from deep schema was hidden: %+v", diags)
+		}
 	}
 }

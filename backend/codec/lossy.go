@@ -70,26 +70,41 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 	if req == nil {
 		return nil
 	}
-	notes := map[string]string{}
+	seenKey := map[string]bool{}
+	var out []string
+	// add 按 (field, 首词动词) 去重（F-05c）：同字段同为 dropped 的多条原因合并
+	// 成一条不刷屏；dropped 与 rewrote/filled/forwarded 键不同，info 永远无法
+	// 覆盖 loss，跨字段写入顺序也不会让后写把先写顶掉。
+	add := func(field, text string) {
+		verb := text
+		if i := strings.IndexByte(text, ' '); i > 0 {
+			verb = text[:i]
+		}
+		key := field + "\x00" + verb
+		if !seenKey[key] {
+			seenKey[key] = true
+			out = append(out, text)
+		}
+	}
 	note := func(field, why string) {
-		notes[field] = fmt.Sprintf("dropped %s (%s cannot express it: %s)", field, name, why)
+		add(field, fmt.Sprintf("dropped %s (%s cannot express it: %s)", field, name, why))
 	}
 	// filled 与 note 分开：兜底不是丢弃，套上 "dropped" 的措辞会让读者
 	// 以为客户端给的值被扔了，而真相是它根本没给、这个值是本服务加的。
 	filled := func(field, why string) {
-		notes[field] = fmt.Sprintf("filled in %s (%s requires it: %s)", field, name, why)
+		add(field, fmt.Sprintf("filled in %s (%s requires it: %s)", field, name, why))
 	}
 	// unreturned 是第三种形态：字段照原样发给了上游、上游也会照办，
 	// 只是结果回不到客户端手里。既不是 dropped（没丢，发出去了）
 	// 也不是 filled（没兜底）。措辞混用会让读者以为换个目标就有。
 	unreturned := func(field, why string) {
-		notes[field] = fmt.Sprintf("forwarded %s but the result is not returned (%s)", field, why)
+		add(field, fmt.Sprintf("forwarded %s but the result is not returned (%s)", field, why))
 	}
 	// rewrote 是第四种形态：这一维承载不了，但没丢——本服务把它改写成了
 	// 目标协议里能表达的另一种形状。措辞与 dropped 分开，因为读者对这两者
 	// 的下一步动作不同：dropped 要考虑换目标，rewrote 要考虑上游会怎么读。
 	rewrote := func(field, why string) {
-		notes[field] = fmt.Sprintf("rewrote %s (%s cannot express it: %s)", field, name, why)
+		add(field, fmt.Sprintf("rewrote %s (%s cannot express it: %s)", field, name, why))
 	}
 
 	if len(req.Tools) > 0 && !caps.Tools {
@@ -106,8 +121,8 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 			}
 		}
 		if n > 0 {
-			notes["strict flag"] = fmt.Sprintf(
-				"dropped strict flag on %d tool(s): the target protocol has no schema-strictness switch, tool call arguments are not guaranteed to validate against the schema", n)
+			add("strict flag", fmt.Sprintf(
+				"dropped strict flag on %d tool(s): the target protocol has no schema-strictness switch, tool call arguments are not guaranteed to validate against the schema", n))
 		}
 	}
 	if name != ProtocolAnthropic {
@@ -122,8 +137,8 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 			}
 		}
 		if n > 0 {
-			notes["tool modifiers"] = fmt.Sprintf(
-				"dropped tool modifiers on %d tool(s): the target protocol has no defer-loading, eager-streaming, input-example or caller-restriction fields, tools behave with the upstream defaults", n)
+			add("tool modifiers", fmt.Sprintf(
+				"dropped tool modifiers on %d tool(s): the target protocol has no defer-loading, eager-streaming, input-example or caller-restriction fields, tools behave with the upstream defaults", n))
 		}
 	}
 	if !caps.CacheControl {
@@ -137,8 +152,8 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 			}
 		}
 		if n > 0 {
-			notes["tool cache breakpoints"] = fmt.Sprintf(
-				"dropped cache breakpoint on %d tool definition(s): the target protocol has no prompt-caching breakpoint parameter, cached prefixes may be reprocessed and billed", n)
+			add("tool cache breakpoints", fmt.Sprintf(
+				"dropped cache breakpoint on %d tool definition(s): the target protocol has no prompt-caching breakpoint parameter, cached prefixes may be reprocessed and billed", n))
 		}
 	}
 	if !caps.ToolResultError && hasFailedToolResult(req) {
@@ -151,12 +166,12 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 	// 地方也不同。
 	if bad := CountMalformedToolArgs(req); bad > 0 {
 		if caps.ToolInputObject {
-			notes["tool arguments"] = fmt.Sprintf(
+			add("tool arguments", fmt.Sprintf(
 				"rewrapped %d tool call argument(s): malformed or non-object JSON moved to %s, the tool will not receive its parameters",
-				bad, ir.RawArgsKey)
+				bad, ir.RawArgsKey))
 		} else {
-			notes["tool arguments"] = fmt.Sprintf(
-				"passed through %d malformed tool call argument(s) verbatim: the tool will fail to parse them", bad)
+			add("tool arguments", fmt.Sprintf(
+				"passed through %d malformed tool call argument(s) verbatim: the tool will fail to parse them", bad))
 		}
 	}
 	if req.TopK != nil && !caps.TopK {
@@ -183,8 +198,8 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 	// 上游模型看不出自己上一轮拒绝过，可能被同样的追问绕过。
 	if !caps.Refusal {
 		if n := countRequestRefusals(req); n > 0 {
-			notes["refusal blocks"] = fmt.Sprintf(
-				"merged %d refusal(s) into plain text: the target protocol has no refusal field, the model cannot tell it previously refused", n)
+			add("refusal blocks", fmt.Sprintf(
+				"merged %d refusal(s) into plain text: the target protocol has no refusal field, the model cannot tell it previously refused", n))
 		}
 	}
 
@@ -198,8 +213,8 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 	// refusal/opaque 两种确会出现且确被折掉的类型，避免与那两条重叠。
 	if name == ProtocolResponses || name == ProtocolGemini {
 		if n := countToolResultFlattenedContent(req); n > 0 {
-			notes["tool_result non-text content"] = fmt.Sprintf(
-				"dropped %d non-text part(s) nested in tool_result content (refusal/opaque): this protocol flattens tool output to a plain string, so only the text survives", n)
+			add("tool_result non-text content", fmt.Sprintf(
+				"dropped %d non-text part(s) nested in tool_result content (refusal/opaque): this protocol flattens tool output to a plain string, so only the text survives", n))
 		}
 	}
 
@@ -255,8 +270,8 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 	// 丢失（rule a）。同族 chat→chat 原样保留，故报了就是谎报，排除之。
 	if name != ProtocolChatCompletions {
 		if n := countMessageNames(req); n > 0 {
-			notes["message sender name"] = fmt.Sprintf(
-				"dropped the sender name on %d message(s): the target protocol has no per-message author-name field, the model cannot tell which participant sent them", n)
+			add("message sender name", fmt.Sprintf(
+				"dropped the sender name on %d message(s): the target protocol has no per-message author-name field, the model cannot tell which participant sent them", n))
 		}
 	}
 	// responses 条目原号（item id）：只有 responses 解码器落进 IR、只有 responses
@@ -265,8 +280,8 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 	// 此前却无人兑现）。同族 responses→responses 原样回写，排除之。
 	if name != ProtocolResponses {
 		if n := countItemIDs(req); n > 0 {
-			notes["item id"] = fmt.Sprintf(
-				"dropped the responses item id on %d item(s): the target protocol has no item-id slot, a stored-item reference the client sends later will not resolve", n)
+			add("item id", fmt.Sprintf(
+				"dropped the responses item id on %d item(s): the target protocol has no item-id slot, a stored-item reference the client sends later will not resolve", n))
 		}
 	}
 	// responses assistant message 的 phase（commentary|final_answer）：只有
@@ -275,8 +290,8 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 	// 答复。同族 responses→responses 原样回写，排除之（与 item id 同款门控）。
 	if name != ProtocolResponses {
 		if n := countMessagePhase(req); n > 0 {
-			notes["message phase"] = fmt.Sprintf(
-				"dropped the responses message phase (commentary/final_answer) on %d assistant message(s): the target protocol has no phase slot, the model cannot tell commentary from the final answer", n)
+			add("message phase", fmt.Sprintf(
+				"dropped the responses message phase (commentary/final_answer) on %d assistant message(s): the target protocol has no phase slot, the model cannot tell commentary from the final answer", n))
 		}
 	}
 	// responses reasoning 条目的通道来源（content 通道 reasoning_text=模型内部推理
@@ -291,8 +306,8 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 	// 正文，跨族正文一定保留、不会被空壳跳过）。
 	if name != ProtocolResponses {
 		if n := countContentChannelReasoning(req); n > 0 {
-			notes["reasoning channel"] = fmt.Sprintf(
-				"dropped the content-channel marker on %d reasoning block(s): the reasoning text is preserved verbatim, but the target protocol has no reasoning-channel slot, so its model cannot tell the model's raw internal reasoning (reasoning_text) from a user-facing summary (reasoning_summary_text)", n)
+			add("reasoning channel", fmt.Sprintf(
+				"dropped the content-channel marker on %d reasoning block(s): the reasoning text is preserved verbatim, but the target protocol has no reasoning-channel slot, so its model cannot tell the model's raw internal reasoning (reasoning_text) from a user-facing summary (reasoning_summary_text)", n))
 		}
 	}
 	// responses 的 typed tool_choice（mcp/file_search/computer_use 等无 name
@@ -314,10 +329,10 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 	if name != ProtocolResponses {
 		if calls, results := countRequestCustomTools(req); calls > 0 || results > 0 {
 			if calls > 0 && name != ProtocolChatCompletions {
-				notes["custom tool calls"] = CustomToolDowngradeNote(calls)
+				add("custom tool calls", CustomToolDowngradeNote(calls))
 			}
 			if results > 0 {
-				notes["custom tool outputs"] = CustomToolOutputDowngradeNote(results)
+				add("custom tool outputs", CustomToolOutputDowngradeNote(results))
 			}
 		}
 	}
@@ -358,20 +373,20 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 	// anthropic 一律不报：同族原样往返，报了就是谎报。
 	if name != ProtocolAnthropic {
 		if calls, results := countRequestServerTools(req); calls > 0 || results > 0 {
-			notes["server tool blocks"] = ServerToolDropNote(calls, results)
+			add("server tool blocks", ServerToolDropNote(calls, results))
 		}
 		// 历史里的容器文件引用块（container_upload）：外族没有 file_id 槽位，
 		// 三个外族出站编码器都整块跳过。模型看不到客户端上一轮送进容器的文件
 		// 或模型自己产出的文件引用，只能当作文件不存在继续。file_id 不回显。
 		// anthropic 一律不报：同族原样往返，报了就是谎报。
 		if n := countRequestContainerUploads(req); n > 0 {
-			notes["container upload blocks"] = ContainerUploadDropNote(n)
+			add("container upload blocks", ContainerUploadDropNote(n))
 		}
 		// 历史里 document 块的两项配置（context 用途旁注与 citations.enabled
 		// 引用开关）：外族附件槽位只装文件本身，两项配置跨族必丢。
 		// anthropic 一律不报：同族原样往返，报了就是谎报。
 		if ctx, cites := countRequestDocConfig(req); ctx > 0 || cites > 0 {
-			notes["document config"] = DocumentConfigDropNote(ctx, cites)
+			add("document config", DocumentConfigDropNote(ctx, cites))
 		}
 		// 系统提示（req.System）块上的来源标注：三外族都把 system 收敛成纯文本
 		// （responses 的字符串 instructions / chat 的 system 消息 text 槽 / gemini 的
@@ -381,7 +396,7 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 		// 只遍历 req.Messages、看不见独立的 req.System，故系统提示引用此前一律静默。
 		// anthropic 一律不报：同族经 encodeBlocks 写回 Citations、原样往返。
 		if n := ir.CountSystemCitations(req); n > 0 {
-			notes["system citations"] = SystemCitationDropNote(n)
+			add("system citations", SystemCitationDropNote(n))
 		}
 	}
 
@@ -391,7 +406,7 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 	// chat 同族原样回传，不报。
 	if name != ProtocolChatCompletions {
 		if n := countRequestAudioRefs(req); n > 0 {
-			notes["assistant audio references"] = AudioRefDropNote(n)
+			add("assistant audio references", AudioRefDropNote(n))
 		}
 	}
 
@@ -399,8 +414,8 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 		if n := ir.CountCitations(req); n > 0 {
 			// 历史消息里的来源标注会被抹掉。读者能做的是别指望模型在后续轮次里
 			// 复述出处——它看到的正文已经不带任何来源了。
-			notes["citations"] = fmt.Sprintf(
-				"dropped %d citation(s): upstream protocol has no slot for source annotations", n)
+			add("citations", fmt.Sprintf(
+				"dropped %d citation(s): upstream protocol has no slot for source annotations", n))
 		}
 	} else if name != ProtocolAnthropic {
 		// 有槽位，但槽位以 URL 为来源身份：Anthropic 的文档类引用只有
@@ -408,7 +423,7 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 		// 整族布尔量，看不见这种「逐条装不下」的损耗，必须单独数。
 		// anthropic 不报：五种形态它都装得下（同族往返走 Raw 原样带回）。
 		if n := ir.CountNonPortableCitations(req); n > 0 {
-			notes["citations"] = CitationDropNote(n)
+			add("citations", CitationDropNote(n))
 		}
 		// chat 独有的一类：可移植引用（有 URL）挂在非 assistant 消息上时，
 		// 编码器只在 assistant 消息写 annotations（encode_request.go 的 role
@@ -418,17 +433,13 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 		// 同族原样往返、gemini 已由上面 !caps.Citations 分支整体报过，都不重复报。
 		if name == ProtocolChatCompletions {
 			if n := ir.CountStrayPortableCitations(req); n > 0 {
-				notes["stray citations"] = StrayCitationDropNote(n)
+				add("stray citations", StrayCitationDropNote(n))
 			}
 		}
 	}
 
-	if len(notes) == 0 {
+	if len(out) == 0 {
 		return nil
-	}
-	out := make([]string, 0, len(notes))
-	for _, v := range notes {
-		out = append(out, v)
 	}
 	sort.Strings(out)
 	return out

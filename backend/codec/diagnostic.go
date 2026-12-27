@@ -78,6 +78,12 @@ func noteVerb(note string) (Action, string, bool) {
 	case strings.HasPrefix(note, "downgraded "), strings.HasPrefix(note, "folded "):
 		// custom 工具降级普通函数、toolConfig VALIDATED/未知模式折成 auto：保证等级丢失。
 		return ActionRewritten, firstWords(note, 2), true
+	case strings.HasPrefix(note, "rewrapped "):
+		return ActionRewritten, "tool arguments", true
+	case strings.HasPrefix(note, "passed through "):
+		return ActionRewritten, "malformed tool arguments", true
+	case strings.HasPrefix(note, "could not enforce "):
+		return ActionRewritten, trimFieldSubject(strings.TrimPrefix(note, "could not enforce ")), true
 	case strings.HasPrefix(note, "upstream ignored the streaming request"):
 		return ActionRewritten, "streaming", true
 	case strings.HasPrefix(note, "forwarded "):
