@@ -1,6 +1,7 @@
 package responses
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/aceaura/model-surge-transformer/backend/ir"
@@ -15,7 +16,15 @@ const (
 	noteToolCallIDConflict = "rewrote tool input (discarded trailing argument frame whose tool identity conflicts with the opened or buffered identity for this slot)"
 	noteToolPendSuperseded = "rewrote tool input (superseded diverging early buffered arguments with the finalized arguments from the identity frame)"
 	noteToolPendDropped    = "dropped buffered tool arguments (early argument frames never got a function_call or custom_tool_call identity before the stream closed)"
+	noteToolUnnamedDropped = "dropped unnamed tool call (upstream closed without ever supplying a tool name)"
 )
+
+// unnamedTool 存 output_item.added 里 name 尚为空、推迟到 done 或 completed 快照补名的工具条目。
+type unnamedTool struct {
+	oi     int
+	custom bool
+	item   wireRespItem
+}
 
 type pendingCall struct {
 	itemID  string
@@ -240,6 +249,30 @@ func (d *streamDecoder) addToolCallItem(out []ir.Event, ev wireStreamEvent, cust
 		}
 		return out
 	}
+	if strings.TrimSpace(ev.Item.Name) == "" {
+		// 非规范上游在 added 里先占位、name 留空，到 done 或 completed 快照才补名。
+		// 空名工具块一旦下发（如 Anthropic tool_use）客户端无法修正，故先挂起：
+		// 后续 arguments/input 增量照常进 pendingCalls，等身份齐了再开块冲洗。
+		if d.unnamedTools == nil {
+			d.unnamedTools = map[string]unnamedTool{}
+		}
+		d.unnamedTools[key] = unnamedTool{oi: ev.OutputIndex, custom: custom, item: *ev.Item}
+		if ev.Item.ID != "" {
+			if d.itemIDOutput == nil {
+				d.itemIDOutput = map[string]int{}
+			}
+			d.itemIDOutput[ev.Item.ID] = ev.OutputIndex
+		}
+		addedArgs := ev.Item.Arguments
+		if custom {
+			addedArgs = ev.Item.Input
+		}
+		if addedArgs != "" {
+			_ = d.routeToolDelta(ev, addedArgs, false, custom)
+		}
+		return out
+	}
+	delete(d.unnamedTools, key)
 	block := d.newToolUseBlock(*ev.Item, custom)
 	idx := d.allocate(key)
 	d.registerToolCall(key, ev.OutputIndex, *ev.Item)
@@ -268,6 +301,20 @@ func (d *streamDecoder) finishToolCallItem(out []ir.Event, ev wireStreamEvent, c
 	if custom {
 		full = ev.Item.Input
 	}
+	if _, open := d.lookup(key); !open && strings.TrimSpace(ev.Item.Name) == "" {
+		// done 也没给名（含 done-only 无名条目）：把 done 的终态入参记到挂起条目，
+		// 继续等 completed 快照补名。
+		if d.unnamedTools == nil {
+			d.unnamedTools = map[string]unnamedTool{}
+		}
+		u := d.unnamedTools[key]
+		u.oi = ev.OutputIndex
+		u.custom = custom
+		u.item = *ev.Item
+		d.unnamedTools[key] = u
+		return out
+	}
+	delete(d.unnamedTools, key)
 	if _, open := d.lookup(key); open {
 		if d.toolCallConflict(key, *ev.Item) {
 			d.notes = append(d.notes, noteToolCallIDConflict)
@@ -294,6 +341,86 @@ func (d *streamDecoder) finishToolCallItem(out []ir.Event, ev wireStreamEvent, c
 		out = append(out, ir.Event{Type: ir.EvToolInput, Index: idx, Text: payload})
 	}
 	return out
+}
+
+// resolveUnnamedTools 在 response.completed 快照上用终态 output 给推迟的无名工具补名开块。
+// 快照里仍无名或快照里找不到的条目不开空名块，统一计 dropped 注记并清掉关联缓冲。
+func (d *streamDecoder) resolveUnnamedTools(ev wireStreamEvent) []ir.Event {
+	if len(d.unnamedTools) == 0 {
+		return nil
+	}
+	var out []ir.Event
+	resolved := map[string]bool{}
+	dropNoteNeeded := false
+	if ev.Response != nil {
+		keys := make([]string, 0, len(d.unnamedTools))
+		for k := range d.unnamedTools {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for i, item := range ev.Response.Output {
+			if item.Type != itemFunctionCall && item.Type != itemCustomToolCall {
+				continue
+			}
+			matched := ""
+			if k := callKey(i); !resolved[k] {
+				if _, ok := d.unnamedTools[k]; ok {
+					matched = k
+				}
+			}
+			if matched == "" {
+				for _, k := range keys {
+					if resolved[k] {
+						continue
+					}
+					it := d.unnamedTools[k].item
+					if (item.ID != "" && item.ID == it.ID) || (item.CallID != "" && item.CallID == it.CallID) {
+						matched = k
+						break
+					}
+				}
+			}
+			if matched == "" {
+				continue
+			}
+			u := d.unnamedTools[matched]
+			resolved[matched] = true
+			delete(d.unnamedTools, matched)
+			if strings.TrimSpace(item.Name) == "" {
+				delete(d.pendingCalls, matched)
+				d.closed[matched] = struct{}{}
+				dropNoteNeeded = true
+				continue
+			}
+			delete(d.closed, matched)
+			copyItem := item
+			syn := wireStreamEvent{OutputIndex: u.oi, ItemID: copyItem.ID, Item: &copyItem}
+			out = d.finishToolCallItem(out, syn, u.custom)
+		}
+	}
+	if len(d.unnamedTools) > 0 {
+		dropNoteNeeded = true
+	}
+	if dropNoteNeeded {
+		d.notes = append(d.notes, noteToolUnnamedDropped)
+	}
+	for k := range d.unnamedTools {
+		delete(d.pendingCalls, k)
+		d.closed[k] = struct{}{}
+	}
+	d.unnamedTools = nil
+	return out
+}
+
+func (d *streamDecoder) dropUnnamedTools() {
+	if len(d.unnamedTools) == 0 {
+		return
+	}
+	for k := range d.unnamedTools {
+		delete(d.pendingCalls, k)
+	}
+	d.unnamedTools = nil
+	d.notes = append(d.notes, noteToolUnnamedDropped)
 }
 
 // dropPending 在流收尾时清算从未等到身份的缓冲参数：记一条 dropped 有损说明，

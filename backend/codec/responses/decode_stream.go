@@ -56,6 +56,7 @@ type streamDecoder struct {
 	// itemIDOutput 是 item_id → output_index 二级索引；callRawID / callItemID
 	// 记已开块的原始 call_id 与条目 id，供 done 帧核对身份、拒收冲突后缀。
 	pendingCalls map[string]*pendingCall
+	unnamedTools map[string]unnamedTool
 	itemIDOutput map[string]int
 	callRawID    map[string]string
 	callItemID   map[string]string
@@ -575,6 +576,10 @@ func (d *streamDecoder) itemDone(ev wireStreamEvent) []ir.Event {
 		out = append(out, ir.Event{Type: ir.EvBlockStop, Index: s.index})
 	}
 	d.forget(prefix)
+	if _, pendingName := d.unnamedTools[callKey(oi)]; pendingName {
+		// 条目 done 仍未给出工具名：允许稍后 response.completed.output 快照继续补名。
+		delete(d.closed, callKey(oi))
+	}
 	return out
 }
 
@@ -623,6 +628,7 @@ func (d *streamDecoder) complete(ev wireStreamEvent) []ir.Event {
 	d.sawBusinessStop = true
 	d.terminal.SawTerminalSignal = true
 	out := d.start(ev)
+	out = append(out, d.resolveUnnamedTools(ev)...)
 	out = append(out, d.closeAll()...)
 
 	// 响应侧回执（completed_at / 缓存诊断 / 审核结果）只在终止帧的 response
@@ -674,6 +680,7 @@ func (d *streamDecoder) complete(ev wireStreamEvent) []ir.Event {
 }
 
 func (d *streamDecoder) closeAll() []ir.Event {
+	d.dropUnnamedTools()
 	d.dropPending()
 	out := make([]ir.Event, 0, len(d.open))
 	for _, s := range d.open {
@@ -838,6 +845,7 @@ func (d *streamDecoder) Finish() []ir.Event {
 	}
 	d.done = true
 	d.terminal.State = ir.TerminalPrematureEOF
+	d.dropUnnamedTools()
 	d.dropPending()
 	return d.emitErrorOnce(codec.PrematureEOFError())
 }
