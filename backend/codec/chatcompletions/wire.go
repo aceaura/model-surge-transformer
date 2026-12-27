@@ -239,6 +239,24 @@ type wireToolCall struct {
 	// ChatCompletionMessageCustomToolCall：custom{name,input}）。没有它时
 	// 历史里的 custom 调用只能解成空名函数调用，客户端按函数名路由必然落空。
 	Custom *wireCustomCall `json:"custom,omitempty"`
+	// ExtraContent 是 Google 官方 OpenAI 兼容层的扩展载荷：
+	// extra_content.google/vertex.thought_signature 携带工具调用 thoughtSignature。
+	ExtraContent *wireToolExtraContent `json:"extra_content,omitempty"`
+	// ProviderSpecificFields 是 LiteLLM 生态的扩展字段槽位，
+	// thought_signature 键携带 Gemini 工具调用签名。
+	ProviderSpecificFields map[string]json.RawMessage `json:"provider_specific_fields,omitempty"`
+}
+
+// wireToolExtraContent Google 官方 OpenAI 兼容层按后端命名空间区分签名
+// （AI Studio 在 google 下，Vertex 在 vertex 下，两者签发的签名互不通用，
+// 但回原生 Gemini API 时都只认 thoughtSignature 原值本身）。
+type wireToolExtraContent struct {
+	Google *wireThoughtSigNamespace `json:"google,omitempty"`
+	Vertex *wireThoughtSigNamespace `json:"vertex,omitempty"`
+}
+
+type wireThoughtSigNamespace struct {
+	ThoughtSignature string `json:"thought_signature,omitempty"`
 }
 
 // wireCustomCall 自定义工具调用载荷：入参是自由文本，不是 JSON 字符串。
@@ -252,11 +270,14 @@ type wireCustomCall struct {
 func (tc wireToolCall) MarshalJSON() ([]byte, error) {
 	if tc.Type == "custom" {
 		return json.Marshal(struct {
-			Index  *int            `json:"index,omitempty"`
-			ID     string          `json:"id,omitempty"`
-			Type   string          `json:"type"`
-			Custom *wireCustomCall `json:"custom"`
-		}{Index: tc.Index, ID: tc.ID, Type: tc.Type, Custom: tc.Custom})
+			Index                  *int                       `json:"index,omitempty"`
+			ID                     string                     `json:"id,omitempty"`
+			Type                   string                     `json:"type"`
+			Custom                 *wireCustomCall            `json:"custom"`
+			ExtraContent           *wireToolExtraContent      `json:"extra_content,omitempty"`
+			ProviderSpecificFields map[string]json.RawMessage `json:"provider_specific_fields,omitempty"`
+		}{Index: tc.Index, ID: tc.ID, Type: tc.Type, Custom: tc.Custom,
+			ExtraContent: tc.ExtraContent, ProviderSpecificFields: tc.ProviderSpecificFields})
 	}
 	type plain wireToolCall
 	return json.Marshal(plain(tc))
@@ -266,6 +287,8 @@ type wireFunctionCall struct {
 	Name string `json:"name,omitempty"`
 	// Arguments 是 JSON 字符串（不是对象）。流式期间逐片累积。
 	Arguments string `json:"arguments,omitempty"`
+	// ProviderSpecificFields 兼容 LiteLLM 把 thought_signature 放在 function 下的形态。
+	ProviderSpecificFields map[string]json.RawMessage `json:"provider_specific_fields,omitempty"`
 }
 
 type wireTool struct {

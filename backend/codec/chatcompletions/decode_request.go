@@ -215,7 +215,9 @@ func appendMessage(out *ir.Request, m wireMessage) error {
 		// 这里认回来：不认的话换目标重试时模型会把失败当成功。
 		blocks, isErr := codec.AdoptToolResultError(blocks)
 		block := ir.Block{Type: ir.BlockToolResult, ToolResult: &ir.ToolResult{
-			ToolUseID: m.ToolCallID,
+			// 客户端/LiteLLM 可能在 tool_call_id 上带 __thought__ 签名后缀：
+			// 必须与 tool_use.id 同样剥净，否则配对键和 functionResponse.id 都被污染。
+			ToolUseID: cleanThoughtCallID(m.ToolCallID),
 			Content:   blocks,
 			IsError:   isErr,
 		}}
@@ -313,21 +315,30 @@ func onlyToolResults(blocks []ir.Block) bool {
 // 自由文本入参进 InputText，Input 同时放一份 {"input":…} 投影——外族协议
 // 只有 JSON 参数槽位，投影让跨族编码无需知道 Kind 就能降级出合法形状。
 func toolUseFromCall(tc wireToolCall) *ir.ToolUse {
+	var t *ir.ToolUse
 	if tc.Type == "custom" && tc.Custom != nil {
-		t := &ir.ToolUse{
+		t = &ir.ToolUse{
 			ID:        tc.ID,
 			Name:      tc.Custom.Name,
 			Kind:      ir.ToolCustom,
 			InputText: tc.Custom.Input,
 		}
 		t.Input = string(ir.MarshalCustomInput(t.InputText))
-		return t
+	} else {
+		t = &ir.ToolUse{
+			ID:    tc.ID,
+			Name:  tc.Function.Name,
+			Input: tc.Function.Arguments,
+		}
 	}
-	return &ir.ToolUse{
-		ID:    tc.ID,
-		Name:  tc.Function.Name,
-		Input: tc.Function.Arguments,
+	// Gemini thoughtSignature 经 OpenAI 兼容载体回放：提取到 IR 签名槽并剥净 id 后缀。
+	sig, cleanID := extractToolThoughtSignature(tc)
+	t.ID = cleanID
+	if sig != "" {
+		t.Signature = sig
+		t.SignatureFrom = codec.ProtocolGemini
 	}
+	return t
 }
 
 // decodeContent 认字符串、parts 数组与 null 三种形态。

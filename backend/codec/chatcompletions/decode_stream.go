@@ -102,6 +102,9 @@ type toolSlot struct {
 	// Kind=ToolCustom，聚合器才知道终态把累积的入参原文落进 InputText 并补
 	// {"input":…} 投影，而不是当 JSON 参数处理。与非流式 toolUseFromCall 同口径。
 	custom bool
+	// sig 暂存分片里显式携带（extra_content / provider_specific_fields）的 Gemini 工具签名，
+	// announce 时挂到块骨架的 ToolUse.Signature（仅签名所属的首个 call）。
+	sig string
 }
 
 func newStreamDecoder() *streamDecoder {
@@ -395,6 +398,11 @@ func (d *streamDecoder) decodeToolCalls(calls []wireToolCall) ([]ir.Event, error
 			}
 			continue
 		}
+		if slot.sig == "" {
+			if sig := explicitToolThoughtSignature(tc); sig != "" {
+				slot.sig = sig
+			}
+		}
 		slot.pending.WriteString(inputFrag)
 		if slot.name != "" {
 			out = append(out, d.announce(slot)...)
@@ -410,7 +418,17 @@ func (d *streamDecoder) announce(slot *toolSlot) []ir.Event {
 		slot.id = d.synthCallID(slot.name)
 	}
 	slot.announced = true
-	tu := &ir.ToolUse{ID: slot.id, Name: slot.name}
+	// id 里完整到达的 __thought__ 后缀在此剥净并取出签名（兄弟分片缺签名时不强塞）。
+	cleanID, idSuffix := splitThoughtID(slot.id)
+	sig := slot.sig
+	if sig == "" && validGeminiToolSignature(idSuffix) {
+		sig = idSuffix
+	}
+	tu := &ir.ToolUse{ID: cleanID, Name: slot.name}
+	if sig != "" {
+		tu.Signature = sig
+		tu.SignatureFrom = codec.ProtocolGemini
+	}
 	if slot.custom {
 		// 带上形态：聚合器据此把累积的入参原文落进 InputText 并补 {"input":…}
 		// 投影，而不是当 JSON 参数（与 responses 流式 custom_tool_call 同口径）。
