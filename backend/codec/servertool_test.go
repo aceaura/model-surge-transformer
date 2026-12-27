@@ -45,8 +45,8 @@ func serverToolStream() []ir.Event {
 	}
 }
 
-// foreignInbound 入站两外族（anthropic 是原生形态；gemini 只有出站，不作客户端）。
-var foreignInbound = []string{codec.ProtocolChatCompletions, codec.ProtocolResponses}
+// foreignInbound 除 anthropic 外的三个客户端入站族。
+var foreignInbound = []string{codec.ProtocolChatCompletions, codec.ProtocolResponses, codec.ProtocolGemini}
 
 func TestServerToolBlocksNotLeakedIntoStream(t *testing.T) {
 	for _, name := range foreignInbound {

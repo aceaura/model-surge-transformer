@@ -294,6 +294,7 @@ func runClone(r *Result, deadline time.Time) {
 	c := req.Clone()
 	r.add("clone/three-state", c.StopSequences == nil && strings.EqualFold(c.Model, "m"), "nil slice state changed")
 }
+
 // terminalMarker 客户端协议终帧标记（帧形断言，设计文档 §8.6）。
 func terminalMarker(in string) string {
 	switch in {
@@ -303,6 +304,8 @@ func terminalMarker(in string) string {
 		return "data: [DONE]"
 	case codec.ProtocolResponses:
 		return `"type":"response.completed"`
+	case codec.ProtocolGemini:
+		return `"finishReason"`
 	default:
 		return ""
 	}

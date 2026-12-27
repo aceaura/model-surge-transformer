@@ -104,6 +104,7 @@ func TestStreamErrorCarriesNoNormalTerminator(t *testing.T) {
 		codec.ProtocolAnthropic:       {"message_stop", "message_delta"},
 		codec.ProtocolChatCompletions: {"finish_reason"},
 		codec.ProtocolResponses:       {"response.completed", "response.incomplete"},
+		codec.ProtocolGemini:          {"finishReason"},
 	}
 	for _, name := range codec.InboundNames() {
 		want, ok := normalTerminators[name]
@@ -145,7 +146,7 @@ func TestStreamErrorClosesOpenBlocks(t *testing.T) {
 }
 
 // blockCloseFrame 是各入站协议的块闭合帧名。
-// chat_completions 缺席：它的流式形态是扁平的 choices[].delta，没有块生命周期。
+// chat_completions 与 gemini 缺席：它们没有带生命周期的块闭合帧（见 protocolLimitations）。
 var blockCloseFrame = map[string]string{
 	codec.ProtocolAnthropic: "content_block_stop",
 	codec.ProtocolResponses: "output_item.done",
@@ -159,6 +160,7 @@ func TestStreamErrorHasATerminalEvent(t *testing.T) {
 		codec.ProtocolAnthropic:       "event: error",
 		codec.ProtocolChatCompletions: "[DONE]",
 		codec.ProtocolResponses:       "response.failed",
+		codec.ProtocolGemini:          `"error"`,
 	}
 	for _, name := range codec.InboundNames() {
 		want, ok := terminal[name]

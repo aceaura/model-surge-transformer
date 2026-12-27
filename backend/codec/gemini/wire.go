@@ -45,6 +45,18 @@ type wirePart struct {
 	// part 是「哪个字段非空」的判别式联合体，未建模的种类解完就凭空消失；
 	// 记下键名，解码侧才能报出「丢了个未识别的 part」而不是静默跳过。
 	unknownKeys []string `json:"-"`
+	// raw 保存入站解码时的原始 JSON，供同族不透明 part 逐字回放；
+	// 出站编码器自行构造的 wirePart 此字段为空，走常规字段序列化。
+	raw json.RawMessage `json:"-"`
+}
+
+// MarshalJSON 优先输出同族不透明 part 的原始字节，其余按已建模字段输出。
+func (p wirePart) MarshalJSON() ([]byte, error) {
+	if len(p.raw) > 0 {
+		return p.raw, nil
+	}
+	type plain wirePart
+	return json.Marshal(plain(p))
 }
 
 // knownPartKeys 是 wirePart 已建模的字段名，用于从原始 JSON 里挑出未知键。
@@ -72,6 +84,9 @@ func (p *wirePart) UnmarshalJSON(data []byte) error {
 		}
 	}
 	sort.Strings(p.unknownKeys)
+	if p.hasUnknownContent() {
+		p.raw = append([]byte(nil), data...)
+	}
 	return nil
 }
 
@@ -104,8 +119,8 @@ type wireFileData struct {
 	DisplayName string `json:"displayName,omitempty"`
 }
 
-// wireFunctionCall 没有调用 id，只有函数名。这是本协议与另外三个的关键差异：
-// 工具结果靠函数名而非 id 回指，所以编码请求时要把 IR 的 id 翻回名字，
+// wireFunctionCall 的 id 可选，多数版本只有函数名。这是本协议与另外三个的关键差异：
+// 工具结果常靠函数名而非 id 回指，所以编码请求时要把 IR 的 id 翻回名字，
 // 解码响应时要为调用合成一个 id。
 type wireFunctionCall struct {
 	Name string          `json:"name"`
@@ -170,6 +185,29 @@ type wireGenerateCfg struct {
 type wireThinkinCfg struct {
 	IncludeThoughts bool `json:"includeThoughts,omitempty"`
 	ThinkingBudget  *int `json:"thinkingBudget,omitempty"`
+}
+
+// UnmarshalJSON 同时接受 camelCase 与 snake_case：官方 protobuf/protojson 两种键名
+// 都合法，且 google-genai Python SDK 的 ThinkingConfig 模型实测序列化出
+// thinking_budget / include_thoughts 蛇形键（v3.12.0 抓包证实）。
+func (c *wireThinkinCfg) UnmarshalJSON(data []byte) error {
+	type plain wireThinkinCfg
+	var aux struct {
+		plain
+		IncludeThoughtsSnake *bool `json:"include_thoughts"`
+		ThinkingBudgetSnake  *int  `json:"thinking_budget"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*c = wireThinkinCfg(aux.plain)
+	if c.ThinkingBudget == nil && aux.ThinkingBudgetSnake != nil {
+		c.ThinkingBudget = aux.ThinkingBudgetSnake
+	}
+	if !c.IncludeThoughts && aux.IncludeThoughtsSnake != nil {
+		c.IncludeThoughts = *aux.IncludeThoughtsSnake
+	}
+	return nil
 }
 
 // wireResponse 既是非流式响应体，也是流式的每一帧：
@@ -242,7 +280,7 @@ type wireCitationMetadata struct {
 // wireCitationSource 单条引用来源（官方 CitationSource：uri/startIndex/endIndex/
 // license）。只 URI 进 IR；startIndex/endIndex 是相对候选全文的**字节**偏移，
 // 与 IR 的 rune 口径不符，换算不可靠，故不携带（见 candidateCitations）。license
-// 是来源的版权/许可标识，ir.Citation 无对应槽位、gemini 又是出站-only 跨族恒无维，
+// 是来源的版权/许可标识，ir.Citation 无对应槽位、gemini 入站与出站双向支持（license 等维度仍未映射），
 // 故探测计数经 CitationLicenseDropNote 报出（countCitationLicenses），不静默丢弃。
 type wireCitationSource struct {
 	URI        string `json:"uri,omitempty"`

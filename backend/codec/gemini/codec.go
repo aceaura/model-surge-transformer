@@ -1,11 +1,12 @@
-// Package gemini 实现 Gemini generateContent 协议的出站编解码。
+// Package gemini 实现 Gemini generateContent 协议的双向编解码。
 //
-// 只有出站：本服务不对客户端暴露 Gemini 接口，它只作为上游协议出现。
+// 自 2026-12-27 起协议矩阵升级为 4 入 4 出：既作上游出站，也作客户端入站
+// （generateContent 非流式响应与 :streamGenerateContent alt=sse 流）。
 //
 // 与另外三个协议的差异集中在三处。寻址：模型名在 URL 路径里，流式由方法名
 // :streamGenerateContent 加 alt=sse 决定，请求体里既没有 model 也没有 stream。
 // 内容结构：part 是判别式联合体，判别位是「哪个字段非空」，推理用 text part 上的
-// thought 标记表达。工具回指：functionResponse 只有函数名没有调用 id，
+// thought 标记表达。工具回指：functionResponse 常只带函数名而省略可选 id，
 // 所以编码请求要先扫出 id→name 表，解码响应要为调用合成 id。
 package gemini
 
@@ -213,4 +214,5 @@ func (outboundCodec) DecodeError(status int, header http.Header, body []byte) *i
 
 func init() {
 	codec.RegisterOutbound(outboundCodec{})
+	codec.RegisterInbound(inboundCodec{})
 }

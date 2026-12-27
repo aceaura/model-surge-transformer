@@ -2,7 +2,7 @@
 /// 产物，形状随协议演进，这里保留原始 JSON 供页面pretty展示，不做字段级建模。
 library;
 
-/// 四个协议名常量；gemini 仅出站。
+/// 四个协议名常量；自 2026-12-27 起四个协议均双向（4 入 4 出）。
 const protocols = <String>[
   'anthropic',
   'chat_completions',
@@ -13,6 +13,7 @@ const inboundProtocols = <String>[
   'anthropic',
   'chat_completions',
   'responses',
+  'gemini',
 ];
 
 String protocolLabel(String protocol) => switch (protocol) {

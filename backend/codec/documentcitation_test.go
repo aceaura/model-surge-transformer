@@ -173,7 +173,7 @@ func TestDocCitationsNotLeakedIntoForeignResponse(t *testing.T) {
 	}
 }
 
-// 全可移植（纯 URL 引用）与无引用两种响应，三入站一律不出注记：
+// 全可移植（纯 URL 引用）与无引用两种响应，外族入站一律不出注记：
 // 恒定出现的注记会淹没真正丢了东西的那几条。
 func TestDocCitationResponseNotesSilentWithoutDocumentCitations(t *testing.T) {
 	resps := map[string]*ir.Response{

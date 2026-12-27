@@ -112,7 +112,12 @@ void main() {
 
   test('协议与矩阵常量覆盖契约', () {
     expect(protocols, ['anthropic', 'chat_completions', 'responses', 'gemini']);
-    expect(inboundProtocols, isNot(contains('gemini')));
+    expect(inboundProtocols, [
+      'anthropic',
+      'chat_completions',
+      'responses',
+      'gemini',
+    ]);
     expect(matrixKinds, ['request', 'shape', 'stream', 'clone']);
     expect(protocolLabel('chat_completions'), 'OpenAI Chat Completions');
     expect(matrixKindLabel('clone'), '克隆隔离');

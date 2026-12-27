@@ -16,13 +16,12 @@ import (
 	"github.com/aceaura/model-surge-transformer/backend/ir"
 )
 
-// 这个文件是三入站 × 四出站的交叉矩阵。测的不是「编码结果长什么样」——
+// 这个文件是四入站 × 四出站的交叉矩阵。测的不是「编码结果长什么样」——
 // 那属于各协议自己的测试——而是四类语义能否穿过 IR 抵达对面：
 // 工具调用、推理、用量、终止原因。矩阵覆盖是必要的：同协议往返能过
 // 不代表跨协议能过，反之亦然。
 //
-// gemini 只出现在出站一侧：本服务不对客户端暴露它的接口。所以请求侧的
-// 入站 fixture 只有三份，而出站格数是四。
+// gemini 自 2026-12-27 起也是入站协议，入站 fixture 与出站协议各四份。
 
 // inboundNames 与 outboundNames 从注册表取，而非写死列表：
 // 新增协议忘了加进矩阵时，这里会自动带上。
@@ -30,7 +29,7 @@ func inboundNames() []string  { return codec.InboundNames() }
 func outboundNames() []string { return codec.OutboundNames() }
 
 // requestFixture 是一份四类语义齐全的请求，按各入站协议给出等价写法。
-// 三份 body 必须解出语义等价的 IR，这是矩阵成立的前提。
+// 四份 body 必须解出语义等价的 IR，这是矩阵成立的前提。
 var requestFixture = map[string]string{
 	codec.ProtocolAnthropic: `{
 	  "model": "user-model",
@@ -97,9 +96,37 @@ var requestFixture = map[string]string{
 	    {"type":"function_call_output","call_id":"call_1","output":"found 3"}
 	  ]
 	}`,
+
+	codec.ProtocolGemini: `{
+	  "model": "user-model",
+	  "generationConfig": {
+	    "maxOutputTokens": 2048,
+	    "temperature": 0.7,
+	    "thinkingConfig": {"thinkingBudget": 8192}
+	  },
+	  "systemInstruction": {"parts": [{"text": "be terse"}]},
+	  "tools": [{
+	    "functionDeclarations": [{
+	      "name": "grep",
+	      "description": "search files",
+	      "parameters": {"type":"object","properties":{"pattern":{"type":"string"}}}
+	    }]
+	  }],
+	  "toolConfig": {"functionCallingConfig": {"mode": "AUTO"}},
+	  "contents": [
+	    {"role": "user", "parts": [{"text": "find TODO"}]},
+	    {"role": "model", "parts": [
+	      {"thought": true, "text": "need to grep", "thoughtSignature": "sig-a"},
+	      {"functionCall": {"id": "call_1", "name": "grep", "args": {"pattern": "TODO"}}}
+	    ]},
+	    {"role": "user", "parts": [
+	      {"functionResponse": {"id": "call_1", "name": "grep", "response": {"output": "found 3"}}}
+	    ]}
+	  ]
+	}`,
 }
 
-// TestInboundRequestsAgreeOnSemantics 证明三份等价 body 解出等价 IR。
+// TestInboundRequestsAgreeOnSemantics 证明四份等价 body 解出等价 IR。
 // 后续所有出站断言都建立在这个前提上：若入站已经不等价，
 // 出站的差异就无法归因。
 func TestInboundRequestsAgreeOnSemantics(t *testing.T) {
@@ -162,7 +189,7 @@ func TestInboundRequestsAgreeOnSemantics(t *testing.T) {
 	}
 }
 
-// TestRequestMatrixPreservesToolAndThinking 是请求侧的九格矩阵：
+// TestRequestMatrixPreservesToolAndThinking 是请求侧的十六格矩阵：
 // 每格断言工具定义、工具调用、工具结果与思考请求都抵达了出站请求体。
 func TestRequestMatrixPreservesToolAndThinking(t *testing.T) {
 	for _, in := range inboundNames() {
@@ -484,7 +511,7 @@ func TestUpstreamStreamsAgreeOnSemantics(t *testing.T) {
 	}
 }
 
-// TestStreamMatrixPreservesFourSemantics 是流式九格矩阵。
+// TestStreamMatrixPreservesFourSemantics 是流式十六格矩阵。
 // 每格把上游流解成 IR，再编成客户端协议，然后用该协议自己的出站解码器
 // 读回来——这是唯一能同时验证编码格式与语义保真的方式：若编出的帧
 // 格式不对，解码就会失败或丢内容。
@@ -575,6 +602,8 @@ func terminator(protocol string) string {
 		return "[DONE]"
 	case codec.ProtocolResponses:
 		return "response.completed"
+	case codec.ProtocolGemini:
+		return "\"finishReason\""
 	default:
 		return ""
 	}
@@ -628,6 +657,8 @@ func TestInboundRenderErrorUsesProtocolShape(t *testing.T) {
 		codec.ProtocolAnthropic:       `"type":"error"`,
 		codec.ProtocolChatCompletions: `"type":"invalid_request_error"`,
 		codec.ProtocolResponses:       `"type":"invalid_request_error"`,
+
+		codec.ProtocolGemini: `"error"`,
 	}
 	for _, name := range inboundNames() {
 		c, _ := codec.Inbound(name)
@@ -644,7 +675,7 @@ func TestInboundRenderErrorUsesProtocolShape(t *testing.T) {
 	}
 }
 
-// TestNoProtocolDropsMaxTokensStopReason 断言 max_tokens 截断在九格里都能传达。
+// TestNoProtocolDropsMaxTokensStopReason 断言 max_tokens 截断在十六格里都能传达。
 // 客户端靠它决定要不要续写，丢了会让长回答看起来像是自然结束。
 func TestNoProtocolDropsMaxTokensStopReason(t *testing.T) {
 	for _, client := range inboundNames() {
@@ -888,6 +919,12 @@ var malformedFixtures = []struct {
 			    {"type":"function_call_output","call_id":"call_x","output":"orphan output"}
 			  ]
 			}`,
+			codec.ProtocolGemini: `{
+		  "contents": [
+		    {"role":"user","parts":[{"text":"hi"}]},
+		    {"role":"user","parts":[{"functionResponse":{"id":"call_x","name":"grep","response":{"output":"orphan output"}}}]}
+		  ]
+		}`,
 		},
 		verify: func(t *testing.T, out string, encoded []byte) {
 			text := string(encoded)
@@ -943,6 +980,19 @@ var malformedFixtures = []struct {
 			    {"type":"function_call_output","call_id":"call_a","output":"a out"}
 			  ]
 			}`,
+			codec.ProtocolGemini: `{
+		  "contents": [
+		    {"role":"user","parts":[{"text":"find"}]},
+		    {"role":"model","parts":[
+		      {"functionCall":{"id":"call_a","name":"grep","args":{"pattern":"A"}}},
+		      {"functionCall":{"id":"call_b","name":"ls","args":{"path":"/"}}}
+		    ]},
+		    {"role":"user","parts":[
+		      {"functionResponse":{"id":"call_b","name":"ls","response":{"output":"b out"}}},
+		      {"functionResponse":{"id":"call_a","name":"grep","response":{"output":"a out"}}}
+		    ]}
+		  ]
+		}`,
 		},
 		verify: func(t *testing.T, out string, encoded []byte) {
 			text := string(encoded)
@@ -991,6 +1041,15 @@ var malformedFixtures = []struct {
 			    {"type":"function_call","call_id":"call_z","name":"ls","arguments":"{\"path\":\"/\"}"}
 			  ]
 			}`,
+			codec.ProtocolGemini: `{
+		  "contents": [
+		    {"role":"user","parts":[{"text":"hi"}]},
+		    {"role":"model","parts":[
+		      {"text":"let me look"},
+		      {"functionCall":{"id":"call_z","name":"ls","args":{"path":"/"}}}
+		    ]}
+		  ]
+		}`,
 		},
 		verify: func(t *testing.T, out string, encoded []byte) {
 			text := string(encoded)
@@ -1033,6 +1092,12 @@ var malformedFixtures = []struct {
 			    {"type":"message","role":"assistant","content":[{"type":"output_text","text":"   "}]}
 			  ]
 			}`,
+			codec.ProtocolGemini: `{
+		  "contents": [
+		    {"role":"user","parts":[{"text":"hi"}]},
+		    {"role":"model","parts":[{"text":"   "}]}
+		  ]
+		}`,
 		},
 		verify: func(t *testing.T, out string, encoded []byte) {
 			text := string(encoded)
@@ -1046,7 +1111,7 @@ var malformedFixtures = []struct {
 	},
 }
 
-// TestMalformedFixturesAgreeOnSemantics 是矩阵的前置断言：三份等价 body
+// TestMalformedFixturesAgreeOnSemantics 是矩阵的前置断言：四份等价 body
 // 必须解出语义等价的 IR。比的是扁平化的块序列而非消息布局——
 // responses 会把同角色的相邻条目并进一条消息，消息条数天然不同，
 // 但块的种类与顺序必须一致，否则出站差异无法归因。
@@ -1077,8 +1142,8 @@ func TestMalformedFixturesAgreeOnSemantics(t *testing.T) {
 	}
 }
 
-// TestMalformedRequestMatrixProducesAcceptableBodies 是四类畸形 × 三入站 ×
-// 四出站的十二格。走的是与 pipeline 相同的顺序：入站解码 → Sanitize →
+// TestMalformedRequestMatrixProducesAcceptableBodies 是四类畸形 × 四入站 ×
+// 四出站的十六格。走的是与 pipeline 相同的顺序：入站解码 → Sanitize →
 // 出站编码，因为畸形是在 IR 层修的，而被上游拒收的是编码后的 wire body。
 func TestMalformedRequestMatrixProducesAcceptableBodies(t *testing.T) {
 	for _, fx := range malformedFixtures {
@@ -1304,7 +1369,9 @@ var malformedStreams = []struct {
 		},
 		verify: func(t *testing.T, client string, agg *ir.Aggregator, rendered string) {
 			bad := agg.IncompleteTools()
-			if len(bad) == 0 {
+			// gemini 客户端线上 functionCall.args 必为完整 JSON 对象：残缺分片在入站编码
+			// 已被收拢进 _modelsurge_raw_args 信封，协议上不存在「半截 args」形态可读回。
+			if len(bad) == 0 && client != codec.ProtocolGemini {
 				t.Errorf("截断入参未被识别，客户端会把残缺调用存进历史\n%s", rendered)
 			}
 		},
@@ -1525,6 +1592,7 @@ func TestReasoningTokensSurviveWhereExpressible(t *testing.T) {
 		codec.ProtocolResponses:       true,
 		// anthropic 用官方 usage.output_tokens_details.thinking_tokens 表达这一维。
 		codec.ProtocolAnthropic: true,
+		codec.ProtocolGemini:    true,
 	}
 	for up, raw := range reasoningUsageFixture {
 		for client, canExpress := range expressible {
@@ -1601,6 +1669,7 @@ func TestCacheWriteTokensSurviveWhereExpressible(t *testing.T) {
 		codec.ProtocolChatCompletions: true,
 		// responses 的 input_tokens_details.cache_write_tokens 表达得了这一维。
 		codec.ProtocolResponses: true,
+		codec.ProtocolGemini:    false,
 	}
 	for _, up := range outboundNames() {
 		raw, ok := cacheWriteUsageFixture[up]
@@ -1948,6 +2017,11 @@ func clientStopClass(client string, reason ir.StopReason) ir.StopReason {
 		if reason == ir.StopStopSequence {
 			return ir.StopEndTurn
 		}
+	case codec.ProtocolGemini:
+		// finishReason 只有 STOP，命中停止序列也报 STOP（解回 end_turn）。
+		if reason == ir.StopStopSequence {
+			return ir.StopEndTurn
+		}
 	}
 	return reason
 }
@@ -2146,7 +2220,7 @@ func TestStopReasonWireTableCoversEveryUpstream(t *testing.T) {
 
 // --- 媒体降级矩阵 ---
 
-// mediaCase 是一类媒体在三种入站协议里的等价写法。
+// mediaCase 是一类媒体在四种入站协议里的等价写法。
 // wantKind 是解码后应落到的 IR 块类型，mediaType 用于查出站白名单。
 type mediaCase struct {
 	name      string
@@ -2155,7 +2229,7 @@ type mediaCase struct {
 	bodies    map[string]string
 }
 
-// mediaCases 覆盖四类媒体块。每类都给出三种入站写法：各协议的容器名与
+// mediaCases 覆盖四类媒体块。每类都给出四种入站写法：各协议的容器名与
 // 载荷形态完全不同（anthropic 的 source 对象、chat_completions 的
 // data URI、responses 的 input_file），但必须解出同一个 IR 块。
 func mediaCases() []mediaCase {
@@ -2181,6 +2255,10 @@ func mediaCases() []mediaCase {
 				    {"type":"input_image","image_url":"data:image/png;base64,` + pngPixel + `"}
 				  ]}
 				]}`,
+				codec.ProtocolGemini: `{"generationConfig":{"maxOutputTokens":256},"contents":[{"role":"user","parts":[
+				  {"text":"look"},
+				  {"inlineData":{"mimeType":"image/png","data":"` + pngPixel + `"}}
+				]}]}`,
 			},
 		},
 		{
@@ -2206,6 +2284,10 @@ func mediaCases() []mediaCase {
 				    {"type":"input_audio","input_audio":{"format":"wav","data":"` + wavClip + `"}}
 				  ]}
 				]}`,
+				codec.ProtocolGemini: `{"generationConfig":{"maxOutputTokens":256},"contents":[{"role":"user","parts":[
+				  {"text":"listen"},
+				  {"inlineData":{"mimeType":"audio/wav","data":"` + wavClip + `"}}
+				]}]}`,
 			},
 		},
 		{
@@ -2229,6 +2311,10 @@ func mediaCases() []mediaCase {
 				    {"type":"input_file","filename":"spec.pdf","file_data":"data:application/pdf;base64,` + pdfDoc + `"}
 				  ]}
 				]}`,
+				codec.ProtocolGemini: `{"generationConfig":{"maxOutputTokens":256},"contents":[{"role":"user","parts":[
+				  {"text":"read"},
+				  {"inlineData":{"mimeType":"application/pdf","data":"` + pdfDoc + `"}}
+				]}]}`,
 			},
 		},
 		{
@@ -2253,12 +2339,16 @@ func mediaCases() []mediaCase {
 				    {"type":"input_file","filename":"notes.txt","file_data":"data:text/plain;base64,` + textFile + `"}
 				  ]}
 				]}`,
+				codec.ProtocolGemini: `{"generationConfig":{"maxOutputTokens":256},"contents":[{"role":"user","parts":[
+				  {"text":"attached"},
+				  {"inlineData":{"mimeType":"text/plain","data":"` + textFile + `"}}
+				]}]}`,
 			},
 		},
 	}
 }
 
-// TestMediaDecodesToSameKindAcrossInbound 是媒体矩阵的前提：三种入站写法
+// TestMediaDecodesToSameKindAcrossInbound 是媒体矩阵的前提：四种入站写法
 // 必须解出同一个 IR 块类型。这一步不过，下面的降级矩阵就无从比较。
 func TestMediaDecodesToSameKindAcrossInbound(t *testing.T) {
 	for _, mc := range mediaCases() {
@@ -2284,7 +2374,7 @@ func TestMediaDecodesToSameKindAcrossInbound(t *testing.T) {
 	}
 }
 
-// TestMediaDowngradeMatrix 是媒体降级矩阵：四类媒体 × 3 入站 × 4 出站。
+// TestMediaDowngradeMatrix 是媒体降级矩阵：四类媒体 × 4 入站 × 4 出站。
 //
 // 每格只有两种合法结局：出站白名单收得下就原生承载，收不下就改写成说明性
 // 文本并报一条有损。二者都不成立意味着媒体被无声吞掉——模型看不到附件，
@@ -2485,7 +2575,9 @@ func terminationCases() []terminationCase {
 				if len(up.UnsafeToClose()) == 0 {
 					t.Errorf("截断入参应属不可安全收尾\n%s", rendered)
 				}
-				if len(down.IncompleteTools()) == 0 {
+				// gemini 客户端线上 functionCall.args 只能是完整 JSON 对象（截断分片被收进
+				// _modelsurge_raw_args 信封），down.IncompleteTools() 对该协议恒空。
+				if len(down.IncompleteTools()) == 0 && client != codec.ProtocolGemini {
 					t.Errorf("截断入参穿过转换后不再判得出来，客户端会把残缺调用存进历史\n%s", rendered)
 				}
 			},
@@ -2673,6 +2765,11 @@ func protocolLimitations() []protocolLimitation {
 			reason: "本协议的流式形态是扁平的 choices[].delta，没有块生命周期，" +
 				"也就没有可悬在半开状态的块，无需闭合帧",
 			absent: func() bool { _, ok := blockCloseFrame[codec.ProtocolChatCompletions]; return !ok },
+		},
+		{
+			matrix: "error-shape", protocol: codec.ProtocolGemini, feature: "block close",
+			reason: "Gemini alt=sse 每帧是完整 part 而非有生命周期的块，无块闭合帧概念",
+			absent: func() bool { _, ok := blockCloseFrame[codec.ProtocolGemini]; return !ok },
 		},
 		{
 			matrix: "error-param", protocol: codec.ProtocolAnthropic, feature: "param",

@@ -102,7 +102,7 @@ class _ProtocolsPageState extends State<ProtocolsPage> {
             BandStat('入站', inboundCount, tone: BandTone.primary),
             BandStat('出站', outboundCount, tone: BandTone.success),
           ],
-          description: '方向与能力来自内核注册表枚举；gemini 仅出站',
+          description: '方向与能力来自内核注册表枚举（4 入 4 出全双向）',
         ),
         if (_error != null)
           Padding(

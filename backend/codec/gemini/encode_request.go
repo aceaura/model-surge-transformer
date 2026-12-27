@@ -265,10 +265,14 @@ func encodeMessage(m ir.Message, names map[string]string) ([]wireContent, error)
 			// 投递。损耗由 DescribeLossy 统一报出。
 			continue
 		case ir.BlockOpaque:
-			// 不透明块整块无法在本族表达：本协议是出站专属（没有 gemini 客户端），
-			// 到达这里的不透明块必然产自别族（anthropic/chat_completions/responses），
-			// 恒为跨族。逐字发过去是上游不认识的 part 型，降级成文本会污染正文，
-			// 故报错（判据见 codec.OpaqueVerbatimFor，理由见 ir.BlockOpaque）。
+			// 只有产自本族的不透明 part 才能逐字回放（raw 原样进 part 数组）；
+			// 别族（anthropic/chat_completions/responses）的不透明块在本族没有
+			// 对应 part 型，逐字发过去是上游不认识的结构，降级成文本又会污染
+			// 正文，故报错（判据见 codec.OpaqueVerbatimFor，理由见 ir.BlockOpaque）。
+			if codec.OpaqueVerbatimFor(b.Opaque, Name) {
+				parts = append(parts, wirePart{raw: b.Opaque.Body})
+				continue
+			}
 			o := b.Opaque
 			wt, from := "", ""
 			if o != nil {

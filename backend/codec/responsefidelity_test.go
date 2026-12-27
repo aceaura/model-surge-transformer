@@ -207,6 +207,8 @@ var serviceTierStream = map[string]string{
 		"data: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"model\":\"m\"," +
 		"\"role\":\"assistant\",\"usage\":{\"input_tokens\":1,\"service_tier\":\"standard\"}}}\n\n" +
 		"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+	codec.ProtocolGemini: "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"hi\"}]}}],\"usageMetadata\":{\"serviceTier\":\"standard\"}}\n\n" +
+		"data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n\n",
 }
 
 // serviceTierWant 是各夹具里上游回显的档位原值（各家方言不同）。
@@ -214,6 +216,7 @@ var serviceTierWant = map[string]string{
 	codec.ProtocolChatCompletions: "default",
 	codec.ProtocolResponses:       "default",
 	codec.ProtocolAnthropic:       "standard",
+	codec.ProtocolGemini:          "standard",
 }
 
 var serviceTierWhole = map[string]string{
@@ -224,6 +227,7 @@ var serviceTierWhole = map[string]string{
 	codec.ProtocolAnthropic: `{"id":"m1","type":"message","role":"assistant","model":"m",
 		"content":[{"type":"text","text":"hi"}],
 		"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1,"service_tier":"standard"}}`,
+	codec.ProtocolGemini: `{"modelVersion":"m","candidates":[{"content":{"role":"model","parts":[{"text":"hi"}]},"finishReason":"STOP"}],"usageMetadata":{"serviceTier":"standard"}}`,
 }
 
 // TestServiceTierDecodesIntoIR：三个有这个字段的出站协议都要解出它，

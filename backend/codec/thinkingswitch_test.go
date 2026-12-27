@@ -23,6 +23,7 @@ var disableFixture = map[string]string{
 	codec.ProtocolAnthropic:       `{"model":"m","max_tokens":64,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hi"}]}`,
 	codec.ProtocolChatCompletions: `{"model":"m","reasoning_effort":"none","messages":[{"role":"user","content":"hi"}]}`,
 	codec.ProtocolResponses:       `{"model":"m","reasoning":{"effort":"none"},"input":"hi"}`,
+	codec.ProtocolGemini:          `{"model":"m","generationConfig":{"thinkingConfig":{"thinkingBudget":0}},"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`,
 }
 
 // silentFixture 是同样的请求但完全不提推理。
@@ -30,6 +31,7 @@ var silentFixture = map[string]string{
 	codec.ProtocolAnthropic:       `{"model":"m","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`,
 	codec.ProtocolChatCompletions: `{"model":"m","messages":[{"role":"user","content":"hi"}]}`,
 	codec.ProtocolResponses:       `{"model":"m","input":"hi"}`,
+	codec.ProtocolGemini:          `{"model":"m","contents":[{"role":"user","parts":[{"text":"hi"}]}]}`,
 }
 
 func decodeReq(t *testing.T, proto, body string) *ir.Request {
@@ -216,7 +218,7 @@ func TestOutboundDisableDoesNotBecomeEnabled(t *testing.T) {
 	}
 }
 
-// TestDisableSurvivesEveryProtocolPair 是三入站 × 四出站的关闭态矩阵：
+// TestDisableSurvivesEveryProtocolPair 是四入站 × 四出站的关闭态矩阵：
 // 明确关闭在任一对协议之间都必须仍然是关闭。
 func TestDisableSurvivesEveryProtocolPair(t *testing.T) {
 	for _, in := range inboundNames() {

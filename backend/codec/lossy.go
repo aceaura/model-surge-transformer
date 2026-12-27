@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/aceaura/model-surge-transformer/backend/ir"
 	"github.com/aceaura/model-surge-transformer/backend/internal/textsafe"
+	"github.com/aceaura/model-surge-transformer/backend/ir"
 )
 
 // foreignSigPrefixes 是别家协议的推理密文特征前缀。
@@ -1450,8 +1450,8 @@ func ResponseAnthropicDiagnosticsDropNote() string {
 // ResponseModerationDropNote 是上游审核回执丢失的说明。审核回执（官方 chat 的
 // ChatCompletion.moderation、responses 的 response.moderation）是 chat/responses
 // 两族专属的响应级槽位，由上游内容安全侧产出、不是客户端回声：开了 moderated
-// completions 的客户端靠它门控输入/输出审核结果。anthropic 响应没有 moderation
-// 字段（gemini 仅出站、不面向客户端），跨族投影来的一律丢弃，客户端拿不到审核
+// completions 的客户端靠它门控输入/输出审核结果。anthropic / gemini 响应没有 moderation
+// 字段，跨族投影来的一律丢弃，客户端拿不到审核
 // 判定。与 ContainerDropNote 互为镜像（那是 anthropic 专属回显被外族丢，这是
 // 外族专属回显被 anthropic 丢）。回执正文属会话内容，不进说明。
 func ResponseModerationDropNote() string {
@@ -1578,8 +1578,7 @@ func ContentChannelCrossFamilyNote(n int) string {
 // DescribeResponseContentChannelLoss 报非流式响应里 content 通道推理标记的跨族
 // 丢弃。判据与流式编码器（anthropic / chat 的 contentChannel 计数）同源、措辞共用
 // ContentChannelCrossFamilyNote。同族 responses 保全通道、报了就是谎报，排除之。
-// gemini 仅出站、无客户端响应编码器，且 content 通道只由 responses 解码器产出，
-// 故本损类只在 responses 上游 → anthropic / chat 客户端时可达。
+// gemini 客户端响应同样无通道槽位，content 通道只由 responses 解码器产出。
 func DescribeResponseContentChannelLoss(resp *ir.Response, name string) []string {
 	if resp == nil || name == ProtocolResponses {
 		return nil
@@ -2599,8 +2598,8 @@ func StopSequenceEchoDropNote() string {
 // （见 anthropic adoptStopSequence），而只有 anthropic 出站协议有 stop_sequence
 // 字段能原样回吐；chat_completions / responses 都没有对应槽位，值整条蒸发且此前
 // 静默。谓词与编码侧同源：原因非 stop_sequence、或上游没给序列原文时无值可丢，
-// 不报（避免假阳性）；anthropic 出站原样保留，也不报。gemini 仅出站、无响应侧
-// 编码点，不涉及。三条路径共用：非流式 EncodeResponseLossy 与流式 Notes()。
+// 不报（避免假阳性）；anthropic 出站原样保留，也不报。gemini 与其他外族入站一样无停止序列回显槽位。
+// 三条路径共用：非流式 EncodeResponseLossy 与流式 Notes()。
 func DescribeResponseStopSequenceLoss(reason ir.StopReason, seq, name string) []string {
 	if reason == ir.StopStopSequence && seq != "" && name != ProtocolAnthropic {
 		return []string{StopSequenceEchoDropNote()}

@@ -176,7 +176,7 @@ type Capabilities struct {
 	// auto/standard_only，chat 是 auto/default/flex/scale/priority/fast，
 	// responses 的值集是 chat 的超集（另有 ultrafast）。有槽位不代表
 	// 装得下所有值：跨族可映射性由 MapServiceTier 判定，装不下的档位
-	// 出站丢弃并由诊断报出。gemini 没有这一维。
+	// 出站丢弃并由诊断报出。gemini 请求侧没有这一维（仅响应 usageMetadata.serviceTier 回显）。
 	ServiceTier bool
 	// PromptCacheKey 有提示缓存路由键槽位（OpenAI 两系的
 	// prompt_cache_key）。anthropic 走显式 cache_control 断点，没有
@@ -375,7 +375,9 @@ func MapServiceTier(tier, protoName string) (string, bool) {
 //   - 谁都不认识的值原样透传——与请求侧 MapServiceTier 同一口径：可能是
 //     官方新增档位，把上游照实报的执行档位丢掉，比让客户端见到一个陌生
 //     枚举更糟（计费对不上账）；
-//   - 没有回显槽位的协议（gemini，本服务里只出站）恒 false。
+//   - gemini 响应侧 usageMetadata.serviceTier 槽位值集为 standard/flex/priority，
+//     官方 standard 对应 IR default（standard_only 同归一）；batch/auto 等不在值集；
+//   - 其余无回显槽位的协议恒 false。
 //
 // 返回 ok=false 表示越集（出站丢 + 注记，档位是枚举非敏感，可带值报出）。
 func MapServiceTierEcho(tier, protoName string) (string, bool) {
@@ -391,6 +393,18 @@ func MapServiceTierEcho(tier, protoName string) (string, bool) {
 		case "priority", "batch":
 			return tier, true
 		case "auto", "flex", "scale", "fast", "ultrafast":
+			return "", false
+		}
+		return tier, true
+	case ProtocolGemini:
+		switch tier {
+		case "":
+			return "", true
+		case "default":
+			return "standard", true
+		case "flex", "priority":
+			return tier, true
+		case "batch", "auto", "scale", "fast", "ultrafast":
 			return "", false
 		}
 		return tier, true

@@ -7,6 +7,7 @@ import (
 	"github.com/aceaura/model-surge-transformer/backend/codec"
 	_ "github.com/aceaura/model-surge-transformer/backend/codec/anthropic"
 	_ "github.com/aceaura/model-surge-transformer/backend/codec/chatcompletions"
+	_ "github.com/aceaura/model-surge-transformer/backend/codec/gemini"
 	_ "github.com/aceaura/model-surge-transformer/backend/codec/responses"
 	"github.com/aceaura/model-surge-transformer/backend/ir"
 )
@@ -61,9 +62,12 @@ func TestMapServiceTierEcho(t *testing.T) {
 		{"brand-new-tier", codec.ProtocolAnthropic, "brand-new-tier", true},
 		{"brand-new-tier", codec.ProtocolChatCompletions, "brand-new-tier", true},
 		{"brand-new-tier", codec.ProtocolResponses, "brand-new-tier", true},
-		// 没有回显槽位的协议（gemini 在本服务只出站）恒 false。
-		{"default", codec.ProtocolGemini, "", false},
-		{"priority", codec.ProtocolGemini, "", false},
+		// gemini usageMetadata.serviceTier 回显 standard/flex/priority。
+		{"default", codec.ProtocolGemini, "standard", true},
+		{"standard", codec.ProtocolGemini, "standard", true},
+		{"priority", codec.ProtocolGemini, "priority", true},
+		{"flex", codec.ProtocolGemini, "flex", true},
+		{"batch", codec.ProtocolGemini, "", false},
 		// 空值恒通（omitempty 下等于没写）。
 		{"", codec.ProtocolAnthropic, "", true},
 	}
@@ -77,7 +81,7 @@ func TestMapServiceTierEcho(t *testing.T) {
 }
 
 // tierInbound 有档位回显槽位的三个入站协议。
-var tierInbound = []string{codec.ProtocolAnthropic, codec.ProtocolChatCompletions, codec.ProtocolResponses}
+var tierInbound = []string{codec.ProtocolAnthropic, codec.ProtocolChatCompletions, codec.ProtocolResponses, codec.ProtocolGemini}
 
 func TestTierEchoNotesPerTarget(t *testing.T) {
 	// 越集回显：batch 只有 anthropic 装得下；ultrafast 只有 responses 装得下。

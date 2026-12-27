@@ -25,7 +25,7 @@
 
 <span class="badge badge-design">目标设计</span> v2.0 保留 v1.1 的核心架构决策，同时把设计文档从“尚未实现的理想契约”升级为**与代码逐项对齐、经独立 PoC 与官方 SDK 黑盒实测纠偏、并吸收主流开源项目源码机制**的演进契约。六项根本结论不变，但其适用层级在 v2.0 中被精确划清：
 
-1. **以 Canonical IR 为唯一协议交汇点。** 请求与响应都执行“协议 ↔ IR”，禁止 Anthropic、Chat Completions、Responses、Gemini 之间两两直转，也禁止外层同协议原始 body/SSE 旁路。当前协议矩阵为**三入站**（`anthropic`、`chat_completions`、`responses`）× **四出站**（再加 `gemini`）——Gemini 出站-only 是明确的能力事实，不是疏漏（`gemini/codec.go:214`）。
+1. **以 Canonical IR 为唯一协议交汇点。** 请求与响应都执行“协议 ↔ IR”，禁止 Anthropic、Chat Completions、Responses、Gemini 之间两两直转，也禁止外层同协议原始 body/SSE 旁路。当前协议矩阵自 2026-12-27 起升级为**四入站 × 四出站**：`anthropic`、`chat_completions`、`responses`、`gemini` 四家均双向注册（`gemini` 实现 `InboundCodec` 并经 `RegisterInbound` 注册；此前 v1.x 基线的 Gemini 出站-only 仅是历史范围取舍）。
 2. **协议内核、宿主数据面、诊断服务面三层分离。** Transformer 内核只做协议语义、结构整形、流式状态机、错误归一与有损诊断；**目标选择、真实上游 HTTP、凭据注入、重试预算、committed 与 SideEffectRisk 判定属于宿主**（Agent/Relay 等嵌入方）；**本仓 `transformer-service` 服务面属于第四类角色——管理与诊断平面**，提供协议能力查询、矩阵测试、诊断事件查询/落库（PG）与 dry-run 样本预览，**明确不做真实上游 HTTP 转发、不持有上游凭据与调度决策、不使用 Redis**（仅 PG16 外部命名卷）。
 3. **每次尝试都是独立编码，原始 IR 不可变。** 从入口解码得到的原始 `ir.Request` 深克隆（`Request.Clone`，`ir/types.go:942`），写入目标的 native model 后重新执行规范化、Shape 与编码。不得把上一目标的 wire body 或已被上一目标 Shape 修改的 IR 用于下一次尝试。
 4. **终止真实性优先于“看起来完整”，committed 之后禁止拼接上游。** 对宿主数据面而言，committed（首个成功解码的非错误事件已向客户端提交）之后不得换目标拼接另一上游内容。对转换内核而言，更底层的铁律是：**未收到上游协议原生终止信号（Anthropic `message_stop`、Chat `finish_reason` 后的收尾/`[DONE]`、Responses `response.completed`/`incomplete`/`failed` 或终态 `error`、Gemini 含 `finishReason` 的 chunk 后正常 EOF）而提前 EOF 时，严禁伪造 `end_turn`/`stop`/`completed` 成功终帧**（审计缺陷 F-07，实测见 §16.4）。
@@ -115,7 +115,7 @@ echo "GO_TEST_EXIT=$?"   # 实测 0
 | Anthropic Messages | `anthropic` | 支持 | 支持 | 结构化 system、内容块、工具与推理签名核心承载；当前入站流编码存在 F-15 官方 SDK 兼容性 P0 缺陷待修 |
 | OpenAI Chat Completions | `chat_completions` | 支持 | 支持 | 工具调用以 index 关联，参数为字符串增量；当前唯一在官方 SDK 全项通过的黑盒方向（§16.6） |
 | OpenAI Responses | `responses` | 支持 | 支持 | output item、response event 与服务端会话状态；当前服务端无状态池策略被硬编码（§9.4），客户端流存在 F-16 |
-| Gemini Generate Content | `gemini` | **不支持** | 支持 | 仅出站（`gemini/codec.go:214` 只调 `RegisterOutbound`）；上游响应流解码器存在是因为本服务作为出站客户端消费 Gemini SSE，不是 Gemini 入站 |
+| Gemini Generate Content | `gemini` | 支持 | 支持 | 自 2026-12-27 起双向注册（同时调用 `RegisterOutbound` 与 `RegisterInbound`）：入站 `DecodeRequest` 解析 `generateContent` 请求，入站流式输出 `alt=sse` 的 `GenerateContentResponse` 序列（末帧一次 `finishReason`，无 `[DONE]`） |
 
 运行时注册表快照（只 import 协议实现包后）：`InboundNames = [anthropic chat_completions responses]`，`OutboundNames = [anthropic chat_completions gemini responses]`（`codec/registry.go:75-76` 返回字典序切片）。Codex、Kiro、Gemini 客户端入站不属于当前范围；注册表允许未来新增协议，但“未来可扩展”不能替代当前验收。
 
@@ -126,7 +126,7 @@ echo "GO_TEST_EXIT=$?"   # 实测 0
 - Canonical IR 的请求、响应、13 类内容块、12 类事件、工具与托管工具声明槽、媒体、推理与签名来源、usage 明细、错误与带族标签的 opaque 表达。
 - IR 显式深克隆（`Request.Clone`）、事件聚合（`ir.Aggregator`）、终止原因映射与用量合并（`MergeUsage`）、同族原文槽位保留、Token 估算（`ir/estimate.go`）、来源无关结构修复（`ir.Sanitize`，**已实现但尚未接入生产编码路径**，F-01）。
 - 入站与出站 Codec、方向注册表、协议级 `Capabilities`、Schema 方言（`schemadialect.Dialect`）与目标结构整形（`ShapeRequest`）。
-- 上游 SSE 到 IR Event 的有状态解码（四出站全部具备），IR Event 到客户端 SSE 的有状态编码（三入站），非流式响应双向编解码（接口已具备，门面公开方法缺失见 F-12），完整响应转事件投影（`ir.ResponseEvents`）。
+- 上游 SSE 到 IR Event 的有状态解码（四出站全部具备），IR Event 到客户端 SSE 的有状态编码（四入站），非流式响应双向编解码（四入站四出站接口均具备，门面公开方法缺失见 F-12），完整响应转事件投影（`ir.ResponseEvents`）。
 - 参数范围与互斥处理、目标协议原生 defaults/overrides 通用应用器（`wireparam.Apply`）、`anthropic-version`/`anthropic-beta` 声明处理（`codec/declarations.go`）。
 - 结构化 `Diagnostic`、Strict/Compatibility 门面开关（`WithStrict`）、协议原生错误解析（`DecodeError`）与客户端非流式/流式错误渲染（`RenderError`/`RenderStreamError`）。
 - 纯内存流桥（`bridge.Stream`）与非流式聚合器包装（`bridge.Aggregate`）、内部可复用测试矩阵（`internal/testmatrix`）。
@@ -158,7 +158,7 @@ v1.1 的非目标在仓库落地后被进一步确认，并新增了“transform
 
 以当前已实现基线为起点，v2.0 的成功标准从“代码能编译、单测绿”升级为以下可观察、可自动判定的结果：
 
-1. **方向矩阵与注册可证明**：三入站 × 四出站的方向注册一致，Gemini 不被暴露为入站；仅 `import transformer` 根包（或显式组合根 `allcodecs`）即可使用全部内置协议，不依赖 `internal/testmatrix` 的副作用（F-11 修复验收）。
+1. **方向矩阵与注册可证明**：四入站 × 四出站的方向注册一致，Gemini 同为双向协议；仅 `import transformer` 根包（或显式组合根 `allcodecs`）即可使用全部内置协议，不依赖 `internal/testmatrix` 的副作用（F-11 修复验收）。
 2. **官方客户端可消费（最高优先级新增）**：对 Anthropic、Chat、Responses 三个客户端方向，本仓编码出的非流式 JSON 与流式 SSE 在钉版本的官方 Python SDK（`anthropic` `messages.stream()` / 严格 `Message` 模型，`openai` `chat.completions.stream()`、`responses.stream()` / 严格模型）下达到 **100% 高层聚合通过**（修复 F-15/F-16 后从当前的 12/36 提升到全量通过），且聚合后文本、工具参数 JSON、终止原因与用量符合来源语义。
 3. **同协议经过 IR 且保真边界清晰**：同族原文槽位与签名按 `OriginScope`/`From` 安全回写；跨族签名不伪造、不串用；跨族 Opaque 按显式策略（Compatibility 跳过并报损 / Strict 拒绝，见 §16.7 争议 1）执行，不留文档与代码互相矛盾的灰区。
 4. **结构合法与 Strict 完备性**：进入编码的请求先经 `ir.Sanitize`（工具声明清洗、配对、孤儿降级、角色合并），再过目标 `ShapeRequest`，最后过带分级守卫的 `wireparam.ApplySafe`；**Strict 门禁在所有改写完成之后最终执行**，保证“Strict 返回成功 ⇒ 无未豁免 `SeverityLoss` 且满足 wire 级不变量”（修复 F-01/F-03/F-04）。
@@ -914,7 +914,7 @@ PoC `verify-stream`（S1–S5，exit 0）实测了上述提前 EOF 在客户端�
 
 # 9. 协议映射细则与有损动作总表
 
-本章给出四家协议的具体映射规则。所有“能否原生表达”的判据均来自 `backend/codec/<proto>/codec.go` 的 `Caps()` 实际返回值与对应 `encode_request.go`/`decode_request.go` 代码，而不是协议宣传口径。出站 `OutboundNames` 为 `[anthropic chat_completions gemini responses]`（`slices.Sorted` 排序），入站 `InboundNames` 为 `[anthropic chat_completions responses]`——**Gemini 只出站、不入站**。
+本章给出四家协议的具体映射规则。所有“能否原生表达”的判据均来自 `backend/codec/<proto>/codec.go` 的 `Caps()` 实际返回值与对应 `encode_request.go`/`decode_request.go` 代码，而不是协议宣传口径。出站 `OutboundNames` 为 `[anthropic chat_completions gemini responses]`（`slices.Sorted` 排序），入站 `InboundNames` 自 2026-12-27 起为 `[anthropic chat_completions gemini responses]`——**四家全部双向**。
 
 ## 9.1 请求映射总表
 
@@ -925,13 +925,13 @@ PoC `verify-stream`（S1–S5，exit 0）实测了上述提前 EOF 在客户端�
 | Anthropic | `strings.TrimRight(baseURL,"/") + "/v1/messages"`（`anthropic/codec.go:239-241`）；忽略 `nativeModel` 参数（模型名写进 body 的 `model`） | `baseURL` 必须是**站点根**（如 `https://api.anthropic.com`），若误配成 `.../v1` 会拼出 `/v1/v1/messages` | `x-api-key` 或 `Authorization: Bearer`、`anthropic-version: 2023-06-01`（及必要的 `anthropic-beta`） |
 | Chat Completions | `strings.TrimRight(baseURL,"/") + "/chat/completions"`（`chatcompletions/codec.go:235-237`） | `baseURL` 需自带版本前缀（如 `https://api.openai.com/v1` 或兼容网关的 `/v1`） | `Authorization: Bearer ...` |
 | Responses | `strings.TrimRight(baseURL,"/") + "/responses"`（`responses/codec.go:231-233`） | `baseURL` 需自带 `/v1` | `Authorization: Bearer ...` |
-| Gemini（仅出站） | `normalizeBaseURL(baseURL) + "/models/" + seg + ":generateContent"` 或 `":streamGenerateContent?alt=sse"`（`gemini/codec.go:154-164`） | `normalizeBaseURL`（`L170-173`）去尾 `/` 并削一层末尾 `/models`；`nativeModel` 经 `modelPathSegment` 转义，`?`/`#`/`/` 等危险字符处理（模型含非法路径段时 `Endpoint` 返回 `("", nil)`（`L156-157`），**宿主必须把空 URL 判为可重试的目标失败并换候选**，不能拿空 URL 发请求） | `x-goog-api-key`（或宿主配置的 OAuth `Authorization`） |
+| Gemini | `normalizeBaseURL(baseURL) + "/models/" + seg + ":generateContent"` 或 `":streamGenerateContent?alt=sse"`（`gemini/codec.go:154-164`） | `normalizeBaseURL`（`L170-173`）去尾 `/` 并削一层末尾 `/models`；`nativeModel` 经 `modelPathSegment` 转义，`?`/`#`/`/` 等危险字符处理（模型含非法路径段时 `Endpoint` 返回 `("", nil)`（`L156-157`），**宿主必须把空 URL 判为可重试的目标失败并换候选**，不能拿空 URL 发请求） | `x-goog-api-key`（或宿主配置的 OAuth `Authorization`） |
 
 方向与 `Capabilities` 关键位对照（全部读自当前 HEAD 的 `Caps()` 字面量）：
 
 | 能力维度 | Anthropic 出站（`anthropic/codec.go:130-206`） | Chat 出站（`chatcompletions/codec.go:143-205`） | Responses 出站（`responses/codec.go:136-201`） | Gemini 出站（`gemini/codec.go:33-117`） |
 |---|---|---|---|---|
-| 入站支持 | 是（`DecodeRequest`/`EncodeResponse`/`RenderError`/`RenderStreamError`） | 是 | 是 | **否（仅出站）** |
+| 入站支持 | 是（`DecodeRequest`/`EncodeResponse`/`RenderError`/`RenderStreamError`） | 是 | 是 | **是**（自 2026-12-27 起，含 `EncodeResponseLossy` 与 `StreamNotes`） |
 | Thinking / ThinkingSig / ToolCallSig | true / true / false | true / false / false | true / true / false | true / true / **true**（`functionCall` 上的 `thoughtSignature`） |
 | Tools / ToolInputObject / ToolStrict | true / true / true | true / false（字符串 args）/ true | true / false（字符串 args）/ true | true / true / false |
 | ToolResultTextOnly（工具结果只装文本） | **false**（`tool_result` 可嵌图片块） | **true**（`role:"tool"` 消息不接受媒体 part，`codec.go:86-93`） | **true**（`function_call_output.output` 为字符串槽位） | **true**（`functionResponse` 文本响应槽） |
@@ -1186,7 +1186,7 @@ model-surge-transformer/
 │   │   ├── anthropic/                    #   入站+出站（Anthropic Messages）
 │   │   ├── chatcompletions/              #   入站+出站（OpenAI Chat Completions）
 │   │   ├── responses/                    #   入站+出站（OpenAI Responses）
-│   │   └── gemini/                       #   仅出站（OutboundCodec）
+│   │   └── gemini/                       #   双向（OutboundCodec + InboundCodec）
 │   ├── wireparam/                        # 包 wireparam：paramover.go Apply/defaults/overrides（叶子，纯 JSON）
 │   ├── bridge/                           # 包 bridge：stream.go（Stream 事件泵）与 aggregate.go（Aggregate/ResponseEvents）
 │   ├── adminapi/                         # 服务壳 HTTP 层：admin.go（8 条路由、auth、dryrun、matrix）等
@@ -1559,7 +1559,7 @@ v2.0 的修复按“先救命（对外客户端直接崩溃/伪装成功）→ �
 
 | 编号 | 硬约束 | 设计出处 |
 |---|---|---|
-| H1 | 三入站（Anthropic / Chat / Responses）× 四出站（+Gemini）协议矩阵 | §1.1 |
+| H1 | 四入站（Anthropic / Chat / Responses / Gemini）× 四出站协议矩阵（2026-12-27 由三入升级） | §1.1 |
 | H2 | Canonical IR 为唯一交汇点，同协议也走 IR，禁止两两直转 | §2.1、§3.3 |
 | H3 | 流式工具配对、推理签名来源族、Responses typed item 保真 | §8、§9 |
 | H4 | 显式有损诊断（稳定 Code/Path/Action）与 Strict/Compatibility 策略 | §6.4、§6.5 |
@@ -3666,7 +3666,7 @@ if (event.usage.output_tokens_details != null) ...
 | Responses | `responses` | 是 | 是 | 双注册 `codec/responses/codec.go:249-252`；`Caps()` `L135-202` |
 | Gemini | `gemini` | **否（未注册入站）** | 是 | 仅 `RegisterOutbound` `codec/gemini/codec.go:214-216`；`Caps()` `L32-118` |
 
-入站客户端只有 Anthropic、Chat、Responses 三家，Gemini 只作上游出站；三家入站都可调度到四家出站任意一家，故矩阵天然不对称：入站侧只解析三种语法，出站侧须满足四套线协议与模型约束的并集。
+入站客户端自 2026-12-27 起为 Anthropic、Chat、Responses、Gemini 四家（Gemini 入站支持 `generateContent` / `:streamGenerateContent?alt=sse` 语法，模型名由请求体 `model` 或调用方指定）；四家入站都可调度到四家出站任意一家，构成 4×4=16 格全矩阵。
 
 **协议级 `Capabilities` 覆盖矩阵**（字段定义见 `backend/codec/codec.go:78-230`；`否` 表示字面量未置真或注释明确无槽位；表内 `codec/`、`ir/` 路径均相对 `backend/`）：
 
@@ -4022,7 +4022,7 @@ Gemini `generationConfig`（`responseMimeType:"application/json"` 必填，schem
 
 | 编号 | 硬约束 | 本设计出处 |
 |---|---|---|
-| H1 | 三入站（Anthropic Messages / OpenAI Chat Completions / OpenAI Responses）× 四出站（+ Gemini）协议矩阵 | §1.1、§9 |
+| H1 | 四入站（Anthropic Messages / OpenAI Chat Completions / OpenAI Responses / Gemini GenerateContent）× 四出站协议矩阵 | §1.1、§9 |
 | H2 | Canonical IR 为唯一交汇点，同协议也走 IR，禁止两两直转 | §2.1、§3.3 |
 | H3 | 流式工具配对、推理签名来源族、Responses typed item 保真与终止真实性 | §5、§8、§9 |
 | H4 | 显式有损诊断（稳定低基数 `code`/`Path`/`Action`）与分级 Strict / Compatibility 策略 | §6.4–6.5、§21.3 |
@@ -4619,7 +4619,7 @@ OpenAI `response_format`（`json_object`/`json_schema`）、Anthropic 结构化�
 | 拒绝机制 | 代表证据 `file:line` | 为什么明确拒绝 | 本仓替代落点 |
 |---|---|---|---|
 | OpenAI Chat 单一 schema 中枢二次折损 | `to_oai_chat_req.go:122-137`；`relaykit/README.md` L18 | 两两先压成 Chat，typed item、签名与托管工具每过一站被压平一次 | Canonical IR 唯一交汇、同协议也走 IR（`§5`、H2） |
-| pairwise N×N 两两直转组合爆炸 | CLIProxy 多目录 pairwise 树；本仓 `testmatrix.go:224`（`F-17`） | N(N-1) 套状态机行为无法一致（非流/流终止函数已分歧） | 3 入站解码 + 4 出站编码经 IR（`§7`、`§9`、H1/H2） |
+| pairwise N×N 两两直转组合爆炸 | CLIProxy 多目录 pairwise 树；本仓 `testmatrix.go:224`（`F-17`） | N(N-1) 套状态机行为无法一致（非流/流终止函数已分歧） | 4 入站解码 + 4 出站编码经 IR（`§7`、`§9`、H1/H2） |
 | 跨租户全局缓存工具 ID 映射 | 对照 `item_ids.rs:19-37` 实例级作用域正例 | 上游复用 `call_`/短序号时全局 map 互相覆盖，跨租户串数据 | 映射表仅存于单次转换/流状态实例（`§8`、H6） |
 | 无边界信任 thinking 签名跨端点回放或 400 后剥离 | `encryptedreasoning.go:28-32,95-131`（Bifrost） | 密文/`thoughtSignature` 绑部署与密钥，跨族互塞泄露密文且招 400 重试 | 凭据域内透传、跨域剥签名留明文并记诊断（`§5.4`、`§5.5`、`F-14`） |
 | Python 代理 SDK 内嵌进 Go（供应链与 `.pth`） | `litellm_issue_24518.json`、`litellm_issue_47826.json`（`.pth`/加载器投毒标题） | 两次 PyPI 投毒证明内嵌 Python 树引入发布链与 `.pth` 执行面；sidecar 多一跳网络 | Go stdlib 纯内存内核、进程内嵌入（H5、H7） |
@@ -7718,7 +7718,7 @@ CI 执行策略：PR 门禁跑 `go test -fuzz=Fuzz... -fuzztime=20s ./<对应包
 
 ## A.1 协议方向与名称不能混用
 
-<span class="badge badge-fact">代码事实</span> 两套参考实现不是同一能力矩阵的简单新旧版本。旧 Gemini 与现 Agent Gemini 的注册方向恰好不同，目标“三入站 × 四出站”主要来自现 Agent，而字段保真与旧客户端 Gemini 行为只能作为补充证据。
+<span class="badge badge-fact">代码事实</span> 两套参考实现不是同一能力矩阵的简单新旧版本。旧 Gemini 与现 Agent Gemini 的注册方向恰好不同，早期“三入站 × 四出站”目标来自现 Agent（2026-12-27 起已扩为四入四出），而字段保真与旧客户端 Gemini 行为只能作为补充证据。
 
 | 协议/别名 | 旧 ModelSurge 注册方向 | 现 Agent 注册方向 | 新仓首阶段方向 |
 |---|---|---|---|

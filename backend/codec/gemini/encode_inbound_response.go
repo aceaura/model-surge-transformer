@@ -1,0 +1,353 @@
+package gemini
+
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/aceaura/model-surge-transformer/backend/codec"
+	"github.com/aceaura/model-surge-transformer/backend/ir"
+)
+
+// wireErrOut / wireErrDetailOut 用于渲染面向 Gemini 客户端的错误信封。
+// 官方错误体是 {"error":{code,message,status,details?}}；details 里可放
+// google.rpc.BadRequest 的 fieldViolations（承载 param）与 google.rpc.RetryInfo
+// 的 retryDelay（承载重试等待时长）。
+type wireErrDetailOut struct {
+	Type            string               `json:"@type,omitempty"`
+	RetryDelay      string               `json:"retryDelay,omitempty"`
+	FieldViolations []wireFieldViolation `json:"fieldViolations,omitempty"`
+}
+
+type wireFieldViolation struct {
+	Field       string `json:"field,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+type wireErrOut struct {
+	Code    int                `json:"code,omitempty"`
+	Message string             `json:"message"`
+	Status  string             `json:"status,omitempty"`
+	Details []wireErrDetailOut `json:"details,omitempty"`
+}
+
+type wireErrEnvelopeOut struct {
+	Error wireErrOut `json:"error"`
+}
+
+// rpcStatusForKind 给出错误对应的 google.rpc Code 状态串。
+func rpcStatusForKind(kind ir.ErrorKind, httpStatus int) string {
+	switch kind {
+	case ir.ErrInvalidRequest:
+		return "INVALID_ARGUMENT"
+	case ir.ErrContextExceeded:
+		// google.rpc 无独立上下文超限码，超限在 Gemini 官方也报 INVALID_ARGUMENT
+		// （HTTP 400）；流内帧若省略 code 需靠 CONTEXT_LENGTH_EXCEEDED 才能还原
+		// 本服务分类，故流内由 renderErrorBody 单独选串。
+		return "INVALID_ARGUMENT"
+	case ir.ErrContentFilter:
+		return "INVALID_ARGUMENT"
+	case ir.ErrAuth:
+		if httpStatus == 403 {
+			return "PERMISSION_DENIED"
+		}
+		return "UNAUTHENTICATED"
+	case ir.ErrNotFound:
+		return "NOT_FOUND"
+	case ir.ErrRateLimit:
+		return "RESOURCE_EXHAUSTED"
+	case ir.ErrTimeout:
+		return "DEADLINE_EXCEEDED"
+	default:
+		switch httpStatus {
+		case 503:
+			return "UNAVAILABLE"
+		case 504:
+			return "DEADLINE_EXCEEDED"
+		}
+		return "INTERNAL"
+	}
+}
+
+// renderErrorBody 构造错误信封字节。
+// forStream=true 时省略数值 code：流内帧没有 HTTP 状态码，本族 streamDecoder
+// 在 code 非零时会优先按 HTTP 状态归类（KindForStatus），省略 code 才能让它走
+// status 字符串（codeKinds）精确还原 timeout / context_exceeded / content_filter。
+func renderErrorBody(err *ir.Error, forStream bool) (int, []byte) {
+	if err == nil {
+		err = ir.NewError(ir.ErrInternal, 500, "", "unknown error")
+	}
+	status := err.StatusCode
+	if status < 400 {
+		status = codec.StatusForKind(err.Kind)
+	}
+	rpcStatus := rpcStatusForKind(err.Kind, status)
+	code := status
+	if forStream {
+		switch err.Kind {
+		case ir.ErrContextExceeded:
+			rpcStatus, code = "CONTEXT_LENGTH_EXCEEDED", 0
+		case ir.ErrContentFilter:
+			rpcStatus, code = "CONTENT_FILTER", 0
+		case ir.ErrTimeout:
+			rpcStatus, code = "DEADLINE_EXCEEDED", 0
+		case ir.ErrInvalidRequest, ir.ErrAuth, ir.ErrNotFound, ir.ErrRateLimit:
+			// 非上下文超限类的常规 HTTP 码都能经 KindForStatus 还原同一类：
+			// 401→Auth、404→NotFound、429→RateLimit、400→InvalidRequest。
+			if status == 413 || status == 408 || status == 425 || status == 402 {
+				code = 0
+				switch err.Kind {
+				case ir.ErrInvalidRequest:
+					rpcStatus = "INVALID_ARGUMENT"
+				case ir.ErrAuth:
+					rpcStatus = "UNAUTHENTICATED"
+				case ir.ErrRateLimit:
+					rpcStatus = "RESOURCE_EXHAUSTED"
+				}
+			}
+		default:
+			// Upstream / Internal / Canceled / Transport：用字符串 internal
+			// 或 unavailable 还原为 Upstream（KindForCode 的归宿），不带数值 code
+			// 以免 500/502/503 之外的码被 KindForStatus 误归。
+			code = 0
+			if rpcStatus != "UNAVAILABLE" {
+				rpcStatus = "INTERNAL"
+			}
+		}
+	}
+
+	detail := wireErrDetailOut{Type: "type.googleapis.com/google.rpc.BadRequest"}
+	if err.Param != "" {
+		detail.FieldViolations = []wireFieldViolation{{
+			Field: err.Param, Description: err.Message,
+		}}
+	}
+	details := []wireErrDetailOut{detail}
+	if !err.RetryAfter.IsZero() {
+		if d := time.Until(err.RetryAfter); d > 0 {
+			details = append(details, wireErrDetailOut{
+				Type: retryInfoType, RetryDelay: d.Round(time.Millisecond).String(),
+			})
+		}
+	}
+	body, merr := json.Marshal(wireErrEnvelopeOut{Error: wireErrOut{
+		Code: code, Message: err.Message, Status: rpcStatus, Details: details,
+	}})
+	if merr != nil {
+		return status, []byte(`{"error":{"message":"internal error","status":"INTERNAL"}}`)
+	}
+	return status, body
+}
+
+// RenderError 渲染面向 Gemini 客户端的非流式错误响应。
+func RenderError(err *ir.Error) (int, []byte) {
+	return renderErrorBody(err, false)
+}
+
+// RenderStreamError 渲染面向 Gemini 客户端的流内错误帧（alt=sse data 帧，
+// 无 [DONE]、无 finishReason——finishReason 在本服务输出里只作正常终止标志）。
+func RenderStreamError(err *ir.Error) [][]byte {
+	_, body := renderErrorBody(err, true)
+	return [][]byte{codec.EncodeFrame("", body)}
+}
+
+func (inboundCodec) EncodeResponseLossy(resp *ir.Response) ([]byte, []string, error) {
+	body, extraNotes, err := buildResponseBody(resp)
+	if err != nil {
+		return nil, nil, err
+	}
+	notes := codec.DescribeResponseSignatureLoss(resp, Name, true)
+	notes = append(notes, codec.DescribeResponseToolSignatureLoss(resp, Name, true)...)
+	if images, files := codec.CountResponseMedia(resp); images > 0 || files > 0 {
+		notes = append(notes, codec.MediaOutputDropNote(images, files))
+	}
+	if ctx, cites := codec.CountResponseDocConfig(resp); ctx > 0 || cites > 0 {
+		notes = append(notes, codec.DocumentConfigDropNote(ctx, cites))
+	}
+	if calls, results := codec.CountResponseServerTools(resp); calls > 0 || results > 0 {
+		notes = append(notes, codec.ServerToolDropNote(calls, results))
+	}
+	if n := codec.CountResponseNonPortableCitations(resp) + extraNotes.citationsDropped; n > 0 {
+		notes = append(notes, codec.CitationDropNote(n))
+	}
+	notes = append(notes, codec.DescribeResponseToolArgsLoss(resp, true)...)
+	if resp != nil {
+		if resp.Container != nil {
+			notes = append(notes, codec.ContainerDropNote())
+		}
+		if resp.Audio != nil {
+			notes = append(notes, codec.AudioOutputDropNote())
+		}
+		if len(resp.AnthropicDiagnostics) > 0 && string(resp.AnthropicDiagnostics) != "null" {
+			notes = append(notes, codec.ResponseAnthropicDiagnosticsDropNote())
+		}
+	}
+	if n := codec.CountResponseContainerUploads(resp); n > 0 {
+		notes = append(notes, codec.ContainerUploadDropNote(n))
+	}
+	if n := codec.CountResponseRedacted(resp); n > 0 {
+		notes = append(notes, codec.RedactedDropNote(n))
+	}
+	notes = append(notes, codec.DescribeResponseTierLoss(resp, Name)...)
+	notes = append(notes, codec.DescribeResponseCacheDetailsLoss(resp, Name)...)
+	notes = append(notes, codec.DescribeResponseUsageDetailsLoss(resp, Name)...)
+	if resp != nil {
+		notes = append(notes, codec.DescribeResponseStopReasonLoss(resp.StopReason, Name)...)
+		notes = append(notes, codec.DescribeResponseStopSequenceLoss(resp.StopReason, resp.StopSequence, Name)...)
+	}
+	notes = append(notes, codec.DescribeResponseStopDetailsLoss(resp, Name)...)
+	notes = append(notes, codec.DescribeResponseClientMetaLoss(resp, Name)...)
+	notes = append(notes, codec.DescribeResponseContentChannelLoss(resp, Name)...)
+	notes = append(notes, codec.DescribeResponseToolProvenanceLoss(resp, Name)...)
+	notes = append(notes, codec.DescribeResponseRefusalLoss(resp, Name)...)
+	return body, codec.DedupeNotes(notes), nil
+}
+
+type responseBuildInfo struct {
+	citationsDropped int
+}
+
+// encodeFinishReason 把 IR 停因映射到 Gemini finishReason。
+// StopToolUse 写 STOP：本族协议工具调用回合也报 STOP，由解码侧按是否出现
+// functionCall 重新升格为 tool_use（非流式与流式同一机制）。
+func encodeFinishReason(reason ir.StopReason) string {
+	switch reason {
+	case ir.StopEndTurn, ir.StopToolUse, ir.StopStopSequence:
+		return "STOP"
+	case ir.StopMaxTokens:
+		return "MAX_TOKENS"
+	case ir.StopContentFilter:
+		return "SAFETY"
+	case "":
+		return ""
+	default:
+		return "STOP"
+	}
+}
+
+// encodeUsageMetadata 是 convertUsage 的逆变换（保留新鲜输入、缓存命中、
+// 推理与输出总量的精确往返），不写 *TokensDetails 以免与 UsageDropDims
+// 声明的丢弃维不一致。
+func encodeUsageMetadata(u ir.Usage, tier string) *wireUsage {
+	prompt := u.InputTokens + u.CacheReadTokens
+	candOut := u.OutputTokens - u.ReasoningTokens
+	if candOut < 0 {
+		candOut = 0
+	}
+	if prompt == 0 && candOut == 0 && u.CacheReadTokens == 0 &&
+		u.ReasoningTokens == 0 && tier == "" {
+		return nil
+	}
+	return &wireUsage{
+		PromptTokenCount:     int64(prompt),
+		CandidatesTokenCount: int64(candOut),
+		CachedContentTokens:  int64(u.CacheReadTokens),
+		ThoughtsTokenCount:   int64(u.ReasoningTokens),
+		TotalTokenCount:      int64(prompt + u.OutputTokens),
+		ServiceTier:          tier,
+	}
+}
+
+func mappedTierEcho(tier string) string {
+	if tier == "" {
+		return ""
+	}
+	mapped, ok := codec.MapServiceTierEcho(tier, Name)
+	if !ok {
+		return ""
+	}
+	return mapped
+}
+
+// buildResponseBody 把 IR 响应投影成一份 GenerateContentResponse。
+// extraNotes 回传编码器实际丢掉但通用 Count* 探测覆盖不到的计数（如无正文可挂的引用），
+// 供 EncodeResponseLossy 与流式 Notes() 同口径报出。
+func buildResponseBody(resp *ir.Response) ([]byte, responseBuildInfo, error) {
+	var info responseBuildInfo
+	if resp == nil {
+		resp = &ir.Response{}
+	}
+	var parts []wirePart
+	var cites []wireCitationSource
+	seenURI := map[string]bool{}
+	var unattachedCites int
+
+	for _, b := range resp.Content {
+		switch b.Type {
+		case ir.BlockText, ir.BlockRefusal:
+			if b.Text != "" {
+				parts = append(parts, wirePart{Text: b.Text})
+			}
+		case ir.BlockThinking:
+			if b.Thinking == nil || b.Thinking.Redacted {
+				continue
+			}
+			part := wirePart{Text: b.Thinking.Text, Thought: true}
+			if _, drop := codec.ForeignEventSignature(b.Thinking.Signature, b.Thinking.SignatureFrom, Name); !drop {
+				part.ThoughtSignature = b.Thinking.Signature
+			}
+			if part.Text != "" || part.ThoughtSignature != "" {
+				parts = append(parts, part)
+			}
+		case ir.BlockToolUse:
+			if b.ToolUse == nil {
+				continue
+			}
+			args, _ := ir.NormalizeToolInput([]byte(b.ToolUse.ObjectInput()))
+			part := wirePart{FunctionCall: &wireFunctionCall{
+				Name: b.ToolUse.Name, Args: args, ID: b.ToolUse.ID,
+			}}
+			if _, drop := codec.ForeignToolSignature(
+				b.ToolUse.Signature, b.ToolUse.SignatureFrom, Name, true); !drop {
+				part.ThoughtSignature = b.ToolUse.Signature
+			}
+			parts = append(parts, part)
+		case ir.BlockImage, ir.BlockAudio, ir.BlockDocument, ir.BlockFile,
+			ir.BlockServerToolUse, ir.BlockWebSearchToolResult,
+			ir.BlockContainerUpload, ir.BlockOpaque:
+			// 响应方向媒体、托管工具、容器引用与异族不透明块均无 Gemini 客户端
+			// 可回读的投影形态（本族响应解码器对 inlineData 也只报丢弃注记），
+			// 此处跳过，损耗由上方对应 Describe*/Count* 注记统一报出。
+			continue
+		}
+		for _, c := range b.Citations {
+			if !c.Portable() {
+				continue
+			}
+			if !seenURI[c.URL] {
+				seenURI[c.URL] = true
+				cites = append(cites, wireCitationSource{URI: c.URL})
+			}
+		}
+	}
+
+	cand := wireCandidate{Index: 0, FinishReason: encodeFinishReason(resp.StopReason)}
+	if len(parts) > 0 {
+		cand.Content = &wireContent{Role: roleModel, Parts: parts}
+	}
+	if len(cites) > 0 {
+		hasText := false
+		for _, p := range parts {
+			if p.Text != "" && !p.Thought {
+				hasText = true
+				break
+			}
+		}
+		if hasText && cand.Content != nil {
+			// 非流式解码器要求候选带正文块（textBlockIdx >= 0）才能把引用挂上。
+			cand.CitationMetadata = &wireCitationMetadata{CitationSources: cites}
+		} else {
+			unattachedCites = len(cites)
+		}
+	}
+	info.citationsDropped = unattachedCites
+
+	tier := mappedTierEcho(resp.ServiceTier)
+	w := wireResponse{
+		Candidates:    []wireCandidate{cand},
+		UsageMetadata: encodeUsageMetadata(resp.Usage, tier),
+		ModelVersion:  resp.Model,
+		ResponseID:    resp.ID,
+	}
+	body, err := json.Marshal(w)
+	return body, info, err
+}

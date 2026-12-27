@@ -122,11 +122,7 @@ func TestProtocolsSnapshotDirections(t *testing.T) {
 	for _, i := range infos {
 		byName[i.Name] = i
 	}
-	g, ok := byName[codec.ProtocolGemini]
-	if !ok || g.Inbound || !g.Outbound {
-		t.Fatalf("gemini must be outbound-only: %+v", g)
-	}
-	for _, n := range []string{codec.ProtocolAnthropic, codec.ProtocolChatCompletions, codec.ProtocolResponses} {
+	for _, n := range []string{codec.ProtocolAnthropic, codec.ProtocolChatCompletions, codec.ProtocolResponses, codec.ProtocolGemini} {
 		i, ok := byName[n]
 		if !ok || !i.Inbound || !i.Outbound {
 			t.Fatalf("%s must be bidirectional: %+v", n, i)

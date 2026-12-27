@@ -10,7 +10,7 @@ import (
 
 // 轮次49：DescribeResponseClientMetaLoss 的门控——承载族（chat_completions /
 // responses）编码时原样带回审核回执与客户端关联键值回声，无损耗、不报；非承载族
-//（anthropic 是唯一面向客户端的非承载族，gemini 仅出站）没有对应槽位，真非空时
+//（anthropic 与 gemini 是非承载族入站）没有对应槽位，真非空时
 // 照实报出。字段为空 / moderation 显式 null 时一律静默，绝不误报。
 
 func metaLossResp() *ir.Response {

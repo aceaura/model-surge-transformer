@@ -65,7 +65,7 @@ void main() {
         '"caps":{"Thinking":false,"Tools":true}},'
         '{"name":"responses","inbound":true,"outbound":true,'
         '"caps":{"Thinking":true,"Tools":true}},'
-        '{"name":"gemini","inbound":false,"outbound":true,'
+        '{"name":"gemini","inbound":true,"outbound":true,'
         '"caps":{"Thinking":true,"ToolCallSig":true}}'
         ']}',
         200,
@@ -97,9 +97,9 @@ void main() {
       matrixWidth - 2,
     );
     expect(find.text('Gemini GenerateContent'), findsAtLeastNWidgets(1));
-    // gemini 仅出站：入站列显式未注册标记。
-    expect(find.byTooltip('未注册入站'), findsOneWidget);
-    expect(find.byTooltip('已注册入站'), findsNWidgets(3));
+    // 4 入 4 出：gemini 也已注册入站，四家入站列全打勾。
+    expect(find.byTooltip('未注册入站'), findsNothing);
+    expect(find.byTooltip('已注册入站'), findsNWidgets(4));
 
     // 折叠仅裁剪内容不卸载 child：芯片始终在树中，展开后段高度增大。
     final section = find.byKey(const Key('caps-section-anthropic'));

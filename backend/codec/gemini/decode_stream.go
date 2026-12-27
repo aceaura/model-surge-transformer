@@ -882,7 +882,7 @@ func convertError(status int, e *wireError) *ir.Error {
 // 与「上游没给这个字段」不可分，且不是任何客户端能识别的标准枚举值，故归零为
 // 缺席，避免把陌生值原样透传给客户端；standard/flex/priority 原值保留，跨族映射
 // 与「装不下就丢弃+注记」交由既有 codec.MapServiceTierEcho / TierEchoDropNote
-// 处理（gemini 只出站、无面向客户端的响应编码器，故本族不再二次映射）。
+// 处理（入站编码器在发送前已用 MapServiceTierEcho 映射过，回读时按原值收下）。
 func normalizeServiceTier(s string) string {
 	if s == "unspecified" {
 		return ""
