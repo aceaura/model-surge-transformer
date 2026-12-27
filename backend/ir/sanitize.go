@@ -131,6 +131,10 @@ func pairTools(r *Request) []string {
 	var notes []string
 	notes = append(notes, dups...)
 	notes = append(notes, demoteOrphans(r, uses)...)
+	// demoteOrphans 会把空 ToolUseID 等无处配对的结果降级成文本；results 必须
+	// 重算，否则空 id 的 tool_use 仍按降级前的旧计数被当成「已有应答」留下，
+	// 带着空 id（chat 下甚至缺 id 键）和一堆文本化结果发给上游，照样被拒收。
+	_, results, _ = indexTools(r)
 	notes = append(notes, dropUnanswered(r, results)...)
 	notes = append(notes, reorderResults(r)...)
 	return notes
