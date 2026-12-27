@@ -12,6 +12,10 @@ import (
 // （sub2api 与 cc-switch 的 responses 桥都显式合成这一帧）。
 func TestThinkingBlockStartEmitsSummaryPartAdded(t *testing.T) {
 	enc := newStreamEncoder()
+	// 真实解码器总是先给 EvMessageStart；跳过它会额外触发编码器补发 response.created 首帧。
+	if _, err := enc.Encode(ir.Event{Type: ir.EvMessageStart, MessageID: "msg_r109", Model: "gpt-5"}); err != nil {
+		t.Fatalf("Encode message_start: %v", err)
+	}
 	frames, err := enc.Encode(ir.Event{Type: ir.EvBlockStart, Index: 0,
 		Block: &ir.Block{Type: ir.BlockThinking, Thinking: &ir.Thinking{}}})
 	if err != nil {

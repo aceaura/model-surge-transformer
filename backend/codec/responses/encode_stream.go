@@ -20,6 +20,10 @@ type streamEncoder struct {
 	id      string
 	model   string
 	stopped bool
+	// createdSent 保证 response.created 至多发出一次且先于一切条目/终止帧。
+	// 官方 ResponseStreamManager 在 snapshot 为空时只接受 response.created
+	// 作为首帧，否则抛 RuntimeError（Expected to have received response.created）。
+	createdSent bool
 	// errored 表示流已用 error 帧收尾。此后不再发 completed/incomplete，
 	// 也丢弃迟到的增量：那个终止帧会带上残缺内容并标成 completed。
 	errored bool
@@ -330,9 +334,7 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 				e.droppedCacheDetails = true
 			}
 		}
-		return e.frame(evCreated, wireStreamEvent{
-			Type: evCreated, Response: e.snapshot("in_progress"),
-		})
+		return e.ensureCreated()
 
 	case ir.EvBlockStart:
 		kind := ir.BlockText
@@ -608,9 +610,14 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 		// 随后只发一条经实例 e.frame() 的 response.failed，不再发独立裸 error
 		// 事件（否则官方 responses.stream() 会先抛 APIError，掩盖 response.failed，
 		// 且双终态帧违背协议），也绝不发 response.completed 伪装成功。
+		created, cErr := e.ensureCreated()
+		if cErr != nil {
+			e.errored = true
+			return e.failedFrames(ev.Err), nil
+		}
 		out := e.closeAllAsIncomplete()
 		e.errored = true
-		return append(out, e.failedFrames(ev.Err)...), nil
+		return append(created, append(out, e.failedFrames(ev.Err)...)...), nil
 
 	default:
 		return nil, nil
@@ -619,7 +626,31 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 
 // openBlock 发条目开启帧。文本块要额外发一层 content_part.added，
 // 函数调用与推理条目没有 part 层。
+// ensureCreated 在尚未发过 response.created 时补发 in_progress 首帧。
+func (e *streamEncoder) ensureCreated() ([][]byte, error) {
+	if e.createdSent {
+		return nil, nil
+	}
+	frames, err := e.frame(evCreated, wireStreamEvent{
+		Type: evCreated, Response: e.snapshot("in_progress"),
+	})
+	if err != nil {
+		return nil, err
+	}
+	e.createdSent = true
+	return frames, nil
+}
+
 func (e *streamEncoder) openBlock(index int, kind ir.BlockType, block *ir.Block) ([][]byte, error) {
+	created, err := e.ensureCreated()
+	if err != nil {
+		return nil, err
+	}
+	out, err := e.openBlockItems(index, kind, block)
+	return append(created, out...), err
+}
+
+func (e *streamEncoder) openBlockItems(index int, kind ir.BlockType, block *ir.Block) ([][]byte, error) {
 	if _, exists := e.items[index]; exists {
 		return nil, nil
 	}
@@ -888,6 +919,10 @@ func (e *streamEncoder) finish() ([][]byte, error) {
 	}
 	e.stopped = true
 
+	created, err := e.ensureCreated()
+	if err != nil {
+		return nil, err
+	}
 	var out [][]byte
 	for _, index := range e.order {
 		frames, err := e.closeBlock(index)
@@ -911,7 +946,7 @@ func (e *streamEncoder) finish() ([][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(out, frames...), nil
+	return append(created, append(out, frames...)...), nil
 }
 
 func (e *streamEncoder) Finish() [][]byte {
@@ -927,6 +962,10 @@ func (e *streamEncoder) Finish() [][]byte {
 // response 对象里不重复带已发出的 output items：客户端已经逐帧收到过它们，
 // 再来一份不增加信息，而为此在编码器里维护一份副本等于把聚合职责搬进来。
 func (e *streamEncoder) failedFrames(err *ir.Error) [][]byte {
+	created, cErr := e.ensureCreated()
+	if cErr != nil {
+		created = nil
+	}
 	resp := &wireResponse{
 		ID:        e.messageID(),
 		Object:    "response",
@@ -946,7 +985,7 @@ func (e *streamEncoder) failedFrames(err *ir.Error) [][]byte {
 	if frameErr != nil {
 		return nil
 	}
-	return frames
+	return append(created, frames...)
 }
 
 // snapshot 组出当前的 response 对象。终止帧必须带它：
