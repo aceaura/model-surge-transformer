@@ -92,9 +92,11 @@ func (outboundCodec) Caps() codec.Capabilities {
 				"nullable", "pattern", "properties", "propertyOrdering",
 				"required", "type",
 			},
-			// enum 成员必须是字符串：{"type":"integer","enum":[1,2]} 会拿到
-			// Invalid value at 'enum[0]' (TYPE_STRING)。
+			// enum 成员必须是字符串且类型只能是 STRING/INTEGER：
+			// {"type":"integer","enum":[1,2]} 转字符串保留，boolean enum
+			// 等非字符串类型枚举删掉防 400；标量 const 折成单值 enum 保留约束。
 			StringEnumOnly:      true,
+			PinConst:            true,
 			UppercaseType:       true,
 			CollapseUnionType:   true,
 			OmitEmptyProperties: true,

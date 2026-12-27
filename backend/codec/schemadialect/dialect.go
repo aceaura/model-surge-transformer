@@ -86,11 +86,14 @@ type Dialect struct {
 	// 400 Invalid JSON payload ... Cannot find field，而我们连有损说明都
 	// 报不出来（DroppedKeys 为空）。
 	Allow []string
-	// StringEnumOnly 为真时把 enum 成员统一成字符串字面量。
-	//
-	// Gemini 的 Schema.enum 是 string[]：{"type":"integer","enum":[1,2]}
-	// 会拿到 Invalid value at 'enum[0]' (TYPE_STRING)。
+	// StringEnumOnly 为真时把 enum 收成 Gemini 可接受的形态：STRING 类型
+	// 成员统一成字符串字面量，INTEGER 类型仅转换整数值成员，其余类型
+	// （BOOLEAN/NUMBER/OBJECT/ARRAY）直接删 enum（LiteLLM _fix_enum_types 同规），
+	// 避免把 boolean enum 错写成 type=BOOLEAN + enum=["true","false"] 触发 400。
 	StringEnumOnly bool
+	// PinConst 为真时在白名单剔除前把标量 const 改写成单值 enum（已有 enum
+	// 时不动），保住「只能取这一个值」的约束而不是直接丢掉 const。
+	PinConst bool
 	// UppercaseType 为真时把 type 取值转大写（gemini 的 OBJECT/STRING）。
 	UppercaseType bool
 	// CollapseUnionType 为真时把 type 联合数组折成首个非 null 成员 + nullable。
@@ -102,7 +105,7 @@ type Dialect struct {
 // Empty 判断本方言是否什么都不改。
 func (d Dialect) Empty() bool {
 	return len(d.Drop) == 0 && len(d.Allow) == 0 && !d.StringEnumOnly &&
-		!d.UppercaseType && !d.CollapseUnionType && !d.OmitEmptyProperties
+		!d.PinConst && !d.UppercaseType && !d.CollapseUnionType && !d.OmitEmptyProperties
 }
 
 // Result 是一次归一化的结果。
@@ -226,6 +229,10 @@ func (s *state) walk(node any, depth int) any {
 		return map[string]any{"description": "nested constraints omitted: depth limit"}
 	}
 
+	// const 转 enum 必须排在白名单剔除之前：否则 const 不在 Allow 表内会先被删。
+	if s.dialect.PinConst {
+		s.normalizeConst(obj)
+	}
 	// 剔除排在下钻之前：$defs / oneOf 这些容器被白名单剔掉之后不该再下钻
 	// 进一个已经不存在的子树，否则 dropped 与 truncated 会记上子树里的键，
 	// 说明就指不出真正被削掉的是哪一条约束。
@@ -286,7 +293,30 @@ func (s *state) normalizeType(obj map[string]any) {
 	}
 }
 
-// normalizeEnum 把 enum 成员统一成字符串字面量。
+// normalizeConst 把标量 const 折成单值 enum（非 null 标量，已有 enum 不动）。
+// 非 null 标量才能进 Gemini 的 string[] enum 语义；对象/数组/null const 留给
+// 后面的白名单按普通不支持关键字删除并记 DroppedKeys。
+func (s *state) normalizeConst(obj map[string]any) {
+	v, ok := obj["const"]
+	if !ok {
+		return
+	}
+	if _, hasEnum := obj["enum"]; hasEnum {
+		return
+	}
+	switch v.(type) {
+	case string, bool, json.Number, float64:
+		obj["enum"] = []any{v}
+		delete(obj, "const")
+		s.changed = true
+	}
+}
+
+// normalizeEnum 按 Gemini 的类型约束清洗 enum：
+//   - type=string（或无 type 但成员全为字符串的可推断节点、anyOf 含 string）：成员统一成字符串；
+//   - type=integer：只接受整数值成员转字符串（json.Number 原样字面量不丢精度），
+//     混入布尔/小数/非标量时整条删 enum 记 DroppedKeys；
+//   - 其余类型（boolean/number/object/array）：enum 字符串与声明类型冲突，整条删 enum 记 DroppedKeys。
 //
 // 就地改成员而不是下钻：enum 的值是实例数据，opaqueKeys 那张表管的是
 // 「不要把用户数据当子 schema 走一遍」，与这里改成员类型不冲突。
@@ -298,8 +328,45 @@ func (s *state) normalizeEnum(obj map[string]any) {
 	if !ok || len(list) == 0 {
 		return
 	}
+	typ, _ := obj["type"].(string)
+	if typ == "" && isUntypedStringEnum(obj, list) {
+		obj["type"] = "string"
+		if s.dialect.UppercaseType {
+			obj["type"] = "STRING"
+		}
+		s.changed = true
+		typ = "string"
+	}
+	isString := strings.EqualFold(typ, "string")
+	if !isString {
+		if anyOf, ok := obj["anyOf"].([]any); ok {
+			for _, branch := range anyOf {
+				if bm, ok := branch.(map[string]any); ok {
+					if bt, ok := bm["type"].(string); ok && strings.EqualFold(bt, "string") {
+						isString = true
+						break
+					}
+				}
+			}
+		}
+	}
+	isInteger := strings.EqualFold(typ, "integer")
+	if !isString && !isInteger {
+		// R7-B3：BOOLEAN/NUMBER 等类型配 ["true","false"] 字符串枚举必然被上游拒，
+		// 删 enum 保住正确的 type（boolean 本身也只有两个合法值）。
+		delete(obj, "enum")
+		s.markDropped("enum")
+		return
+	}
 	out := make([]any, 0, len(list))
 	for _, v := range list {
+		if isInteger && !isString {
+			if !isIntegerValue(v) {
+				delete(obj, "enum")
+				s.markDropped("enum")
+				return
+			}
+		}
 		str, ok := stringifyEnumMember(v)
 		if !ok {
 			// 对象或数组成员转不成标量字面量。整条删掉而不是留一个半截的
@@ -316,6 +383,41 @@ func (s *state) normalizeEnum(obj map[string]any) {
 			s.changed = true
 			return
 		}
+	}
+}
+
+func isUntypedStringEnum(obj map[string]any, list []any) bool {
+	for _, k := range []string{"properties", "items", "anyOf", "oneOf", "allOf", "$ref"} {
+		if _, ok := obj[k]; ok {
+			return false
+		}
+	}
+	for _, v := range list {
+		if _, ok := v.(string); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func isIntegerValue(v any) bool {
+	switch n := v.(type) {
+	case json.Number:
+		s := n.String()
+		if strings.HasPrefix(s, "-") {
+			s = s[1:]
+		}
+		if s == "" {
+			return false
+		}
+		for _, r := range s {
+			if r < '0' || r > '9' {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
 	}
 }
 

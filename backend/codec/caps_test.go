@@ -62,6 +62,7 @@ var structuralCaps = map[string]struct {
 				"required", "type",
 			},
 			StringEnumOnly:      true,
+			PinConst:            true,
 			UppercaseType:       true,
 			CollapseUnionType:   true,
 			OmitEmptyProperties: true,
