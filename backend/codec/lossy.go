@@ -2205,6 +2205,12 @@ func ResponseSchemaDroppedKeysNote(name string, keys []string) string {
 		"dropped response_format.schema keywords (%s cannot express it: schema keywords not in this protocol's dialect: %s), the response may violate those constraints", name, strings.Join(keys, ", "))
 }
 
+// ResponseSchemaIgnoredConstraintsNote 注记 misfit responseJsonSchema 上被上游明确忽略
+// 的约束（如 allOf、带兄弟 type 的 anyOf），以 "dropped " 开头供 noteVerb 判 SeverityLoss。
+func ResponseSchemaIgnoredConstraintsNote(name, detail string) string {
+	return "dropped response_format.schema constraints (" + name + " ignores them during structured output compilation: " + detail + "), the response may violate those constraints"
+}
+
 // countRequestServerTools 数出请求历史里的托管工具块。计数刻意分开：
 // 两个数字对称时「接反」这类错误在夹具上看不出来。
 func countRequestServerTools(req *ir.Request) (calls, results int) {

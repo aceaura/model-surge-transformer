@@ -514,9 +514,15 @@ func applyResponseFormat(cfg *wireGenerateCfg, rf *ir.ResponseFormat, model stri
 		return
 	}
 	if codec.GeminiResponseSchemaMisfit(model, rf.Schema) {
-		// R7-A1：走原生 responseJsonSchema（标准 JSON Schema 原样直发），
-		// 不写 OpenAPI 版 responseSchema，避免 $ref/const 等被剥掉。
-		cfg.ResponseJSONSchema = json.RawMessage(rf.Schema)
+		// R7-A1：走原生 responseJsonSchema（标准 JSON Schema 槽位），不写 OpenAPI 版
+		// responseSchema，避免 $ref/const 等被剥掉；但对 Google 明确忽略/弱化的
+		// allOf/oneOf 做显式归一，注记在 responseSchemaLossNotes 成对复算。
+		nr := codec.NormalizeGeminiResponseJSONSchema([]byte(rf.Schema))
+		if nr.Changed {
+			cfg.ResponseJSONSchema = json.RawMessage(nr.Out)
+		} else {
+			cfg.ResponseJSONSchema = json.RawMessage(rf.Schema)
+		}
 		return
 	}
 	res, err := schemadialect.Normalize([]byte(rf.Schema), outboundCodec{}.Caps().SchemaDialect)
@@ -543,8 +549,20 @@ func responseSchemaLossNotes(rf *ir.ResponseFormat, model string) []string {
 		return nil
 	}
 	if codec.GeminiResponseSchemaMisfit(model, rf.Schema) {
-		// 已走 responseJsonSchema 原生槽原样送达，OpenAPI 轨道的剔除注记不再适用。
-		return nil
+		// OpenAPI 轨道的剔除注记不再适用，但 Google 原生轨会忽略 allOf、把 oneOf 当非互斥
+		// anyOf、忽略带兄弟 type 的 anyOf——这三类必须成对发出 SeverityLoss 注记。
+		nr := codec.NormalizeGeminiResponseJSONSchema([]byte(rf.Schema))
+		var notes []string
+		if nr.DroppedAllOf {
+			notes = append(notes, codec.ResponseSchemaIgnoredConstraintsNote(Name, "allOf: Gemini ignores allOf during schema compilation and does not enforce it during generation"))
+		}
+		if nr.FoldedOneOf {
+			notes = append(notes, "replaced response_format.schema oneOf with anyOf (gemini treats oneOf like anyOf without mutual exclusivity across branches), branches that overlap are not rejected")
+		}
+		if nr.IgnoredSiblingUnion {
+			notes = append(notes, codec.ResponseSchemaIgnoredConstraintsNote(Name, "anyOf with sibling type: Gemini ignores anyOf on any node that also sets a sibling type, so only the sibling type and properties are enforced"))
+		}
+		return notes
 	}
 	res, err := schemadialect.Normalize([]byte(rf.Schema), outboundCodec{}.Caps().SchemaDialect)
 	if err != nil {
