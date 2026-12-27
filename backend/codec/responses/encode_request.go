@@ -344,13 +344,19 @@ func encodeMessage(m ir.Message) ([]wireItem, error) {
 	}
 
 	// 推理条目必须排在它所解释的输出之前，这是本协议的条目顺序要求。
+	// 带 item id 回放的 assistant message 匹配官方 ResponseOutputMessageParam（status 为 Required）；
+	// 无 IR status 槽位时补终态常态值 completed。user 与无 id 消息保持零值 omitempty 不写。
+	msgStatus := ""
+	if m.Role == ir.RoleAssistant && m.ItemID != "" {
+		msgStatus = "completed"
+	}
 	out = append(out, reasoningItems...)
 	if len(parts) > 0 {
 		content, err := json.Marshal(parts)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, wireItem{Type: itemMessage, Role: string(m.Role), Content: content, ID: m.ItemID, Phase: m.ResponsesPhase})
+		out = append(out, wireItem{Type: itemMessage, Role: string(m.Role), Content: content, ID: m.ItemID, Status: msgStatus, Phase: m.ResponsesPhase})
 	}
 	out = append(out, callItems...)
 	if len(out) == start && len(m.Content) > 0 {
@@ -365,7 +371,7 @@ func encodeMessage(m ir.Message) ([]wireItem, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, wireItem{Type: itemMessage, Role: string(m.Role), Content: content, ID: m.ItemID, Phase: m.ResponsesPhase})
+		out = append(out, wireItem{Type: itemMessage, Role: string(m.Role), Content: content, ID: m.ItemID, Status: msgStatus, Phase: m.ResponsesPhase})
 	}
 	return out, nil
 }
