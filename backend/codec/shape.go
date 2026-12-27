@@ -36,6 +36,7 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 	shapeTools(req, caps, c)
 	if name == ProtocolAnthropic {
 		shapeAnthropicStrictSchemas(req, c)
+		shapeAnthropicThinkingModelCaps(req, caps, c)
 	}
 	if name == ProtocolChatCompletions || name == ProtocolResponses {
 		shapeOpenAIJSONSchemaName(req, c)
