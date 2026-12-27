@@ -99,3 +99,14 @@ func TestLossyRewriteAndForwardActionsMarkedLoss(t *testing.T) {
 		}
 	})
 }
+
+// fillObjectType 补 type 重编码时同样不得损坏根节点其它字段的 64 位整数精度。
+func TestFillObjectTypePreservesLargeIntPrecision(t *testing.T) {
+	req := &ir.Request{Model: "m", Tools: []ir.Tool{{
+		Name: "f", Schema: `{"minimum":9007199254740993,"properties":{"x":{"type":"integer"}}}`,
+	}}}
+	codec.ShapeRequest(req, codec.ProtocolAnthropic, codec.Capabilities{})
+	if !strings.Contains(req.Tools[0].Schema, "9007199254740993") || !strings.Contains(req.Tools[0].Schema, `"type":"object"`) {
+		t.Fatalf("fillObjectType corrupted large integer or missed type: %s", req.Tools[0].Schema)
+	}
+}

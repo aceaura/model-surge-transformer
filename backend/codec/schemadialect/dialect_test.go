@@ -177,9 +177,9 @@ func TestOpaqueKeysAreNotDescended(t *testing.T) {
 	}
 }
 
-func TestDepthCapKeepsSubtreeIntact(t *testing.T) {
-	// 造一条超过 maxDepth 的 items 链，末端埋一个 Drop 关键字。
-	deep := `{"type":"string","title":"deepest"}`
+func TestDepthCapLoosensDeepSubtree(t *testing.T) {
+	// 造一条超过 maxDepth 的 items 链，末端埋一个目标方言不接受的违禁关键字。
+	deep := `{"type":"string","title":"deepest","patternProperties":{"^x":{"type":"string"}}}`
 	for i := 0; i < maxDepth+2; i++ {
 		deep = `{"type":"array","items":` + deep + `}`
 	}
@@ -187,11 +187,15 @@ func TestDepthCapKeepsSubtreeIntact(t *testing.T) {
 	if err != nil {
 		t.Fatalf("归一化出错: %v", err)
 	}
-	if !got.Truncated {
-		t.Fatalf("超深 schema 应报 Truncated")
+	if !got.Truncated || !got.Changed {
+		t.Fatalf("超深 schema 应报 Truncated 且 Changed: %+v", got)
 	}
-	if !strings.Contains(string(got.Out), `"deepest"`) {
-		t.Fatalf("超限子树应原样保留: %s", got.Out)
+	// F-06a 子项 3：超限子树不再原样透传违禁关键字，而是宽松化为占位 schema。
+	if strings.Contains(string(got.Out), `"patternProperties"`) || strings.Contains(string(got.Out), `"deepest"`) {
+		t.Fatalf("超限子树不得原样透传内部约束: %s", got.Out)
+	}
+	if !strings.Contains(string(got.Out), "nested constraints omitted: depth limit") {
+		t.Fatalf("超限子树应替换为宽松占位 description: %s", got.Out)
 	}
 }
 

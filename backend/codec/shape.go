@@ -295,7 +295,7 @@ func shapeToolSchema(t *ir.Tool, caps Capabilities, c *noteCollector) {
 		t.Schema = string(res.Out)
 	}
 	if res.Truncated {
-		c.drop("tool schema", "schema nesting exceeds the normalization depth cap, deeper subtrees passed through as-is")
+		c.drop("tool schema", "schema nesting or size exceeds the normalization budget, deeper subtrees replaced with an unconstrained placeholder")
 	}
 	// 只有被剔除的关键字才是真丢了约束。type 大写化与联合折叠是把同一
 	// 约束换个写法，报进有损会让 gemini 的每个带工具请求都带一条说明，
@@ -310,8 +310,10 @@ func shapeToolSchema(t *ir.Tool, caps Capabilities, c *noteCollector) {
 // 非空 properties 或 required 时才补。纯 anyOf/oneOf/$ref/not 组合根绝不硬塞
 // type:"object"（否则会与非对象分支冲突产生永不匹配的 schema）。
 func fillObjectType(raw string) (string, bool) {
-	var obj map[string]any
-	if err := json.Unmarshal([]byte(raw), &obj); err != nil || obj == nil {
+	obj := map[string]any(nil)
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber() // 补 type 重编码时同样保护 minimum/default 里的 64 位整数精度
+	if err := dec.Decode(&obj); err != nil || obj == nil {
 		return "", false
 	}
 	if _, ok := obj["type"]; ok {

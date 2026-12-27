@@ -5,7 +5,10 @@
 package schemadialect
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,28 +20,40 @@ import (
 // 病态深度的 schema 会耗尽栈。
 const maxDepth = 32
 
-// childKeys 是值本身就是子 schema 的键。
+// childKeys 是值本身就是普通子 schema 的键。条件/否定关键字（not/if/then/else）
+// 刻意不在此列：在 not 里删 minimum 会放宽被否定条件造成极性反转（not:{} 甚至
+// 恒为 false 让字段永不可满足），在 if 里删条件关键字会改变分支选择。
 var childKeys = map[string]bool{
 	"items":                 true,
 	"additionalProperties":  true,
 	"contains":              true,
-	"not":                   true,
-	"if":                    true,
-	"then":                  true,
-	"else":                  true,
 	"propertyNames":         true,
 	"unevaluatedItems":      true,
 	"unevaluatedProperties": true,
 }
 
-// childMapKeys 是值为「名字 → 子 schema」映射的键。
+// childMapKeys 是值为「名字 → 子 schema」映射的普通键。dependentSchemas 同理
+// 属于条件触发约束，不做内部有损弱化。
 var childMapKeys = map[string]bool{
 	"properties":        true,
 	"patternProperties": true,
 	"$defs":             true,
 	"definitions":       true,
-	"dependentSchemas":  true,
 }
+
+// conditionalKeys 只允许「目标方言接受则整棵原样保留」或「目标方言拒绝则由
+// 外层白名单整棵删除并记 loss」（F-06a 子项 2），绝不进入子树内部清洗。
+var conditionalKeys = map[string]bool{
+	"not":              true,
+	"if":               true,
+	"then":             true,
+	"else":             true,
+	"dependentSchemas": true,
+}
+
+// maxNodes 是单棵 schema 树遍历的节点预算上限（F-06a 子项 3），防止恶意
+// 巨型树耗尽 CPU/内存。超限子树与超深子树一样宽松化为无约束占位。
+const maxNodes = 4096
 
 // childListKeys 是值为子 schema 数组的键。
 var childListKeys = map[string]bool{
@@ -119,8 +134,20 @@ func Normalize(raw []byte, d Dialect) (Result, error) {
 		return Result{Out: raw}, nil
 	}
 	var root any
-	if err := json.Unmarshal(raw, &root); err != nil {
+	// UseNumber 保留 const/enum/default 里 64 位整数的原始十进制字面量，
+	// 避免 float64 把 9007199254740993 静默改成 9007199254740992（F-06a 子项 1）。
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&root); err != nil {
 		return Result{Out: raw}, err
+	}
+	// 拒绝尾随第二份 JSON 或垃圾字节（json.Unmarshal 本就会拒绝尾随内容）。
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return Result{Out: raw}, fmt.Errorf("schemadialect: multiple JSON values in schema")
+		}
+		return Result{Out: raw}, fmt.Errorf("schemadialect: trailing data after schema: %w", err)
 	}
 	st := &state{dialect: d, drop: dropSet(d.Drop), allow: dropSet(d.Allow)}
 	walked := st.walk(root, 0)
@@ -151,6 +178,7 @@ type state struct {
 	dropped   map[string]bool
 	changed   bool
 	truncated bool
+	nodes     int
 }
 
 func (s *state) markDropped(key string) {
@@ -189,9 +217,13 @@ func (s *state) walk(node any, depth int) any {
 	if !ok {
 		return node
 	}
-	if depth >= maxDepth {
+	s.nodes++
+	if depth >= maxDepth || s.nodes > maxNodes {
+		// 超深/超节点预算子树不再原样透传违禁关键字（会害上游 400 还自称已归一化），
+		// 统一替换为无约束宽松占位并置 Truncated（F-06a 子项 3）。
 		s.truncated = true
-		return node
+		s.changed = true
+		return map[string]any{"description": "nested constraints omitted: depth limit"}
 	}
 
 	// 剔除排在下钻之前：$defs / oneOf 这些容器被白名单剔掉之后不该再下钻
@@ -207,7 +239,7 @@ func (s *state) walk(node any, depth int) any {
 	s.normalizeEnum(obj)
 
 	for _, k := range sortedKeys(obj) {
-		if opaqueKeys[k] {
+		if opaqueKeys[k] || conditionalKeys[k] {
 			continue
 		}
 		v := obj[k]
