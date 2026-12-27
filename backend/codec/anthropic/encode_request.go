@@ -348,7 +348,11 @@ func encodeBlock(b ir.Block) (wireBlock, bool, error) {
 		if b.ToolResult == nil {
 			return out, false, fmt.Errorf("tool_result block without payload")
 		}
-		content, err := encodeBlocks(b.ToolResult.Content)
+		// cache_control 只允许落在 tool_result 外层：子块上的断点由
+		// ToolResultOuterCache 上提到外层（与 ShapeRequest 同一纯函数），
+		// 子块本体一律剥掉，否则上游以 "cache_control may not be specified
+		// within `tool_result.content`" 拒整轮。
+		content, err := encodeBlocks(codec.ToolResultContentWithoutCache(b.ToolResult.Content))
 		if err != nil {
 			return out, false, fmt.Errorf("tool_result content: %w", err)
 		}
@@ -356,6 +360,9 @@ func encodeBlock(b ir.Block) (wireBlock, bool, error) {
 		out.ToolUseID = b.ToolResult.ToolUseID
 		out.Content = content
 		out.IsError = b.ToolResult.IsError
+		if ctl, ttl := codec.ToolResultOuterCache(b); ctl != "" {
+			out.CacheControl = &wireCacheControl{Type: ctl, TTL: ttl}
+		}
 		// toolset_name 同族逐字回吐：与 tool_use 的 caller/toolset_name 同规矩（见
 		// 上方 blockToolUse 分支），纯 provenance，本网关不据其分支，但同族往返必须
 		// 原样带回。omitempty：外族投影或客户端未给时为零值，自然不写。
