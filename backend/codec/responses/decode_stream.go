@@ -993,6 +993,11 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		}
 		return nil, nil, codec.WithRetryAfter(convertError(0, w.Error), nil)
 	}
+	// completed/incomplete 外壳包非空 error 体（与流式 complete 的
+	// wireErrorPresent 判据一致）：上游已报错，不得洗成半截正常正文。
+	if wireErrorPresent(w.Error) {
+		return nil, nil, codec.WithRetryAfter(convertError(0, w.Error), nil)
+	}
 	// queued/in_progress 等非终态：上游还没生成完。解下去会得到一份
 	// 内容残缺的「正常」响应，按可重试的上游错误处理，让调用方换目标
 	// 或稍后重试。
