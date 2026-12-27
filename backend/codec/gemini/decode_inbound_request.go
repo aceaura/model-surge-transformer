@@ -342,10 +342,13 @@ func decodeInboundGenerationConfig(g *wireGenerateCfg, out *ir.Request) {
 	}
 }
 
-// lowercaseSchemaTypes 把 Gemini OpenAPI Schema 里大写的类型枚举（OBJECT / STRING 等）
-// 归一为 IR 统一的小写 JSON Schema type。Gemini 的 parameters 与 responseSchema
-// 在官方 protojson 与 google-genai SDK 里都会把 Type 序列化成大写（如 {"type":"OBJECT"}），
-// 原样搬进 IR 会让 anthropic 等小写 type 协议的上游拒收。
+// lowercaseSchemaTypes 把 Gemini OpenAPI Schema（工具 parameters 与 responseSchema）
+// 归一为 IR 标准 JSON Schema 形态：type 枚举小写（OBJECT→object）、nullable:true 折进
+// type 的 "null" 分支、example 收敛为 examples、剔除 Gemini 专有 propertyOrdering、
+// 字符串数值边界还原成数字。
+//
+// 只在 schema 位置下钻：default/const/enum/example/examples 的值是用户数据，里面
+// 恰好出现的 "type":"OBJECT" 等键值对绝不能被当成类型枚举小写化（R7-C4）。
 func lowercaseSchemaTypes(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
@@ -354,29 +357,149 @@ func lowercaseSchemaTypes(raw json.RawMessage) string {
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return string(raw)
 	}
-	lowerTypeInValue(v)
-	out, err := json.Marshal(v)
+	m, ok := v.(map[string]any)
+	if !ok {
+		return string(raw)
+	}
+	lowerGeminiSchemaNode(m)
+	out, err := json.Marshal(m)
 	if err != nil {
 		return string(raw)
 	}
 	return string(out)
 }
 
-func lowerTypeInValue(v any) {
-	switch x := v.(type) {
-	case map[string]any:
-		for k, val := range x {
-			if k == "type" {
-				if s, ok := val.(string); ok {
-					x[k] = strings.ToLower(s)
-					continue
+// schemaDataValueKeys 的值是字面值数据而非子 schema。
+var schemaDataValueKeys = map[string]bool{
+	"const": true, "default": true, "enum": true, "example": true, "examples": true,
+}
+
+// schemaSingleChildKeys 的值本身是子 schema（或 items 的元组数组）。
+var schemaSingleChildKeys = map[string]bool{
+	"items": true, "additionalProperties": true, "additionalItems": true,
+	"not": true, "if": true, "then": true, "else": true, "contains": true,
+	"propertyNames": true, "unevaluatedProperties": true, "unevaluatedItems": true,
+}
+
+// schemaMapChildKeys 的值是「属性名/正则 -> 子 schema」映射。
+var schemaMapChildKeys = map[string]bool{
+	"properties": true, "patternProperties": true,
+}
+
+// schemaArrayChildKeys 的值是子 schema 数组。
+var schemaArrayChildKeys = map[string]bool{
+	"oneOf": true, "anyOf": true, "allOf": true, "prefixItems": true,
+}
+
+// schemaNumericBoundKeys 在 protojson / NumberValue 下可能是字符串数字。
+var schemaNumericBoundKeys = map[string]bool{
+	"minimum": true, "maximum": true, "exclusiveMinimum": true, "exclusiveMaximum": true,
+}
+
+func lowerGeminiSchemaNode(m map[string]any) {
+	// 1) type 值小写（字符串或 type 联合数组的元素）。
+	switch t := m["type"].(type) {
+	case string:
+		m["type"] = strings.ToLower(t)
+	case []any:
+		for i, el := range t {
+			if s, ok := el.(string); ok {
+				t[i] = strings.ToLower(s)
+			}
+		}
+	}
+
+	// 2) nullable:true 折进 type 的 "null" 分支并删除 nullable 键，与 IR 标准 JSON
+	// Schema 口径一致；出站 Gemini 时 dialect.CollapseUnionType 会再还原成
+	// type + nullable:true，同族往返无损。
+	if nv, exists := m["nullable"]; exists {
+		delete(m, "nullable")
+		if nb, ok := nv.(bool); ok && nb {
+			switch t := m["type"].(type) {
+			case string:
+				if strings.ToLower(t) != "null" {
+					m["type"] = []any{t, "null"}
+				}
+			case []any:
+				hasNull := false
+				for _, el := range t {
+					if s, ok := el.(string); ok && strings.EqualFold(s, "null") {
+						hasNull = true
+						break
+					}
+				}
+				if !hasNull {
+					m["type"] = append(t, "null")
+				}
+			default:
+				if arr, ok := m["anyOf"].([]any); ok {
+					m["anyOf"] = append(arr, map[string]any{"type": "null"})
 				}
 			}
-			lowerTypeInValue(val)
 		}
-	case []any:
-		for _, item := range x {
-			lowerTypeInValue(item)
+	}
+
+	// 3) example（OpenAPI 单值）收敛为 JSON Schema examples 数组。
+	if ex, ok := m["example"]; ok {
+		delete(m, "example")
+		if _, has := m["examples"]; !has {
+			m["examples"] = []any{ex}
+		}
+	}
+
+	// 4) propertyOrdering 是 Gemini 专有提示；map 序列化已丢字段顺序，跨族外发只会
+	// 成为非法关键字，入站即丢弃。
+	delete(m, "propertyOrdering")
+
+	// 5) 字符串数字边界还原为数值（仅接受严格 JSON number 字面量）。
+	for k := range schemaNumericBoundKeys {
+		s, ok := m[k].(string)
+		if !ok {
+			continue
+		}
+		s = strings.TrimSpace(s)
+		if s == "" || !(s[0] >= '0' && s[0] <= '9' || s[0] == '-') || !json.Valid([]byte(s)) {
+			continue
+		}
+		m[k] = json.Number(s)
+	}
+
+	// 6) 只沿已知 schema 子位置递归，不下钻数据值与未知关键字。
+	for k, val := range m {
+		if schemaDataValueKeys[k] {
+			continue
+		}
+		if schemaSingleChildKeys[k] {
+			switch sub := val.(type) {
+			case map[string]any:
+				lowerGeminiSchemaNode(sub)
+			case []any:
+				for _, el := range sub {
+					if em, ok := el.(map[string]any); ok {
+						lowerGeminiSchemaNode(em)
+					}
+				}
+			}
+			continue
+		}
+		if schemaMapChildKeys[k] {
+			if sub, ok := val.(map[string]any); ok {
+				for _, pv := range sub {
+					if pm, ok := pv.(map[string]any); ok {
+						lowerGeminiSchemaNode(pm)
+					}
+				}
+			}
+			continue
+		}
+		if schemaArrayChildKeys[k] {
+			if arr, ok := val.([]any); ok {
+				for _, el := range arr {
+					if em, ok := el.(map[string]any); ok {
+						lowerGeminiSchemaNode(em)
+					}
+				}
+			}
 		}
 	}
 }
