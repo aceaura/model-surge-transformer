@@ -51,6 +51,10 @@ type streamDecoder struct {
 	// closed 是已闭合块的槽位键。part 级 done 帧可能在块闭合后才到
 	// （迟到的终态帧），那时回补会把内容追加到已定稿的条目上。
 	closed map[string]struct{}
+	// itemDoneSeen 记录已处理过 response.output_item.done 的 output_index：
+	// response.completed.output 快照只回补从未收到过 item.done 的条目，
+	// 避免对已有 done 的条目重复走一遍终态计数与闭合。
+	itemDoneSeen map[int]bool
 	// sawError 记录流里已经交出过错误。上游的真实序列是
 	// error → response.failed（sub2api 夹具可证），错误详情只在裸 error
 	// 帧里；failed 帧再补一份空壳错误会让客户端看到两次报错。
@@ -149,7 +153,7 @@ func newStreamDecoder() *streamDecoder {
 	return &streamDecoder{closed: map[string]struct{}{},
 		pendingCalls: map[string]*pendingCall{}, itemIDOutput: map[string]int{},
 		callRawID: map[string]string{}, callItemID: map[string]string{},
-		contentChannel: map[string]struct{}{}}
+		contentChannel: map[string]struct{}{}, itemDoneSeen: map[int]bool{}}
 }
 
 // Notes 实现 codec.StreamNotes。
@@ -513,6 +517,10 @@ func (d *streamDecoder) itemAdded(ev wireStreamEvent) ([]ir.Event, error) {
 // itemDone 闭合该条目下的全部块。
 func (d *streamDecoder) itemDone(ev wireStreamEvent) []ir.Event {
 	oi := d.callOutputIndex(ev)
+	if d.itemDoneSeen == nil {
+		d.itemDoneSeen = map[int]bool{}
+	}
+	d.itemDoneSeen[oi] = true
 	prefix := fmt.Sprintf("%d:", oi)
 	reasoning := reasoningKey(oi)
 	var out []ir.Event
@@ -637,6 +645,19 @@ func (d *streamDecoder) complete(ev wireStreamEvent) []ir.Event {
 	d.sawBusinessStop = true
 	d.terminal.SawTerminalSignal = true
 	out := d.start(ev)
+	// 部分网关漏发或干脆不发中间 item 帧，工具调用与正文只出现在终态
+	// response.output 快照里：对未收到过 output_item.done 的条目按 done 回补，
+	// 复用 backfill/closed 去重与分叉忽略语义（对齐 new-api finish 遍历 output）。
+	if ev.Response != nil {
+		for i := range ev.Response.Output {
+			if d.itemDoneSeen[i] {
+				continue
+			}
+			out = append(out, d.itemDone(wireStreamEvent{
+				Type: evOutputItemDone, OutputIndex: i, Item: &ev.Response.Output[i],
+			})...)
+		}
+	}
 	out = append(out, d.resolveUnnamedTools(ev)...)
 	out = append(out, d.closeAll()...)
 
