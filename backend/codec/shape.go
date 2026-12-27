@@ -348,6 +348,29 @@ func shapeToolSchema(t *ir.Tool, caps Capabilities, c *noteCollector) {
 			}
 		}
 	}
+	// OpenAI 用 Python re.compile 校验工具参数里的 pattern 与 patternProperties 键：
+	// ECMA \p{...} / JS 命名组等 Python re 编译不了的正则在非 strict 也会直接 400 拒收
+	// （R7-B4）。strict 与否都跑这一层；跳过 not/条件子树防极性反转。
+	if c.name == ProtocolChatCompletions || c.name == ProtocolResponses {
+		pr, perr := schemadialect.SanitizeOpenAIToolSchema([]byte(t.Schema))
+		if perr == nil {
+			if pr.Changed {
+				t.Schema = string(pr.Out)
+			}
+			if pr.DroppedRegex > 0 {
+				c.drop("tool schema", "pattern or patternProperties regex rejected by OpenAI's Python re / strict grammar validator (lookaround, \\p{...} or JS named group) was removed")
+			}
+			if pr.WidenedAddProps {
+				c.replaceLoss("tool schema", "additionalProperties:false was relaxed to dropped patternProperties schemas so property names matching those rejected regexes stay allowed")
+			}
+			if pr.DroppedBoolExclusive {
+				c.drop("tool schema", "boolean exclusiveMinimum/exclusiveMaximum:true without a numeric bound cannot be expressed in numeric JSON Schema")
+			}
+			if pr.Truncated {
+				c.drop("tool schema", "tool schema regex sanitizer budget exceeded, deeper subtrees left unnormalized")
+			}
+		}
+	}
 }
 
 // fillObjectType 在 schema 顶层缺 type 时谨慎补 object（F-05b②）：
