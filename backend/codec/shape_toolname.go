@@ -75,8 +75,41 @@ func uniqueRestrictedToolName(base, orig string, seen, reserved map[string]bool)
 // 撞名时加哈希后缀同时保留；同步改写 tool_choice、AllowedTools、同族 Raw
 // 选择器与历史 tool_use.name，保持模型所见名字与声明一致。
 func shapeToolNameCharset(req *ir.Request, caps Capabilities, c *noteCollector) {
-	if !caps.ToolNameCharsetRestricted || len(req.Tools) == 0 {
+	renames, _ := ToolNameRewrites(req, caps)
+	if len(renames) == 0 {
 		return
+	}
+	for i := range req.Tools {
+		t := &req.Tools[i]
+		if t.ServerType != "" {
+			continue
+		}
+		if to, ok := renames[t.Name]; ok {
+			t.Name = to
+		}
+	}
+	applyToolNameRenames(req, renames)
+	origs := make([]string, 0, len(renames))
+	for from := range renames {
+		origs = append(origs, from)
+	}
+	// 稳定且低噪：一次整形汇总报一条 info，不拆成 N 条近似注记。
+	c.rewrite("tool name", fmt.Sprintf(
+		"tool names %s were rewritten to %s to match ^[a-zA-Z0-9_-]{1,64}$ and synced to tool_choice and tool call history",
+		joinQuotedToolNames(origs, renames, false), joinQuotedToolNames(origs, renames, true)))
+}
+
+// ToolNameRewrites 计算目标协议工具名清洗的 (forward, reverse) 映射。
+//
+// forward[orig] = wireName 仅收录被改写的工具名；reverse[wireName] = orig 是其逆表。
+// 与 shapeToolNameCharset 完全同源（同一套清洗与去重算法），因此调用方可在原请求上
+// 预计算 reverse，并在上游响应/流桥出口把被改写的工具名还原回客户端原名。
+//
+// 合法原名先全部进 reserved 占位，被改写的 wireName 绝不会撞上任何合法原名，
+// 因此 reverse 还原只会命中真正改过的名字（例如 foo_bar 不会误翻成 foo/bar）。
+func ToolNameRewrites(req *ir.Request, caps Capabilities) (forward, reverse map[string]string) {
+	if req == nil || !caps.ToolNameCharsetRestricted || len(req.Tools) == 0 {
+		return nil, nil
 	}
 	reserved := map[string]bool{}
 	for _, t := range req.Tools {
@@ -107,26 +140,52 @@ func shapeToolNameCharset(req *ir.Request, caps Capabilities, c *noteCollector) 
 		renames[orig] = name
 	}
 	if len(renames) == 0 {
-		return
+		return nil, nil
 	}
-	for i := range req.Tools {
-		t := &req.Tools[i]
-		if t.ServerType != "" {
+	rev := make(map[string]string, len(renames))
+	for orig, wireName := range renames {
+		rev[wireName] = orig
+	}
+	return renames, rev
+}
+
+// RestoreToolNamesInEvents 把事件流里命中 reverse 的工具调用名还原成客户端原名，
+// 返回还原次数。只改 ToolUse 携带者（EvBlockStart 等带 Block.ToolUse 的事件）。
+func RestoreToolNamesInEvents(evs []ir.Event, reverse map[string]string) int {
+	if len(reverse) == 0 {
+		return 0
+	}
+	n := 0
+	for i := range evs {
+		b := evs[i].Block
+		if b == nil || b.ToolUse == nil {
 			continue
 		}
-		if to, ok := renames[t.Name]; ok {
-			t.Name = to
+		if orig, ok := reverse[b.ToolUse.Name]; ok {
+			b.ToolUse.Name = orig
+			n++
 		}
 	}
-	applyToolNameRenames(req, renames)
-	origs := make([]string, 0, len(renames))
-	for from := range renames {
-		origs = append(origs, from)
+	return n
+}
+
+// RestoreToolNamesInResponse 把非流式响应内容块里命中 reverse 的工具调用名还原。
+func RestoreToolNamesInResponse(resp *ir.Response, reverse map[string]string) int {
+	if resp == nil || len(reverse) == 0 {
+		return 0
 	}
-	// 稳定且低噪：一次整形汇总报一条 info，不拆成 N 条近似注记。
-	c.rewrite("tool name", fmt.Sprintf(
-		"tool names %s were rewritten to %s to match ^[a-zA-Z0-9_-]{1,64}$ and synced to tool_choice and tool call history",
-		joinQuotedToolNames(origs, renames, false), joinQuotedToolNames(origs, renames, true)))
+	n := 0
+	for i := range resp.Content {
+		tu := resp.Content[i].ToolUse
+		if tu == nil {
+			continue
+		}
+		if orig, ok := reverse[tu.Name]; ok {
+			tu.Name = orig
+			n++
+		}
+	}
+	return n
 }
 
 func joinQuotedToolNames(origs []string, renames map[string]string, values bool) string {

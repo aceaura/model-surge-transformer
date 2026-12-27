@@ -22,6 +22,14 @@ type Stream struct {
 	finished      bool
 	upstreamProto string
 	clientProto   string
+	// toolNameReverse 是出站请求侧工具名清洗（wire→原名）的反表：
+	// 上游回的是清洗后的名字，发给客户端前还原成客户端原名。
+	toolNameReverse map[string]string
+}
+
+// SetToolNameReverse 设置工具名 wire→原名 还原表（nil/空表示不还原）。
+func (s *Stream) SetToolNameReverse(m map[string]string) {
+	s.toolNameReverse = m
 }
 
 // SetProtocols 记录桥两端协议名，供 Health() 快照携带（可选调用）。
@@ -65,6 +73,7 @@ func (s *Stream) Feed(event, data string) ([][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	codec.RestoreToolNamesInEvents(evs, s.toolNameReverse)
 	return s.encode(evs)
 }
 
@@ -73,7 +82,12 @@ func (s *Stream) Events(event, data string) ([]ir.Event, error) {
 	if s.finished {
 		return nil, ErrClosed
 	}
-	return s.dec.Feed(event, data)
+	evs, err := s.dec.Feed(event, data)
+	if err != nil {
+		return nil, err
+	}
+	codec.RestoreToolNamesInEvents(evs, s.toolNameReverse)
+	return evs, nil
 }
 
 func (s *Stream) encode(evs []ir.Event) ([][]byte, error) {
@@ -100,6 +114,7 @@ func (s *Stream) Finish() [][]byte {
 	}
 	s.finished = true
 	evs := s.dec.Finish()
+	codec.RestoreToolNamesInEvents(evs, s.toolNameReverse)
 	if s.enc == nil {
 		return nil
 	}

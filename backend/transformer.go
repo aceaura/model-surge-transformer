@@ -221,5 +221,24 @@ func (t *Transformer) NewBridge(in, out string, req *ir.Request) (*bridge.Stream
 	if !ok {
 		return nil, &UnknownProtocolError{Name: out, Direction: "outbound"}
 	}
-	return bridge.New(oc.NewStreamDecoder(), ic.NewStreamEncoder(req)), nil
+	s := bridge.New(oc.NewStreamDecoder(), ic.NewStreamEncoder(req))
+	// 出站协议若清洗了工具名（如 Anthropic 禁点号），响应侧经同一正反映射表
+	// 把上游回的清洗名还原为客户端原名，闭环 R9-12。
+	if req != nil {
+		_, reverse := codec.ToolNameRewrites(req, oc.Caps())
+		s.SetToolNameReverse(reverse)
+	}
+	return s, nil
+}
+
+// RestoreResponseToolNames 非流式响应还原：上游按 upstreamProtocol 编码请求时若清洗了
+// req 的工具名（与 EncodeRequestFrom 的 ShapeRequest 同源），把上游响应里的清洗名
+// 原地还原为客户端原名，返回还原的工具块数。
+func (t *Transformer) RestoreResponseToolNames(resp *ir.Response, req *ir.Request, upstreamProtocol string) int {
+	oc, ok := codec.Outbound(upstreamProtocol)
+	if !ok || req == nil || resp == nil {
+		return 0
+	}
+	_, reverse := codec.ToolNameRewrites(req, oc.Caps())
+	return codec.RestoreToolNamesInResponse(resp, reverse)
 }
