@@ -254,6 +254,16 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 	}
 	var frame wireResponse
 	if err := json.Unmarshal([]byte(data), &frame); err != nil {
+		if json.Valid([]byte(data)) {
+			// 不动 code（wireError.UnmarshalJSON 自处理数字与字符串 code），只归一 message/status。
+			if norm, ok := codec.NormalizeStreamErrorJSON([]byte(data), nil, []string{"message", "status"}, false); ok {
+				var f2 wireResponse
+				if json.Unmarshal(norm, &f2) == nil && f2.Error != nil && wireErrorPresent(f2.Error) {
+					d.done = true
+					return d.emitErrorOnce(codec.WithRetryAfter(convertError(0, f2.Error), nil)), nil
+				}
+			}
+		}
 		// 帧外层解不开：交 ClassifyBadFrame 按「有没有完整文档已解出来」分类——
 		// 纯垃圾帧包裹 ErrSkipFrame（Feed 计数跳过续流），残缺多文档行返回内容
 		// 损坏错误（fail-fast，除非 FeedWithSplit 能干净拆开）。

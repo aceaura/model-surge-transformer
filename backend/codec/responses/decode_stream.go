@@ -242,11 +242,22 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 	}
 	var ev wireStreamEvent
 	if err := json.Unmarshal([]byte(data), &ev); err != nil {
+		if json.Valid([]byte(data)) {
+			if norm, ok := codec.NormalizeStreamErrorJSON([]byte(data), []string{"message", "param"}, []string{"message", "param"}, false); ok {
+				var ev2 wireStreamEvent
+				if json.Unmarshal(norm, &ev2) == nil &&
+					(ev2.Type == evError || ev2.Type == evFailed || event == evError || event == evFailed) {
+					ev = ev2
+					goto decoded
+				}
+			}
+		}
 		// 帧外层解不开：交 ClassifyBadFrame 按「有没有完整文档已解出来」分类——
 		// 纯垃圾帧包裹 ErrSkipFrame（Feed 计数跳过续流），残缺多文档行返回内容
 		// 损坏错误（fail-fast，除非 FeedWithSplit 能干净拆开）。
 		return nil, codec.ClassifyBadFrame(err, data)
 	}
+decoded:
 	// event 行缺失时以 data 内的 type 为准。
 	kind := event
 	if kind == "" {

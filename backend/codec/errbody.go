@@ -1,6 +1,7 @@
 package codec
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -226,4 +227,69 @@ func unwrapJSONString(s string, depth int) string {
 		return ""
 	}
 	return messageFrom(inner, depth+1)
+}
+
+// NormalizeStreamErrorJSON 只处理「json.Valid 为真但 wire struct 因字符串字段类型不符而解不开」的
+// 错误信封：把指定字符串字段的非字符串标量转写成 JSON 字符串（保留原始字面量，如 429 -> "429"），
+// 可选地把字符串形态的 error 包装成 {type:"api_error",message:...}。不解析/改写业务内容字段。
+func NormalizeStreamErrorJSON(data []byte, topFields, errFields []string, wrapStringErr bool) ([]byte, bool) {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(data, &m) != nil {
+		return nil, false
+	}
+	coerce := func(mm map[string]json.RawMessage, keys []string) {
+		for _, k := range keys {
+			v, ok := mm[k]
+			if !ok {
+				continue
+			}
+			t := bytes.TrimSpace(v)
+			if len(t) == 0 || t[0] == '"' || bytes.Equal(t, []byte("null")) {
+				continue
+			}
+			if b, err := json.Marshal(string(t)); err == nil {
+				mm[k] = b
+			}
+		}
+	}
+	coerce(m, topFields)
+	if rawErr, ok := m["error"]; ok {
+		t := bytes.TrimSpace(rawErr)
+		if wrapStringErr && len(t) > 0 && t[0] == '"' {
+			var s string
+			if json.Unmarshal(rawErr, &s) == nil {
+				if b, err := json.Marshal(map[string]string{"type": "api_error", "message": s}); err == nil {
+					m["error"] = b
+				}
+			}
+		} else if len(t) > 0 && t[0] == '{' && len(errFields) > 0 {
+			var em map[string]json.RawMessage
+			if json.Unmarshal(rawErr, &em) == nil {
+				coerce(em, errFields)
+				if b, err := json.Marshal(em); err == nil {
+					m["error"] = b
+				}
+			}
+		}
+	}
+	// 兼容 Responses response.failed / response.completed 内嵌 response.error.message 为数字的情形。
+	if rawResp, ok := m["response"]; ok && len(errFields) > 0 {
+		var rm map[string]json.RawMessage
+		if json.Unmarshal(rawResp, &rm) == nil {
+			if inner, ok := rm["error"]; ok && len(bytes.TrimSpace(inner)) > 0 && bytes.TrimSpace(inner)[0] == '{' {
+				var im map[string]json.RawMessage
+				if json.Unmarshal(inner, &im) == nil {
+					coerce(im, errFields)
+					if b, err := json.Marshal(im); err == nil {
+						rm["error"] = b
+					}
+				}
+				if b, err := json.Marshal(rm); err == nil {
+					m["response"] = b
+				}
+			}
+		}
+	}
+	out, err := json.Marshal(m)
+	return out, err == nil
 }

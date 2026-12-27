@@ -125,6 +125,15 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 
 	var ev streamEvent
 	if err := json.Unmarshal([]byte(data), &ev); err != nil {
+		if (event == evError || ev.Type == evError) && json.Valid([]byte(data)) {
+			if norm, ok := codec.NormalizeStreamErrorJSON([]byte(data), nil, []string{"message", "type"}, true); ok {
+				var ev2 streamEvent
+				if json.Unmarshal(norm, &ev2) == nil && ev2.Error != nil {
+					// 与非流式 DecodeError 同源：字段类型错误不丢 type/message，走既有错误出口。
+					return d.emitErrorOnce(codec.WithRetryAfter(convertError(0, ev2.Error), nil)), nil
+				}
+			}
+		}
 		// 帧外层解不开：交 ClassifyBadFrame 按「有没有完整文档已解出来」分类——
 		// 纯垃圾帧包裹 ErrSkipFrame（Feed 计数跳过续流），残缺多文档行返回内容
 		// 损坏错误（fail-fast，除非 FeedWithSplit 能干净拆开）。
