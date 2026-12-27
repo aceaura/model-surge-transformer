@@ -1,7 +1,6 @@
 package codec
 
 import (
-	"strconv"
 	"strings"
 
 	"github.com/aceaura/model-surge-transformer/backend/ir"
@@ -27,25 +26,10 @@ func ThinkingLevelForEffort(effort string) string {
 	}
 }
 
-// isGeminiThinkingLevelModel 判定目标 Gemini 模型是否原生使用 thinkingLevel
-// （Gemini 3 及更高主版本：gemini-3-pro、gemini-3-flash、gemini-3.1-pro 等；
-// 兼容 OpenRouter 前缀 google/gemini-3-...）。Gemini 2.x 用 thinkingBudget。
+// isGeminiThinkingLevelModel 判定目标 Gemini 模型是否原生使用 thinkingLevel。
+// Gemini 2.x 用 thinkingBudget。
 func isGeminiThinkingLevelModel(model string) bool {
-	m := strings.ToLower(strings.TrimSpace(model))
-	m = strings.TrimPrefix(m, "google/")
-	if !strings.HasPrefix(m, "gemini-") {
-		return false
-	}
-	rest := m[len("gemini-"):]
-	i := 0
-	for i < len(rest) && rest[i] >= '0' && rest[i] <= '9' {
-		i++
-	}
-	if i == 0 {
-		return false
-	}
-	major, err := strconv.Atoi(rest[:i])
-	return err == nil && major >= 3
+	return IsGemini3PlusModel(model)
 }
 
 // GeminiNativeThinkingLevel 返回本次 Gemini 出站应原生写入 thinkingLevel 的档位，

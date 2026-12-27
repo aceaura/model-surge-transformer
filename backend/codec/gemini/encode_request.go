@@ -100,7 +100,12 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 	cfg.Seed = req.Seed
 	cfg.PresencePenalty = req.PresencePenalty
 	cfg.FrequencyPenalty = req.FrequencyPenalty
-	applyResponseFormat(cfg, req.ResponseFormat)
+	// R7-C1：Gemini 3.x 之前的模型会拒收「JSON responseMimeType/responseSchema +
+	// 函数声明」的组合。优先保住 function calling，不写 JSON 响应约束（有损说明由
+	// DescribeLossy 按同一 GeminiJSONToolsConflict 谓词给出）。
+	if !codec.GeminiJSONToolsConflict(req) {
+		applyResponseFormat(cfg, req.ResponseFormat)
+	}
 	w.GenerationConfig = cfg
 
 	return json.Marshal(w)

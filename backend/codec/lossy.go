@@ -1082,64 +1082,70 @@ func describeParamsLossy(req *ir.Request, name string, caps Capabilities, note, 
 		note("parallel_tool_calls", "no parallel tool call switch")
 	}
 	if rf := req.ResponseFormat; rf != nil {
-		// 两档语义分开：带 schema 与只要求合法 JSON，读者的补救动作不同
-		//（前者要把 schema 写进提示，后者只需一句话要求输出 JSON）。
-		// 这一条比别的更要紧：客户端会直接 JSON.parse 响应，拿到自由文本就是
-		// 硬失败而非降级。
-		if rf.Kind == ir.ResponseFormatSchema {
-			switch {
-			case caps.ResponseSchema:
-				// schema 约束原样送达（含 anthropic 的 output_config.format）。
-				// 例外：客户端选了 json_schema 却没带 schema 原文（OpenAI 两系会
-				// 解成 Kind=Schema、Schema 空）。没有结构可约束时，能退回纯 JSON
-				// 的目标（chat/responses 写 json_object、gemini 写 responseMimeType）
-				// 保住了「至少是 JSON」这一最低要求，不算丢失；但只收 schema 约束
-				// 形态、退回不了纯 JSON 的目标（anthropic：ResponseSchema 真而
-				// ResponseFormat 假）空 schema 时什么都写不出，连「要 JSON」都落空，
-				// 响应变自由文本——与纯 JSON 模式在它上面的处置（见下面 else 分支）
-				// 一致，必须报。
-				if rf.Schema == "" && !caps.ResponseFormat {
-					note("response_format", "the request asked for schema-constrained output but carried no schema, and the target accepts only schema-constrained structured output, so the response will be free-form text")
-				}
-			case caps.ResponseFormat:
-				// 支持 JSON 但不支持 schema：降级成「只要求是 JSON」，
-				// 客户端的最低要求仍满足。
-				note("response_format.schema", "structured output is supported but not schema constraints, downgraded to plain JSON")
-			default:
-				note("response_format", "no structured output parameter, the response may not be JSON")
-			}
+		if name == ProtocolGemini && GeminiJSONToolsConflict(req) {
+			// R7-C1：非 Gemini 3.x 模型拒收 JSON 响应约束与函数声明的组合，
+			// 编码器已保 function calling 而整项不发 responseMimeType/responseSchema。
+			note("response_format", "model "+req.Model+" cannot combine JSON response constraints with function tools (supported on Gemini 3+ only), JSON response constraint dropped to keep function calling; the response will be free-form text and may not be JSON")
 		} else {
-			switch {
-			case caps.ResponseFormat:
-				// 纯 JSON 模式原样送达。
-			case caps.ResponseSchema:
-				// anthropic 的 output_config.format 只接 json_schema 一种 type：
-				// 「只要求合法 JSON、不约束结构」这一档给不出。措辞说清是受限
-				// 而非全无槽位——读者补一个 schema 就能用上。
-				note("response_format", "upstream protocol accepts only schema-constrained structured output, the response will be free-form text")
-			default:
-				note("response_format", "no structured output parameter, the response may not be JSON")
+			// 两档语义分开：带 schema 与只要求合法 JSON，读者的补救动作不同
+			//（前者要把 schema 写进提示，后者只需一句话要求输出 JSON）。
+			// 这一条比别的更要紧：客户端会直接 JSON.parse 响应，拿到自由文本就是
+			// 硬失败而非降级。
+			if rf.Kind == ir.ResponseFormatSchema {
+				switch {
+				case caps.ResponseSchema:
+					// schema 约束原样送达（含 anthropic 的 output_config.format）。
+					// 例外：客户端选了 json_schema 却没带 schema 原文（OpenAI 两系会
+					// 解成 Kind=Schema、Schema 空）。没有结构可约束时，能退回纯 JSON
+					// 的目标（chat/responses 写 json_object、gemini 写 responseMimeType）
+					// 保住了「至少是 JSON」这一最低要求，不算丢失；但只收 schema 约束
+					// 形态、退回不了纯 JSON 的目标（anthropic：ResponseSchema 真而
+					// ResponseFormat 假）空 schema 时什么都写不出，连「要 JSON」都落空，
+					// 响应变自由文本——与纯 JSON 模式在它上面的处置（见下面 else 分支）
+					// 一致，必须报。
+					if rf.Schema == "" && !caps.ResponseFormat {
+						note("response_format", "the request asked for schema-constrained output but carried no schema, and the target accepts only schema-constrained structured output, so the response will be free-form text")
+					}
+				case caps.ResponseFormat:
+					// 支持 JSON 但不支持 schema：降级成「只要求是 JSON」，
+					// 客户端的最低要求仍满足。
+					note("response_format.schema", "structured output is supported but not schema constraints, downgraded to plain JSON")
+				default:
+					note("response_format", "no structured output parameter, the response may not be JSON")
+				}
+			} else {
+				switch {
+				case caps.ResponseFormat:
+					// 纯 JSON 模式原样送达。
+				case caps.ResponseSchema:
+					// anthropic 的 output_config.format 只接 json_schema 一种 type：
+					// 「只要求合法 JSON、不约束结构」这一档给不出。措辞说清是受限
+					// 而非全无槽位——读者补一个 schema 就能用上。
+					note("response_format", "upstream protocol accepts only schema-constrained structured output, the response will be free-form text")
+				default:
+					note("response_format", "no structured output parameter, the response may not be JSON")
+				}
 			}
-		}
-		// json_schema.description 只有 OpenAI 两系有槽位：anthropic 的
-		// output_config.format 与 gemini 的 responseSchema 都没有这一键，
-		// 跨族时 schema 的自然语言说明到不了模型面前。
-		if rf.Description != "" && name != ProtocolChatCompletions && name != ProtocolResponses {
-			note("response_format.description", "the target protocol's structured-output slot has no description key, the schema's natural-language hint will not reach the model")
-		}
-		// json_schema.strict 与 .name 同样只有 OpenAI 两系有槽位。
-		if name != ProtocolChatCompletions && name != ProtocolResponses {
-			// strict：anthropic 的 output_config.format 与 gemini 的 responseSchema
-			// 恒为严格语义、没有开关。客户端显式要 strict:false（放宽 schema、
-			// 容忍额外字段或可选字段）时，这个放宽到不了目标，输出反被过度约束
-			// ——与工具级 strict 一样报出。显式 true 与目标的恒严格同义，不算
-			// 丢失，不报（否则每个严格结构化请求都白搭一条说明）。
-			if rf.Strict != nil && !*rf.Strict {
-				note("response_format.strict", "the target protocol's structured output is always schema-strict with no leniency switch, the requested non-strict mode is dropped and the response will be constrained to the schema")
+			// json_schema.description 只有 OpenAI 两系有槽位：anthropic 的
+			// output_config.format 与 gemini 的 responseSchema 都没有这一键，
+			// 跨族时 schema 的自然语言说明到不了模型面前。
+			if rf.Description != "" && name != ProtocolChatCompletions && name != ProtocolResponses {
+				note("response_format.description", "the target protocol's structured-output slot has no description key, the schema's natural-language hint will not reach the model")
 			}
-			// name：结构化输出的标识键（OpenAI 用于缓存/路由），目标没有这一键。
-			if rf.Name != "" {
-				note("response_format.name", "the target protocol's structured-output slot has no name key, the schema's identifier will not reach the model")
+			// json_schema.strict 与 .name 同样只有 OpenAI 两系有槽位。
+			if name != ProtocolChatCompletions && name != ProtocolResponses {
+				// strict：anthropic 的 output_config.format 与 gemini 的 responseSchema
+				// 恒为严格语义、没有开关。客户端显式要 strict:false（放宽 schema、
+				// 容忍额外字段或可选字段）时，这个放宽到不了目标，输出反被过度约束
+				// ——与工具级 strict 一样报出。显式 true 与目标的恒严格同义，不算
+				// 丢失，不报（否则每个严格结构化请求都白搭一条说明）。
+				if rf.Strict != nil && !*rf.Strict {
+					note("response_format.strict", "the target protocol's structured output is always schema-strict with no leniency switch, the requested non-strict mode is dropped and the response will be constrained to the schema")
+				}
+				// name：结构化输出的标识键（OpenAI 用于缓存/路由），目标没有这一键。
+				if rf.Name != "" {
+					note("response_format.name", "the target protocol's structured-output slot has no name key, the schema's identifier will not reach the model")
+				}
 			}
 		}
 	}
