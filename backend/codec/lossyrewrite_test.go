@@ -37,7 +37,6 @@ func TestLossyRewriteAndForwardActionsMarkedLoss(t *testing.T) {
 	t.Run("composition roots are not stuffed with type object", func(t *testing.T) {
 		for _, schema := range []string{
 			`{"anyOf":[{"type":"string"},{"type":"number"}]}`,
-			`{"oneOf":[{"type":"object","properties":{"a":{"type":"string"}}}]}`,
 			`{"$ref":"#/$defs/Foo"}`,
 			`{"not":{"type":"null"}}`,
 			`{"const":"fixed"}`,
@@ -54,6 +53,24 @@ func TestLossyRewriteAndForwardActionsMarkedLoss(t *testing.T) {
 			}
 			if codec.HasLoss(codec.DiagnosticsFromNotes(notes, "anthropic", "anthropic", codec.StageEncodeRequest)) {
 				t.Fatalf("untouched composition root must not emit loss: %v", notes)
+			}
+		}
+
+		// 纯对象分支的 oneOf/anyOf 在 Anthropic input_schema / Chat parameters 上改走
+		// R7-A2 根展平：oneOf 被消除、替换成非矛盾的 type:"object" 对象并集，而非并存硬塞。
+		objOneOf := `{"oneOf":[{"type":"object","properties":{"a":{"type":"string"}}}]}`
+		for _, target := range []string{codec.ProtocolAnthropic, codec.ProtocolChatCompletions} {
+			req := &ir.Request{Model: "m", Messages: baseMsg, Tools: []ir.Tool{{Name: "f", Schema: objOneOf}}}
+			notes := codec.ShapeRequest(req, target, codec.Capabilities{})
+			var got map[string]any
+			if err := json.Unmarshal([]byte(req.Tools[0].Schema), &got); err != nil {
+				t.Fatalf("flattened schema invalid: %v", err)
+			}
+			if got["type"] != "object" || got["oneOf"] != nil {
+				t.Fatalf("object-only root oneOf should flatten to type:object without oneOf on %s, got %v", target, got)
+			}
+			if codec.HasLoss(codec.DiagnosticsFromNotes(notes, "anthropic", target, codec.StageEncodeRequest)) {
+				t.Fatalf("flatten rewrite is info, must not emit loss: %v", notes)
 			}
 		}
 	})

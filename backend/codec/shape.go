@@ -306,6 +306,15 @@ func shapeToolSchema(t *ir.Tool, caps Capabilities, c *noteCollector) {
 	if len(res.DroppedKeys) > 0 {
 		c.drop("tool schema", "schema keywords not in this protocol's dialect: "+strings.Join(res.DroppedKeys, ", "))
 	}
+	// Chat Completions 的 parameters 与 Anthropic 的 input_schema 拒收根级
+	// oneOf/anyOf/allOf（Responses 与 Gemini 无此限制，R7-A2）。展平为单一 object
+	// 根会放宽分支约束（并集 properties + 交集 required），报 info 级 rewrite。
+	if c.name == ProtocolChatCompletions || c.name == ProtocolAnthropic {
+		if flat, changed, ferr := schemadialect.FlattenRootComposition([]byte(t.Schema)); ferr == nil && changed {
+			t.Schema = string(flat)
+			c.rewrite("tool schema", "root oneOf/anyOf/allOf composition is not accepted on tool schemas, flattened into a single object schema with unioned properties and intersected required")
+		}
+	}
 	// OpenAI 两系 strict=true 工具要求 additionalProperties:false 且全属性进 required
 	// （R7-B1，对齐官方 openai SDK _ensure_strict_json_schema）。可选属性补宽成
 	// nullable 属无损等价改写，不报注记；仅当显式 additionalProperties:true/子 schema
