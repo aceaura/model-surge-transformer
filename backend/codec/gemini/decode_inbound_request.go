@@ -103,20 +103,28 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 				fr := p.FunctionResponse
 				id := fr.ID
 				q := pendingByName[fr.Name]
+				matched := false
 				if id != "" {
 					for i, pending := range q {
 						if pending == id {
 							pendingByName[fr.Name] = append(q[:i], q[i+1:]...)
+							matched = true
 							break
 						}
 					}
-				} else if len(q) > 0 {
-					id = q[0]
-					pendingByName[fr.Name] = q[1:]
-				} else {
-					// 孤儿结果找不到同名未应答调用：用函数名兜底留痕，
-					// 后续 Sanitize 会按孤儿规则降级为文本，不静默蒸发内容。
-					id = fr.Name
+				}
+				if !matched {
+					if len(q) > 0 {
+						// id 缺失，或携带了不在同名待配对队列中的外部/陈旧 id：
+						// 按官方 name + sequential order 规则回退配对到队首调用，
+						// 避免 Sanitize 把有效结果与调用双双抹掉。
+						id = q[0]
+						pendingByName[fr.Name] = q[1:]
+					} else if id == "" {
+						// 孤儿结果找不到同名未应答调用：用函数名兜底留痕，
+						// 后续 Sanitize 会按孤儿规则降级为文本，不静默蒸发内容。
+						id = fr.Name
+					}
 				}
 				text, isErr := functionResponseText(fr.Response)
 				blocks = append(blocks, ir.Block{
