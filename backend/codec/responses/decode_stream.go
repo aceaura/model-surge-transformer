@@ -583,12 +583,15 @@ func (d *streamDecoder) rememberSig(key, sig string) {
 }
 
 // complete 收尾：completed/incomplete 闭合残留块并发真实终止原因；
-// response.failed 只发一次 EvError，绝不补发正常 message_delta/message_stop。
+// response.failed 以及内嵌 failed/cancelled 状态或非空 error 的终态帧只发一次
+// EvError，绝不补发正常 message_delta/message_stop（与非流式判据一致）。
 func (d *streamDecoder) complete(ev wireStreamEvent) []ir.Event {
 	if d.done {
 		return nil
 	}
-	if ev.Type == evFailed {
+	innerFailed := ev.Response != nil &&
+		(ev.Response.Status == "failed" || ev.Response.Status == "cancelled" || wireErrorPresent(ev.Response.Error))
+	if ev.Type == evFailed || innerFailed {
 		d.done = true
 		d.sawBusinessStop = true
 		d.terminal.SawTerminalSignal = true
@@ -599,6 +602,15 @@ func (d *streamDecoder) complete(ev wireStreamEvent) []ir.Event {
 			d.usage = &u
 		}
 		d.terminal.Usage = d.usage
+		if ev.Type != evFailed {
+			// completed/incomplete 外壳包着失败状态或错误体：按非流式
+			// DecodeResponseLossy 同口径归类，不用帧外层空字段覆盖内嵌错误。
+			if wireErrorPresent(ev.Response.Error) {
+				return d.emitErrorOnce(codec.WithRetryAfter(convertError(0, ev.Response.Error), nil))
+			}
+			return d.emitErrorOnce(ir.NewError(ir.ErrUpstream, 0, "",
+				"upstream response "+ev.Response.Status))
+		}
 		return d.emitErrorOnce(streamError(ev, "upstream response failed"))
 	}
 	d.done = true
