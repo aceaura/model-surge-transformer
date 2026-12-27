@@ -287,6 +287,13 @@ func encodeMessage(m ir.Message) ([]wireItem, error) {
 			if !codec.ForeignSignature(b.Thinking, Name) {
 				item.EncryptedContent = b.Thinking.Signature
 			}
+			// 本编码器强制 Store:false（无服务端持久化可查）：若 reasoning 只带 rs_ 引用 ID
+			// 却没有 encrypted_content（跨族签名被剥或只有摘要），上游会按持久化条目查找
+			// 该 rs_ ID 并 404 "Item with id 'rs_...' not found"（uni-api missing_item 修复）。
+			// 去掉引用 ID 降级为无状态推理条目；有密文或本就有合法往返密文的 ID 原样保留。
+			if item.EncryptedContent == "" && strings.HasPrefix(item.ID, "rs_") {
+				item.ID = ""
+			}
 			reasoningItems = append(reasoningItems, item)
 		case ir.BlockServerToolUse, ir.BlockWebSearchToolResult:
 			// 服务端托管工具块没有本族请求槽位：整块跳过。落进 default
