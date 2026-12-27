@@ -1,6 +1,7 @@
 package chatcompletions
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -431,6 +432,14 @@ func decodePart(raw json.RawMessage) (ir.Block, error) {
 		if p.File.FileData != "" {
 			if t, data, ok := splitDataURI(p.File.FileData); ok {
 				media.MediaType, media.Data = t, data
+			} else if u := strings.TrimSpace(p.File.FileData); !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+				// OpenAPI 将 file_data 定义为 base64 encoded file data；客户端常省略 data: 头。
+				// 先按裸 base64 试解，成功则进 Data 槽（MediaType 留空交由 Name 后缀/魔数嗅探）。
+				if raw, ok := decodeBareBase64(u); ok {
+					media.Data = base64.StdEncoding.EncodeToString(raw)
+				} else {
+					media.URL = p.File.FileData
+				}
 			} else {
 				media.URL = p.File.FileData
 			}
@@ -484,6 +493,21 @@ func decodeImageURL(url string) *ir.Media {
 		return &ir.Media{URL: url}
 	}
 	return &ir.Media{MediaType: media, Data: data}
+}
+
+func decodeBareBase64(s string) ([]byte, bool) {
+	compact := strings.Map(func(r rune) rune {
+		if r == ' ' || r == '\t' || r == '\r' || r == '\n' {
+			return -1
+		}
+		return r
+	}, s)
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		if raw, err := enc.DecodeString(compact); err == nil && len(raw) > 0 {
+			return raw, true
+		}
+	}
+	return nil, false
 }
 
 func splitDataURI(url string) (media, data string, ok bool) {
