@@ -377,8 +377,8 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 	case evOutputTextDone:
 		// 完整终态在这一帧。此前整个事件落到 default 被丢掉，只发终态
 		// 不发增量的 done-only 上游整段正文一个字都到不了客户端。
-		return d.backfill(partKey(d.callOutputIndex(ev), ev.ContentIndex), ir.BlockText,
-			ev.Text, ir.EvTextDelta), nil
+		return append(d.start(ev), d.backfill(partKey(d.callOutputIndex(ev), ev.ContentIndex), ir.BlockText,
+			ev.Text, ir.EvTextDelta)...), nil
 
 	case evRefusalDone:
 		// 终态帧携带完整拒绝正文：done-only 上游全靠这一帧。块型与
@@ -386,8 +386,8 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		if ev.Refusal != "" {
 			d.refused = true
 		}
-		return d.backfill(partKey(d.callOutputIndex(ev), ev.ContentIndex), ir.BlockRefusal,
-			ev.Refusal, ir.EvTextDelta), nil
+		return append(d.start(ev), d.backfill(partKey(d.callOutputIndex(ev), ev.ContentIndex), ir.BlockRefusal,
+			ev.Refusal, ir.EvTextDelta)...), nil
 
 	case evContentPartDone:
 		// part 级终态同样可能带着完整正文：网关漏发 output_text.done 时
@@ -404,7 +404,7 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 				kind = ir.BlockRefusal
 			}
 			key := partKey(d.callOutputIndex(ev), ev.ContentIndex)
-			out := d.backfill(key, kind, partText(ev.Part), ir.EvTextDelta)
+			out := append(d.start(ev), d.backfill(key, kind, partText(ev.Part), ir.EvTextDelta)...)
 			return append(out, d.doneCitations(key, ev.Part)...), nil
 		}
 		return nil, nil
@@ -419,7 +419,7 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		if kind == evReasoningTextDone {
 			d.contentChannel[rkey] = struct{}{}
 		}
-		return d.backfill(rkey, ir.BlockThinking, ev.Text, ir.EvThinkingDelta), nil
+		return append(d.start(ev), d.backfill(rkey, ir.BlockThinking, ev.Text, ir.EvThinkingDelta)...), nil
 
 	case evReasoningSummaryPartDone:
 		// 有的网关只发这一帧推理终态。
@@ -429,8 +429,8 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		if ev.SummaryIndex > 0 {
 			d.mergedSummary++
 		}
-		return d.backfill(reasoningKey(d.callOutputIndex(ev)), ir.BlockThinking,
-			ev.Part.Text, ir.EvThinkingDelta), nil
+		return append(d.start(ev), d.backfill(reasoningKey(d.callOutputIndex(ev)), ir.BlockThinking,
+			ev.Part.Text, ir.EvThinkingDelta)...), nil
 
 	case evCompleted, evIncomplete, evFailed:
 		return d.complete(ev), nil
@@ -528,7 +528,7 @@ func (d *streamDecoder) itemDone(ev wireStreamEvent) []ir.Event {
 	d.itemDoneSeen[oi] = true
 	prefix := fmt.Sprintf("%d:", oi)
 	reasoning := reasoningKey(oi)
-	var out []ir.Event
+	out := d.start(ev)
 	if ev.Item != nil {
 		// 条目级 status 未完成标记（in_progress/incomplete）没有 IR 槽位，且同族
 		// 编码器把每个条目一律改写成 completed：探测计数、经 Notes() 报出。对所有
