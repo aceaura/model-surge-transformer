@@ -74,10 +74,21 @@ func encodeRequestWithOrphans(req *ir.Request) ([]byte, []string, error) {
 	}
 	switch {
 	case req.Thinking.Off():
-		// thinkingBudget 显式为 0 是本协议的关闭表达；同时不要 includeThoughts，
+		// thinkingBudget 显式为 0 是默认的关闭表达；同时不要 includeThoughts，
 		// 关了推理还要求返回思考内容是自相矛盾的请求。
-		zero := 0
-		cfg.ThinkingConfig = &wireThinkinCfg{ThinkingBudget: &zero}
+		// 两条模型线例外（Bifrost setThinkingBudgetZeroIfSupported，有损注记由
+		// codec.shapeGeminiThinkingOffModelGate 按同一谓词给出）：
+		// Gemini 3+ 无关闭开关且零预算破坏工具选择，改发最低 thinkingLevel；
+		// Gemini 2.5 Pro 拒零预算（400），省略 thinkingConfig 走模型默认预算。
+		switch {
+		case codec.GeminiThinkingOffNeedsLowestLevel(req.Model):
+			cfg.ThinkingConfig = &wireThinkinCfg{ThinkingLevel: codec.GeminiLowestThinkingLevel(req.Model)}
+		case codec.GeminiThinkingOffOmitsConfig(req.Model):
+			// 省略 thinkingConfig
+		default:
+			zero := 0
+			cfg.ThinkingConfig = &wireThinkinCfg{ThinkingBudget: &zero}
+		}
 	case req.Thinking.On():
 		tc := &wireThinkinCfg{IncludeThoughts: true}
 		// Gemini 3+ 原生用 thinkingLevel 离散档位（R4 规则 13 / OpenRouter）：

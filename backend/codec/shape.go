@@ -47,6 +47,9 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 	if name == ProtocolChatCompletions {
 		shapeChatMaxCompletionKey(req, c)
 	}
+	if name == ProtocolGemini {
+		shapeGeminiThinkingOffModelGate(req, c)
+	}
 	shapeParams(req, caps, c)
 	shapeSystem(req, caps, c)
 	budgetCache(req, caps, c)
