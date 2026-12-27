@@ -162,7 +162,7 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 	}
 	// 有些实现把错误塞进流内的 chunk 而非独立的 HTTP 状态码。
 	var env wireErrorEnvelope
-	if json.Unmarshal([]byte(data), &env) == nil && env.Error.Message != "" {
+	if json.Unmarshal([]byte(data), &env) == nil && chatWireErrorPresent(&env.Error) {
 		d.done = true
 		return d.emitErrorOnce(convertError(0, &env.Error)), nil
 	}
@@ -660,7 +660,7 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	// 一份零内容的伪造成功，调用方据此记账并报告正常结束。判据与归类
 	// 都和流式错误帧同源（feedOne / DecodeError），口径不另起一份。
 	var env wireErrorEnvelope
-	if json.Unmarshal(body, &env) == nil && env.Error.Message != "" {
+	if json.Unmarshal(body, &env) == nil && chatWireErrorPresent(&env.Error) {
 		return nil, nil, convertError(0, &env.Error)
 	}
 	out := &ir.Response{ID: w.ID, Model: w.Model, Content: []ir.Block{},
@@ -762,7 +762,7 @@ func DecodeError(status int, header http.Header, body []byte) *ir.Error {
 	// 解码器记下类型错误后仍会解完其余键——message 写成数字（部分代理的
 	// 形态）时，解得好的 code/type 不能跟着一起丢，归因靠的是它们。
 	_ = json.Unmarshal(body, &env)
-	if env.Error.Message != "" {
+	if chatWireErrorPresent(&env.Error) {
 		return codec.WithRetryAfter(codec.WithParam(convertError(status, &env.Error), body), header)
 	}
 	code := env.Error.Type
@@ -778,18 +778,33 @@ func DecodeError(status int, header http.Header, body []byte) *ir.Error {
 	return codec.WithRetryAfter(codec.WithParam(codec.FallbackError(status, body), body), header)
 }
 
+func chatWireErrorPresent(e *wireError) bool {
+	return e != nil && (e.Message != "" || e.Type != "" || errorCode(e.Code) != "")
+}
+
 func convertError(status int, e *wireError) *ir.Error {
 	if e == nil {
 		return ir.NewError(codec.KindForStatus(status, ""), status, "", "upstream error without detail")
 	}
-	code := e.Type
-	if code == "" {
-		code = errorCode(e.Code)
+	// err.Code 存原 code（缺 code 时才落 type）；分类 code 优先于 type 双查，
+	// 避免 invalid_request_error 的 type 盖掉 context_length_exceeded 或数字 429。
+	rawCode := strings.TrimSpace(errorCode(e.Code))
+	outCode := rawCode
+	if outCode == "" {
+		outCode = e.Type
 	}
 	// 消息位上可能是被字符串化的下游错误体，取出里面的真消息再归类：
 	// 上下文超限的判定要看消息文本，读到一串转义引号就判不出来了。
 	msg := codec.RefineMessage(e.Message)
-	out := ir.NewError(codec.KindFor(status, code, msg), status, code, msg)
+	kind, effStatus := codec.KindForCodeAndType(status, rawCode, e.Type, msg)
+	if msg == "" {
+		if outCode != "" {
+			msg = "upstream error: " + outCode
+		} else {
+			msg = codec.StatusMessage(effStatus, nil)
+		}
+	}
+	out := ir.NewError(kind, effStatus, outCode, msg)
 	out.Param = e.Param
 	return out
 }

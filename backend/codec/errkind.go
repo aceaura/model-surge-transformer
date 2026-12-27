@@ -3,10 +3,11 @@ package codec
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
-	"github.com/aceaura/model-surge-transformer/backend/ir"
 	"github.com/aceaura/model-surge-transformer/backend/internal/textsafe"
+	"github.com/aceaura/model-surge-transformer/backend/ir"
 )
 
 // KindForStatus 按 HTTP 状态码归类错误，并对 400 额外看消息内容：
@@ -136,6 +137,47 @@ var codeKinds = map[string]ir.ErrorKind{
 func KindForCode(code string) (ir.ErrorKind, bool) {
 	kind, ok := codeKinds[strings.ToLower(strings.TrimSpace(code))]
 	return kind, ok
+}
+
+// KindForCodeAndType 按 OpenAI 系「code 表具体条件、type 表责任类别」的语义归类错误：
+// code 优先于 type 查 KindForCode（避免 invalid_request_error 的 type 把
+// context_length_exceeded 的 code 吞成普通参数错误）；数字 code（如 OpenRouter
+// code:429 或字符串 "429"）在 HTTP status 为 0/200（流内帧或无状态网关）时作为
+// HTTP 状态码分类并回填到 effStatus。code 未命中且存在真实非 200 HTTP status 时以
+// HTTP status 为准，最后才回落 type 与消息文本。返回 (kind, 有效 status)。
+func KindForCodeAndType(status int, code, typ, message string) (ir.ErrorKind, int) {
+	code = strings.TrimSpace(code)
+	typ = strings.TrimSpace(typ)
+	effStatus := status
+	numericCode := 0
+	if n, err := strconv.Atoi(code); err == nil && n >= 400 && n <= 599 {
+		numericCode = n
+		if status == 0 || status == http.StatusOK {
+			effStatus = n
+		}
+	}
+	if kind, ok := KindForCode(code); ok {
+		if kind == ir.ErrInvalidRequest && IsContextOverflow(message) {
+			return ir.ErrContextExceeded, effStatus
+		}
+		return kind, effStatus
+	}
+	if numericCode != 0 && (status == 0 || status == http.StatusOK) {
+		return KindForStatus(numericCode, message), effStatus
+	}
+	if status != 0 && status != http.StatusOK {
+		return KindForStatus(status, message), effStatus
+	}
+	if kind, ok := KindForCode(typ); ok {
+		if kind == ir.ErrInvalidRequest && IsContextOverflow(message) {
+			return ir.ErrContextExceeded, effStatus
+		}
+		return kind, effStatus
+	}
+	if IsContextOverflow(message) {
+		return ir.ErrContextExceeded, effStatus
+	}
+	return ir.ErrUpstream, effStatus
 }
 
 // KindFor 归类一个上游错误：有 HTTP 状态码就以它为准，没有（流内错误帧）

@@ -1186,23 +1186,24 @@ func decodeErrorBody(status int, body []byte) *ir.Error {
 	// code/type 不能跟着一起丢，归因靠的是它们。
 	var env wireErrorEnvelope
 	_ = json.Unmarshal(body, &env)
-	if env.Error.Message != "" {
+	// 守卫看 message/type/code 任一非空：只给 code 不给 message 的错误体同样是错误，
+	// 漏检会把失败当成空成功返回给客户端。
+	if wireErrorPresent(&env.Error) {
 		return codec.WithParam(convertError(status, &env.Error), body)
 	}
 	// 有些错误是裸的 response 对象，错误挂在 error 字段上。
 	var resp wireResponse
 	_ = json.Unmarshal(body, &resp)
-	if resp.Error != nil && resp.Error.Message != "" {
+	if wireErrorPresent(resp.Error) {
 		return codec.WithParam(convertError(status, resp.Error), body)
 	}
-	// 两种规范形状都没解出消息：可能是 message 位上的类型不匹配，
-	// 其余键已经解完——code 救回来，消息回落原文。
-	code := env.Error.Code
+	// 两种规范形状都没解出 message/type/code：救 code，消息回落原文。
+	code := string(env.Error.Code)
 	if code == "" {
 		code = env.Error.Type
 	}
 	if code == "" && resp.Error != nil {
-		code = resp.Error.Code
+		code = string(resp.Error.Code)
 		if code == "" {
 			code = resp.Error.Type
 		}
@@ -1218,32 +1219,61 @@ func convertError(status int, e *wireError) *ir.Error {
 	if e == nil {
 		return ir.NewError(codec.KindForStatus(status, ""), status, "", "upstream error without detail")
 	}
-	code := e.Code
-	if code == "" {
-		code = e.Type
+	// err.Code 存原 code（缺 code 时才落 type）；分类则 code 与 type 双查、code 优先。
+	rawCode := strings.TrimSpace(string(e.Code))
+	outCode := rawCode
+	if outCode == "" {
+		outCode = e.Type
 	}
 	// 消息位上可能是被字符串化的下游错误体，取出里面的真消息再归类：
 	// 上下文超限的判定要看消息文本，读到一串转义引号就判不出来了。
 	msg := codec.RefineMessage(e.Message)
-	out := ir.NewError(codec.KindFor(status, code, msg), status, code, msg)
+	kind, effStatus := codec.KindForCodeAndType(status, rawCode, e.Type, msg)
+	if msg == "" {
+		if outCode != "" {
+			msg = "upstream error: " + outCode
+		} else {
+			msg = codec.StatusMessage(effStatus, nil)
+		}
+	}
+	out := ir.NewError(kind, effStatus, outCode, msg)
 	out.Param = e.Param
 	return out
 }
 
-// streamError 提取错误帧的错误体，三层回落：官方裸 error 帧的顶层
-// error 对象 → failed 帧的 response.error → 部分网关平铺到帧顶层的
-// code/message/param 三键。三层都空时用 fallbackMsg 兜底，
-// 不让客户端拿到一个无消息的错误。
-func streamError(ev wireStreamEvent, fallbackMsg string) *ir.Error {
-	var b wireError
-	switch {
-	case ev.Error != nil:
-		b = *ev.Error
-	case ev.Response != nil && ev.Response.Error != nil:
-		b = *ev.Response.Error
-	default:
-		b = wireError{Code: ev.Code, Message: ev.Message, Param: ev.Param}
+func wireErrorPresent(e *wireError) bool {
+	return e != nil && (e.Message != "" || e.Type != "" || string(e.Code) != "")
+}
+
+// mergeWireError 把 src 中的非空字段覆盖到 dst 上（逐字段合并而非整层二选一）。
+func mergeWireError(dst *wireError, src *wireError) {
+	if src == nil {
+		return
 	}
+	if src.Type != "" {
+		dst.Type = src.Type
+	}
+	if string(src.Code) != "" {
+		dst.Code = src.Code
+	}
+	if src.Message != "" {
+		dst.Message = src.Message
+	}
+	if src.Param != "" {
+		dst.Param = src.Param
+	}
+}
+
+// streamError 提取错误帧的错误体：三层逐字段非空合并（底层为帧顶层平铺的
+// code/message/param，中层 response.error 覆盖，顶层 error 对象最高优先级覆盖），
+// 避免只取一层丢掉其余层已给出的 type/code/message。三层都无消息时用 fallbackMsg
+// 兜底，不让客户端拿到一个无消息的错误。
+func streamError(ev wireStreamEvent, fallbackMsg string) *ir.Error {
+	b := wireError{Code: ev.Code, Message: ev.Message, Param: ev.Param}
+	if ev.Response != nil {
+		mergeWireError(&b, ev.Response.Error)
+	}
+	mergeWireError(&b, ev.Error)
 	if b.Message == "" {
 		b.Message = fallbackMsg
 	}

@@ -916,7 +916,7 @@ func (e *streamEncoder) failedFrames(err *ir.Error) [][]byte {
 	// response.failed 内嵌的是 ResponseError 模型：code 是 21 值封闭 Literal，
 	// 绝不能填 IR Kind（如 "upstream"）；param 有槽位则保留。
 	resp.Error = &env.Error
-	resp.Error.Code = responsesFailedErrorCode(err)
+	resp.Error.Code = flexCode(responsesFailedErrorCode(err))
 	resp.Error.Type = ""
 	u := renderUsage(e.usage)
 	resp.Usage = &u
@@ -1269,7 +1269,7 @@ func RenderStreamError(err *ir.Error) [][]byte {
 		Message        string `json:"message"`
 		Param          string `json:"param,omitempty"`
 	}{
-		Type: evError, SequenceNumber: 0, Code: env.Error.Code,
+		Type: evError, SequenceNumber: 0, Code: string(env.Error.Code),
 		Message: env.Error.Message, Param: env.Error.Param,
 	})
 	if marshalErr != nil {
@@ -1288,7 +1288,7 @@ func errorEnvelope(err *ir.Error) (int, wireErrorEnvelope) {
 	}
 	return status, wireErrorEnvelope{Error: wireError{
 		Type:    errorTypeForKind(err.Kind),
-		Code:    openErrorCode(err),
+		Code:    flexCode(openErrorCode(err)),
 		Message: err.Message,
 		Param:   err.Param,
 	}}

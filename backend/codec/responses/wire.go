@@ -1,6 +1,9 @@
 package responses
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+)
 
 // wireRequest 是 /responses 的请求体。
 //
@@ -498,11 +501,38 @@ type wireOutputDetails struct {
 	ReasoningTokens int64 `json:"reasoning_tokens,omitempty"`
 }
 
+// flexCode 接受字符串或数字形式的错误 code（OpenRouter 等网关回数字 code:429）。
+// 解不开的类型也尽力取原文，绝不因 code 类型不符让整帧 json.Unmarshal 失败被跳帧吞错；
+// 出站编码时统一写回 JSON 字符串，符合官方 ResponseError code 的字符串契约。
+type flexCode string
+
+func (c *flexCode) UnmarshalJSON(data []byte) error {
+	b := bytes.TrimSpace(data)
+	if len(b) == 0 || bytes.Equal(b, []byte("null")) {
+		*c = ""
+		return nil
+	}
+	if b[0] == '"' {
+		var s string
+		if err := json.Unmarshal(b, &s); err != nil {
+			return err
+		}
+		*c = flexCode(s)
+		return nil
+	}
+	*c = flexCode(string(b))
+	return nil
+}
+
+func (c flexCode) MarshalJSON() ([]byte, error) {
+	return json.Marshal(string(c))
+}
+
 type wireError struct {
-	Type    string `json:"type,omitempty"`
-	Code    string `json:"code,omitempty"`
-	Message string `json:"message"`
-	Param   string `json:"param,omitempty"`
+	Type    string   `json:"type,omitempty"`
+	Code    flexCode `json:"code,omitempty"`
+	Message string   `json:"message"`
+	Param   string   `json:"param,omitempty"`
 }
 
 type wireErrorEnvelope struct {
@@ -557,9 +587,9 @@ type wireStreamEvent struct {
 	// 走那条路径，平铺三键再作第三层（cc-switch / sub2api 同做多层回落）。
 	Error *wireError `json:"error,omitempty"`
 	// Code / Message 出现在部分网关平铺到帧顶层的错误帧上。
-	Code    string `json:"code,omitempty"`
-	Message string `json:"message,omitempty"`
-	Param   string `json:"param,omitempty"`
+	Code    flexCode `json:"code,omitempty"`
+	Message string   `json:"message,omitempty"`
+	Param   string   `json:"param,omitempty"`
 }
 
 // 条目类型名。
