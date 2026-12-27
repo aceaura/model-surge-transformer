@@ -918,6 +918,35 @@ func shapeParams(req *ir.Request, caps Capabilities, c *noteCollector) {
 		}
 	}
 
+	// presence_penalty / frequency_penalty 的官方合法闭区间在 OpenAI 与 Gemini
+	// 上同为 [-2.0, 2.0]（OpenAI completion_create_params.py「Number between
+	// -2.0 and 2.0」，google-genai types.py「Valid values can range from [-2.0,
+	// 2.0]」）。超界值原样写出只会换上游 400。只在目标真正承载 penalty
+	// （caps.Penalties）时夹紧并注记：不承载的目标由既有 dropped 注记剥离；
+	// Gemini 3.6+/4.x 的 penalty 门控（shapeGeminiPenaltyParamGate）已排在
+	// shapeParams 之前，剥掉的值不会在这里再白报一条夹紧说明。
+	if caps.Penalties {
+		for _, p := range []struct {
+			field string
+			ptr   **float64
+		}{{"presence_penalty", &req.PresencePenalty}, {"frequency_penalty", &req.FrequencyPenalty}} {
+			if *p.ptr == nil {
+				continue
+			}
+			v := **p.ptr
+			switch {
+			case v > 2.0:
+				clamped := 2.0
+				*p.ptr = &clamped
+				c.rewrite(p.field, fmt.Sprintf("%g exceeds this protocol's maximum 2.0, clamped", v))
+			case v < -2.0:
+				clamped := -2.0
+				*p.ptr = &clamped
+				c.rewrite(p.field, fmt.Sprintf("%g is below this protocol's minimum -2.0, clamped", v))
+			}
+		}
+	}
+
 	if caps.MaxStopSequences > 0 && len(req.StopSequences) > caps.MaxStopSequences {
 		c.drop("stop_sequences", fmt.Sprintf("at most %d stop sequences", caps.MaxStopSequences))
 		req.StopSequences = req.StopSequences[:caps.MaxStopSequences]
