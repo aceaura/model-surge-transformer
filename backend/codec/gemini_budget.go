@@ -63,7 +63,7 @@ func shapeGeminiThinkingBudgetGate(req *ir.Request, c *noteCollector) {
 }
 
 // gemini25BudgetRange 给出 Gemini 2.5 各子型号 thinkingBudget 的合法区间
-//（对齐 new-api geminiCapabilitiesFor 与官方模型文档）。只圈 gemini-2.5- 前缀，
+// （对齐 new-api geminiCapabilitiesFor 与官方模型文档）。只圈 gemini-2.5- 前缀，
 // 未识别的模型 ok=false，由调用方原样放行。
 func gemini25BudgetRange(model string) (lo, hi int, ok bool) {
 	m := strings.ToLower(strings.TrimSpace(model))
@@ -118,4 +118,19 @@ func shapeGemini25ThinkingBudgetClamp(req *ir.Request, c *noteCollector) {
 	c.replaceLoss("thinking budget", fmt.Sprintf(
 		"thinking budget %d is outside supported range [%d,%d] for model %s; clamped to %d",
 		t.BudgetTokens, lo, hi, req.Model, clamped))
+}
+
+// MapGeminiServiceTierRequest 把 IR 请求档位映射到 Gemini 请求级 serviceTier
+// 枚举（google-genai ServiceTier：flex/standard/priority/unspecified）。
+// auto 是路由兜底偏好、不在 Gemini 请求枚举内（省略即上游默认），返回 ok=false
+// 由调用方按无等价档报出；default/standard_only 同属标准容量，归一为 standard。
+func MapGeminiServiceTierRequest(tier string) (string, bool) {
+	switch tier {
+	case "flex", "priority":
+		return tier, true
+	case "standard", "default", "standard_only":
+		return "standard", true
+	default:
+		return "", false
+	}
 }

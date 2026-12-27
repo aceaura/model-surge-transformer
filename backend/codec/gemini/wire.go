@@ -20,6 +20,10 @@ type wireRequest struct {
 	Tools             []wireTools      `json:"tools,omitempty"`
 	ToolConfig        *wireToolConfig  `json:"toolConfig,omitempty"`
 	GenerationConfig  *wireGenerateCfg `json:"generationConfig,omitempty"`
+	// ServiceTier 是 Gemini 请求级 serviceTier（flex/standard/priority）：
+	// google-genai GenerateContentConfig.service_tier 序列化在 body 顶层，
+	// 不在 generationConfig 下。
+	ServiceTier string `json:"serviceTier,omitempty"`
 	// 没有 safetySettings 槽位：IR 无安全阈值维度，入站三协议也没有
 	// 对应参数，留着就是一个永远为空的死键。风控偏好属于调度层与
 	// 上游账号配置，不经本服务转发。

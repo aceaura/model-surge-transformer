@@ -1081,7 +1081,10 @@ func describeParamsLossy(req *ir.Request, name string, caps Capabilities, note, 
 	}
 	if req.ServiceTier != "" {
 		if !caps.ServiceTier {
-			note("service_tier", "no service tier parameter, scheduling falls back to the upstream default")
+			_, geminiTierOK := MapGeminiServiceTierRequest(req.ServiceTier)
+			if name != ProtocolGemini || !geminiTierOK {
+				note("service_tier", "no service tier parameter, scheduling falls back to the upstream default")
+			}
 		} else if _, ok := MapServiceTier(req.ServiceTier, name); !ok {
 			// 有槽位不代表装得下：三家值集不同，provably 无等价的档位
 			//（如 anthropic 收不了 priority、chat 收不了 ultrafast）照实

@@ -31,6 +31,8 @@ type inboundGenerateReq struct {
 	SystemInstructionSnake *wireContent     `json:"system_instruction,omitempty"`
 	GenerationConfigSnake  *wireGenerateCfg `json:"generation_config,omitempty"`
 	CachedContentSnake     string           `json:"cached_content,omitempty"`
+	ServiceTier            string           `json:"serviceTier,omitempty"`
+	ServiceTierSnake       string           `json:"service_tier,omitempty"`
 }
 
 // DecodeRequest 把 Gemini generateContent 请求体解成 IR。
@@ -54,10 +56,14 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	if w.CachedContent == "" && w.CachedContentSnake != "" {
 		w.CachedContent = w.CachedContentSnake
 	}
+	if w.ServiceTier == "" && w.ServiceTierSnake != "" {
+		w.ServiceTier = w.ServiceTierSnake
+	}
 
 	out := &ir.Request{
-		Model:  w.Model,
-		Stream: w.Stream,
+		Model:       w.Model,
+		Stream:      w.Stream,
+		ServiceTier: normalizeServiceTier(w.ServiceTier),
 	}
 
 	if w.SystemInstruction != nil {
