@@ -35,11 +35,22 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 	}
 
 	if len(req.System) > 0 {
-		raw, err := encodeBlocks(req.System)
-		if err != nil {
-			return nil, fmt.Errorf("anthropic: system: %w", err)
+		// 上游拒收纯空白 system 文本块；直连 EncodeRequest 不经 ShapeRequest
+		// 时同样滤掉，滤空则省略 system（与空 system 同口径）。
+		sysBlocks := make([]ir.Block, 0, len(req.System))
+		for _, b := range req.System {
+			if b.Type == ir.BlockText && strings.TrimSpace(b.Text) == "" {
+				continue
+			}
+			sysBlocks = append(sysBlocks, b)
 		}
-		w.System = raw
+		if len(sysBlocks) > 0 {
+			raw, err := encodeBlocks(sysBlocks)
+			if err != nil {
+				return nil, fmt.Errorf("anthropic: system: %w", err)
+			}
+			w.System = raw
+		}
 	}
 
 	// 本协议要求首条消息是 user，否则整个请求被拒。历史被裁剪成以

@@ -700,11 +700,12 @@ func shapeParams(req *ir.Request, caps Capabilities, c *noteCollector) {
 // 那些协议的编码器只会取文本块，非文本块会被静默吃掉——客户端放在
 // system 里的截图就这样消失了。
 func shapeSystem(req *ir.Request, caps Capabilities, c *noteCollector) {
-	// 空文本块先清掉，与协议无关：写出 system:[{"type":"text"}] 或空字符串
-	// 会被部分上游拒收，而空块本身不承载任何信息，清掉不算有损。
+	// 空或纯空白文本块先清掉，与协议无关：写出 system:[{"type":"text"}]、
+	// 空字符串或纯空白块会被上游拒收（Anthropic 对纯空白 system 也回 400），
+	// 而这类块本身不承载有效信息，清掉不算有损。
 	kept := req.System[:0]
 	for _, b := range req.System {
-		if b.Type == ir.BlockText && b.Text == "" {
+		if b.Type == ir.BlockText && strings.TrimSpace(b.Text) == "" {
 			continue
 		}
 		kept = append(kept, b)
