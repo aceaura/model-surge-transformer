@@ -73,7 +73,9 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 		budget := req.Thinking.BudgetTokens
 		// 只有 effort 没有预算时（来自 responses/chat_completions 客户端）折成预算：
 		// 本协议用 token 数表达思考强度，没有档位概念。
-		if budget <= 0 {
+		// budget == 0 而非 <= 0：负数（如 -1）是 Gemini 原生的「模型自动决定
+		// 思考量」预算，必须原样保留，不能被 effort 折算覆盖掉。
+		if budget == 0 {
 			budget = budgetForEffort(req.Thinking.Effort, req.MaxTokens)
 		}
 		tc.ThinkingBudget = &budget
@@ -98,19 +100,25 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 }
 
 // budgetForEffort 把 effort 档位折成 token 预算。
-// 无 max_tokens 参照时用固定档位，因为本协议的预算不要求小于输出上限。
+// 无 max_tokens 参照时用固定档位；有 max_tokens 时不超过其一半——
+// Gemini 的思考 token 与正文共享 maxOutputTokens 额度，若把全部额度
+// 划给思考（旧实现 high/max 直接返回 maxTokens），模型一旦用满预算，
+// 正文就会拿到 0 token 的空回答。
 func budgetForEffort(effort string, maxTokens int) int {
+	budget := 8192
 	switch effort {
 	case "low", "minimal":
-		return 2048
+		budget = 2048
 	case "high", "max":
-		if maxTokens > 0 {
-			return maxTokens
-		}
-		return 24576
-	default:
-		return 8192
+		budget = 24576
 	}
+	if maxTokens > 0 && budget > maxTokens/2 {
+		budget = maxTokens / 2
+	}
+	if budget < 1 {
+		budget = 1
+	}
+	return budget
 }
 
 // outboundToolID 决定写进请求体的调用 id：本服务合成的一律省略。

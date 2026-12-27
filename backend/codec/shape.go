@@ -417,6 +417,20 @@ func shapeParams(req *ir.Request, caps Capabilities, c *noteCollector) {
 			was, effMax, req.Thinking.BudgetTokens))
 	}
 
+	// F-03：客户端显式给了 (0, MinThinkingBudget) 区间的小预算（如 500）。
+	// 此前只查上限与 max_tokens-1 下限，漏掉 budget_tokens 自身低于协议
+	// 下限的情况，原样写出必吃上游 400。先抬到下限；若抬后不满足
+	// budget < max_tokens（或抬前已无空间），由紧随其后的下限冲突分支
+	// 关掉 thinking。负预算（如 Gemini -1 自动档）不在此列。
+	if thinkingOn && caps.MinThinkingBudget > 0 &&
+		req.Thinking.BudgetTokens > 0 && req.Thinking.BudgetTokens < caps.MinThinkingBudget {
+		was := req.Thinking.BudgetTokens
+		req.Thinking.BudgetTokens = caps.MinThinkingBudget
+		c.rewrite("thinking.budget_tokens", fmt.Sprintf(
+			"%d is below this protocol's minimum reasoning budget %d, raised to minimum",
+			was, caps.MinThinkingBudget))
+	}
+
 	if thinkingOn && caps.MinThinkingBudget > 0 && hasMax &&
 		effMax-1 < caps.MinThinkingBudget {
 		// 预算必须同时低于 max_tokens 且不低于协议下限，两个约束在
