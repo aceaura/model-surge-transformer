@@ -48,6 +48,9 @@ func TestStreamDecodeFunctionArgumentsDoneWithoutDeltas(t *testing.T) {
 // 增量只来了一半：done 只补缺失后缀。
 func TestStreamDecodeFunctionArgumentsDoneCompletesDeltaPrefix(t *testing.T) {
 	d := newStreamDecoder()
+	if _, err := d.Feed("", `{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","call_id":"call_abcd0","name":"lookup"}}`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := d.Feed("", `{"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"id\":"}`); err != nil {
 		t.Fatal(err)
 	}
@@ -72,6 +75,9 @@ func TestStreamDecodeFunctionArgumentsDoneCompletesDeltaPrefix(t *testing.T) {
 func TestStreamDecodeFunctionArgumentsDoneRejectsNonSuffix(t *testing.T) {
 	for _, full := range []string{`{"id":`, `{"name":1}`} {
 		d := newStreamDecoder()
+		if _, err := d.Feed("", `{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","call_id":"call_abcd0","name":"lookup"}}`); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := d.Feed("", `{"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"id\":1}"}`); err != nil {
 			t.Fatal(err)
 		}

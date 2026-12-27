@@ -216,7 +216,8 @@ func TestCustomToolStreamDecodeDeltaOnly(t *testing.T) {
 	d := newStreamDecoder()
 	evs := feedCustomFrames(t, d,
 		wireStreamEvent{Type: evCreated, Response: &wireResponse{ID: "r1", Status: "in_progress"}},
-		wireStreamEvent{Type: evCustomToolInputDelta, OutputIndex: 0, Delta: "free text"},
+		wireStreamEvent{Type: evCustomToolInputDelta, OutputIndex: 0, Delta: "free "},
+		wireStreamEvent{Type: evOutputItemAdded, OutputIndex: 0, Item: &wireRespItem{Type: itemCustomToolCall, ID: "ctc_1", CallID: "call_ctc_1", Name: "shell"}},
 		wireStreamEvent{Type: evCustomToolInputDone, OutputIndex: 0, Input: "free text"},
 		wireStreamEvent{Type: evCompleted, Response: &wireResponse{ID: "r1", Status: "completed"}},
 	)
@@ -225,8 +226,8 @@ func TestCustomToolStreamDecodeDeltaOnly(t *testing.T) {
 		t.Fatalf("content = %+v", resp.Content)
 	}
 	u := resp.Content[0].ToolUse
-	if u.Kind != ir.ToolCustom || u.InputText != "free text" {
-		t.Errorf("delta 补开丢了形态或文本：Kind=%q InputText=%q", u.Kind, u.InputText)
+	if u.Kind != ir.ToolCustom || u.InputText != "free text" || u.Name != "shell" || u.ID != "call_ctc_1" {
+		t.Errorf("custom 缓冲冲洗丢了形态/身份/文本：%+v", u)
 	}
 }
 
