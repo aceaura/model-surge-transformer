@@ -308,6 +308,12 @@ type Capabilities struct {
 	// 去重，同步改写两侧保持配对（R9-05）。
 	ToolIDCharsetRestricted bool
 
+	// ToolNameCharsetRestricted 为真表示本协议的函数工具名只接受
+	// ^[a-zA-Z0-9_-]{1,64}$（Anthropic 与 OpenAI Chat/Responses 的硬校验；
+	// IR 交集保留的 . 在这三家会触发 400）。开启时 ShapeRequest 在工具白名单
+	// 收窄前改名并同步 tool_choice、AllowedTools 与历史 tool_use.name。
+	ToolNameCharsetRestricted bool
+
 	// MaxToolIDLen 是工具调用 id 的字节上限，0 表示不设限。
 	//
 	// 四协议当前全为 0：官方文档都没有明示上限，参考实现里也只有 Mistral

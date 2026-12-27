@@ -135,6 +135,8 @@ func (outboundCodec) Caps() codec.Capabilities {
 		ToolInputObject: true,
 		// tool_use.id / tool_result.tool_use_id 限 ^[a-zA-Z0-9_-]+$，外部含点/冒号 ID 必 400。
 		ToolIDCharsetRestricted: true,
+		// 工具名限 ^[a-zA-Z0-9_-]{1,64}$，含点的 MCP 工具名（weather.get）必 400。
+		ToolNameCharsetRestricted: true,
 		// 官方 Tool.strict：schema 严格校验保证。
 		ToolStrict: true,
 		Images:     true,

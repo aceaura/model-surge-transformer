@@ -65,10 +65,12 @@ func TestEncodeFromRunsSanitizeToolPairing(t *testing.T) {
 	if err := json.Unmarshal(res.Body, &wire); err != nil {
 		t.Fatalf("unmarshal wire: %v", err)
 	}
-	if len(wire.Tools) != 1 || wire.Tools[0].Name != "weather.get_current" {
+	// IR 交集保留 '.'（Gemini 合法），但 Anthropic 出站工具名限 ^[a-zA-Z0-9_-]{1,64}$，
+	// 由 ShapeRequest 再收敛为 '_'，并同步 tool_choice 与历史 tool_use.name（R9-12a）。
+	if len(wire.Tools) != 1 || wire.Tools[0].Name != "weather_get_current" {
 		t.Fatalf("wire tool name not sanitized: %s", res.Body)
 	}
-	if wire.ToolChoice["name"] != "weather.get_current" {
+	if wire.ToolChoice["name"] != "weather_get_current" {
 		t.Fatalf("wire tool_choice not synced: %v", wire.ToolChoice)
 	}
 	for i := 1; i < len(wire.Messages); i++ {
@@ -84,7 +86,7 @@ func TestEncodeFromRunsSanitizeToolPairing(t *testing.T) {
 		}
 		for _, b := range m.Content {
 			if b.Type == "tool_use" {
-				if b.Name != "weather.get_current" {
+				if b.Name != "weather_get_current" {
 					t.Fatalf("historical tool_use name = %q", b.Name)
 				}
 				if i+1 >= len(wire.Messages) || wire.Messages[i+1].Role != "user" {

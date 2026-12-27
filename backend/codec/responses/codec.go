@@ -137,6 +137,8 @@ func (outboundCodec) Caps() codec.Capabilities {
 		Thinking:    true,
 		ThinkingSig: true,
 		Tools:       true,
+		// function 工具名限 ^[a-zA-Z0-9_-]{1,64}$。
+		ToolNameCharsetRestricted: true,
 		// function_call_output.output 是单个字符串：媒体块会被 joinText
 		// 静默碾掉，模型看不到截图却被要求据此答题。
 		ToolResultTextOnly: true,

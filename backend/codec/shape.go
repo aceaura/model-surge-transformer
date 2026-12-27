@@ -183,6 +183,7 @@ func MergeNotes(groups ...[]string) []string {
 // shapeTools 归一工具 schema，并把 tool_choice 校正到与最终工具集合相容。
 func shapeTools(req *ir.Request, caps Capabilities, c *noteCollector) {
 	dropServerTools(req, caps, c)
+	shapeToolNameCharset(req, caps, c)
 	enforceToolAllowlist(req, c)
 	for i := range req.Tools {
 		if req.Tools[i].ServerType != "" {

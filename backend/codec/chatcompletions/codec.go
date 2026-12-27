@@ -143,6 +143,8 @@ func (outboundCodec) Caps() codec.Capabilities {
 	return codec.Capabilities{
 		Thinking: true,
 		Tools:    true,
+		// function.name 限 ^[a-zA-Z0-9_-]{1,64}$，IR 保留的 . 在 OpenAI 必 400。
+		ToolNameCharsetRestricted: true,
 		// role:tool 消息不接受媒体 part：编出 image_url 会被上游按格式错误
 		// 拒收整个请求（cc-switch 也明确写了这一条）。
 		ToolResultTextOnly: true,
