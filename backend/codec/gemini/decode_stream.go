@@ -461,6 +461,17 @@ func (d *streamDecoder) decodeParts(parts []wirePart) ([]ir.Event, error) {
 
 		case p.ThoughtSignature != "":
 			// 无 text 的非 thought 纯签名 part（Gemini 收尾帧常见形态）。
+			// 若同时携带 executableCode/toolCall 等未建模载荷（hasUnknownContent
+			// 不排除 thoughtSignature），仍须计入 unmodeled 丢弃，不被签名分支掩盖。
+			if p.hasUnknownContent() {
+				d.droppedUnknownParts++
+				if d.unknownPartKinds == nil {
+					d.unknownPartKinds = map[string]bool{}
+				}
+				for _, k := range p.unknownKeys {
+					d.unknownPartKinds[k] = true
+				}
+			}
 			out = append(out, d.emitTextPartSig(p.ThoughtSignature)...)
 
 		default:
@@ -1114,6 +1125,12 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 				// 落到 switch 外面被静默跳过——连「丢了」都不在代码里。
 				notes = append(notes, droppedResponseMediaNote(p))
 			case p.ThoughtSignature != "":
+				if p.hasUnknownContent() {
+					unknownParts++
+					for _, k := range p.unknownKeys {
+						unknownKinds[k] = true
+					}
+				}
 				out.Content = append(out.Content, ir.Block{Type: ir.BlockThinking, Thinking: &ir.Thinking{
 					Signature: p.ThoughtSignature, SignatureFrom: Name,
 				}})
