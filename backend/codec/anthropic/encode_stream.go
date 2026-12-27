@@ -68,6 +68,9 @@ type streamEncoder struct {
 	// 故在此统一计数；解码器侧不报此损（它忠实产出块），不会双报。与非流式
 	// DescribeResponseRefusalLoss 同损同措辞（规则 b）。
 	refusalMerged int
+	// sawRefusalBlock 记本轮输出是否含 BlockRefusal（不随 Notes() 抽干清零）。
+	// 本协议无 refusal 块槽位（降级为 text），只能靠 stop_reason=refusal 给客户端留拒绝信号。
+	sawRefusalBlock bool
 	// toolCallerDropped / toolRespCallerDropped 记上游响应里工具调用的两族发起方
 	// provenance 标记（block_start 骨架上 ToolUse 的 caller/toolset_name 与
 	// caller/namespace/async）被本协议丢弃的调用数。本协议 tool_use 只有 anthropic
@@ -377,6 +380,7 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 			// 流式 DescribeResponseRefusalLoss 同源、措辞一致（规则 b）。
 			if ev.Block.Type == ir.BlockRefusal {
 				e.refusalMerged++
+				e.sawRefusalBlock = true
 			}
 			// 工具调用自带的推理签名（gemini 把 thoughtSignature 挂在 functionCall
 			// part 自身）本协议的 tool_use 没有承载槽位，流式增量也带不回：必然
@@ -707,10 +711,15 @@ func blockTypeForDelta(t ir.EventType) ir.BlockType {
 func (e *streamEncoder) messageDelta(ev ir.Event) ([]byte, error) {
 	// 首个非空终止原因为准：真值随 EvMessageDelta 到达一次，收尾兜底合成的
 	// end_turn（ensureStopped 那一支）不该覆盖它。
-	if ev.StopReason != "" && e.stopReason == "" {
-		e.stopReason = ev.StopReason
-	}
 	sr := ev.StopReason
+	// Chat 原生拒答常配 finish_reason="stop"（Vercel：refusal 才是终止原因）。本协议
+	// 已把 BlockRefusal 降级为普通 text 块，若仍报 end_turn 客户端将无法区分拒答与正常作答。
+	if e.sawRefusalBlock && (sr == "" || sr == ir.StopEndTurn) {
+		sr = ir.StopContentFilter
+	}
+	if sr != "" && e.stopReason == "" {
+		e.stopReason = sr
+	}
 	seq := ev.StopSequence
 	// R9-03：已发出的 partial_json 增量不可改写，也不补括号追发；关块累计非
 	// JSON 对象时（截断/非对象载荷），把停因降为 max_tokens，防止客户端拿
@@ -869,13 +878,22 @@ func EncodeResponse(resp *ir.Response) ([]byte, error) {
 	if resp == nil {
 		return nil, nil
 	}
+	sr := resp.StopReason
+	for _, b := range resp.Content {
+		if b.Type == ir.BlockRefusal {
+			if sr == "" || sr == ir.StopEndTurn {
+				sr = ir.StopContentFilter
+			}
+			break
+		}
+	}
 	w := wireResponse{
 		ID:           resp.ID,
 		Type:         "message",
 		Role:         string(ir.RoleAssistant),
 		Model:        resp.Model,
-		StopReason:   renderStopReason(resp.StopReason),
-		StopSequence: adoptStopSequence(resp.StopReason, resp.StopSequence),
+		StopReason:   renderStopReason(sr),
+		StopSequence: adoptStopSequence(sr, resp.StopSequence),
 		StopDetails:  encodeStopDetails(resp.StopDetails),
 		Usage:        renderUsage(resp.Usage),
 		Container:    encodeContainerInfo(resp.Container),
