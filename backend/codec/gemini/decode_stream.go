@@ -32,6 +32,10 @@ type streamDecoder struct {
 	// 只能靠「种类是否变化」判断该续写还是该另起一块。
 	current     *openBlock
 	nextIndex   int
+	// curThoughtSigSeen 标记当前思考块是否已发出过 EvSigDelta：一个签名归属
+	// 原 part，相邻第二个带签名/新文本的 thought part 必须另起块，不能把两个
+	// thoughtSignature 密文拼进同一个 BlockThinking（回放上游报 400 签名损坏）。
+	curThoughtSigSeen bool
 	seenCallIDs map[string]struct{}
 	messageID   string
 	callCounter int
@@ -342,11 +346,16 @@ func (d *streamDecoder) decodeParts(parts []wirePart) ([]ir.Event, error) {
 			// 进入新的思考段会关闭当前正文块，后续正文属于独立新段，
 			// 不能继续拿上一段正文的前缀游标做累计/回退截断。
 			d.emittedText.Reset()
+			text := d.stripNul(p.Text)
+			if d.current != nil && d.current.kind == ir.BlockThinking && d.curThoughtSigSeen &&
+				(p.ThoughtSignature != "" || text != "") {
+				out = append(out, d.closeCurrent()...)
+			}
 			out = append(out, d.switchTo(ir.BlockThinking)...)
 			// 推理正文只做 NUL 清理，不做累计检测：thought 与正文是两条
 			// 独立的文本流，共用一个前缀游标会让 thought 的重复前缀
 			// 被误判成正文的回退。签名照常透传。
-			if text := d.stripNul(p.Text); text != "" {
+			if text != "" {
 				out = append(out, ir.Event{Type: ir.EvThinkingDelta, Index: d.current.index, Text: text})
 			}
 			if p.ThoughtSignature != "" {
@@ -356,6 +365,7 @@ func (d *streamDecoder) decodeParts(parts []wirePart) ([]ir.Event, error) {
 					Text:          p.ThoughtSignature,
 					SignatureFrom: Name,
 				})
+				d.curThoughtSigSeen = true
 			}
 
 		case p.Text != "":
@@ -611,6 +621,7 @@ func (d *streamDecoder) switchTo(kind ir.BlockType) []ir.Event {
 	index := d.nextIndex
 	d.nextIndex++
 	d.current = &openBlock{index: index, kind: kind}
+	d.curThoughtSigSeen = false
 
 	block := ir.Block{Type: kind}
 	if kind == ir.BlockThinking {
@@ -625,6 +636,7 @@ func (d *streamDecoder) closeCurrent() []ir.Event {
 	}
 	index := d.current.index
 	d.current = nil
+	d.curThoughtSigSeen = false
 	return []ir.Event{{Type: ir.EvBlockStop, Index: index}}
 }
 

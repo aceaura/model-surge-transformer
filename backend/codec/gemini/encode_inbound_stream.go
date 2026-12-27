@@ -37,6 +37,10 @@ type inboundStreamEncoder struct {
 	blockKind map[int]ir.BlockType
 	skipIdx   map[int]bool
 	tools     map[int]*streamToolBuf
+	// thoughts 暂存各思考块的正文与签名，块收尾时合成一个
+	// {text, thought:true, thoughtSignature} part，避免把签名拆成孤立 part。
+	thoughts      map[int]*thoughtStreamBuf
+	thoughtOrder  []int
 
 	sawText      bool
 	cites        []wireCitationSource
@@ -65,6 +69,12 @@ type inboundStreamEncoder struct {
 	droppedStopDetails             bool
 }
 
+type thoughtStreamBuf struct {
+	text    strings.Builder
+	sig     string
+	sigFrom string
+}
+
 type streamToolBuf struct {
 	name string
 	id   string
@@ -77,6 +87,7 @@ func newInboundStreamEncoder() *inboundStreamEncoder {
 		blockKind:   map[int]ir.BlockType{},
 		skipIdx:     map[int]bool{},
 		tools:       map[int]*streamToolBuf{},
+		thoughts:    map[int]*thoughtStreamBuf{},
 		seenCiteURI: map[string]bool{},
 	}
 }
@@ -86,6 +97,15 @@ func (e *inboundStreamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 	if e.errored || e.finished || e.terminalSent {
 		return nil, nil
 	}
+	pre, err := e.flushThoughtBefore(ev)
+	if err != nil {
+		return nil, err
+	}
+	out, err := e.encodeEvent(ev)
+	return append(pre, out...), nil
+}
+
+func (e *inboundStreamEncoder) encodeEvent(ev ir.Event) ([][]byte, error) {
 	switch ev.Type {
 	case ir.EvMessageStart:
 		if ev.Model != "" {
@@ -142,7 +162,7 @@ func (e *inboundStreamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 					e.contentChannel++
 				}
 				if ev.Block.Thinking.Signature != "" {
-					return e.emitSig(ev.Block.Thinking.Signature, ev.Block.Thinking.SignatureFrom)
+					e.storeThoughtSig(ev.Index, ev.Block.Thinking.Signature, ev.Block.Thinking.SignatureFrom)
 				}
 			}
 			return nil, nil
@@ -190,10 +210,15 @@ func (e *inboundStreamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 		if e.skipIdx[ev.Index] || ev.Text == "" {
 			return nil, nil
 		}
-		return e.frameParts([]wirePart{{Text: ev.Text, Thought: true}})
+		e.thoughtBuf(ev.Index).text.WriteString(ev.Text)
+		return nil, nil
 
 	case ir.EvSigDelta:
 		if e.skipIdx[ev.Index] || ev.Text == "" {
+			return nil, nil
+		}
+		if e.blockKind[ev.Index] == ir.BlockThinking {
+			e.storeThoughtSig(ev.Index, ev.Text, ev.SignatureFrom)
 			return nil, nil
 		}
 		return e.emitSig(ev.Text, ev.SignatureFrom)
@@ -302,6 +327,77 @@ func (e *inboundStreamEncoder) countDocConfig(b *ir.Block) {
 	}
 }
 
+func (e *inboundStreamEncoder) thoughtBuf(idx int) *thoughtStreamBuf {
+	if buf, ok := e.thoughts[idx]; ok {
+		return buf
+	}
+	buf := &thoughtStreamBuf{}
+	e.thoughts[idx] = buf
+	e.thoughtOrder = append(e.thoughtOrder, idx)
+	return buf
+}
+
+func (e *inboundStreamEncoder) storeThoughtSig(idx int, sig, from string) {
+	note, drop := codec.ForeignEventSignature(sig, from, Name)
+	if drop {
+		e.notes = append(e.notes, note)
+		return
+	}
+	buf := e.thoughtBuf(idx)
+	buf.sig = sig
+	buf.sigFrom = from
+}
+
+func (e *inboundStreamEncoder) flushThoughtIdx(idx int) ([][]byte, error) {
+	buf, ok := e.thoughts[idx]
+	if !ok {
+		return nil, nil
+	}
+	delete(e.thoughts, idx)
+	for i, id := range e.thoughtOrder {
+		if id == idx {
+			e.thoughtOrder = append(e.thoughtOrder[:i], e.thoughtOrder[i+1:]...)
+			break
+		}
+	}
+	if buf.text.Len() == 0 && buf.sig == "" {
+		return nil, nil
+	}
+	return e.frameParts([]wirePart{{
+		Text:            buf.text.String(),
+		Thought:         true,
+		ThoughtSignature: buf.sig,
+	}})
+}
+
+func (e *inboundStreamEncoder) flushAllThoughts() ([][]byte, error) {
+	if len(e.thoughtOrder) == 0 {
+		return nil, nil
+	}
+	idxs := append([]int(nil), e.thoughtOrder...)
+	var out [][]byte
+	for _, idx := range idxs {
+		fs, err := e.flushThoughtIdx(idx)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, fs...)
+	}
+	return out, nil
+}
+
+// flushThoughtBefore 在后续会产生其它 part 或终止帧的事件前，把缓冲中的思考
+// part 按序刷出，保证思考仍排在后续文本/工具之前，且不跨块粘连。
+func (e *inboundStreamEncoder) flushThoughtBefore(ev ir.Event) ([][]byte, error) {
+	switch ev.Type {
+	case ir.EvBlockStart, ir.EvTextDelta, ir.EvMessageStop, ir.EvError:
+		return e.flushAllThoughts()
+	case ir.EvBlockStop:
+		return e.flushThoughtIdx(ev.Index)
+	}
+	return nil, nil
+}
+
 func (e *inboundStreamEncoder) emitSig(sig, from string) ([][]byte, error) {
 	note, drop := codec.ForeignEventSignature(sig, from, Name)
 	if drop {
@@ -401,9 +497,14 @@ func (e *inboundStreamEncoder) Finish() [][]byte {
 	if e.errored || e.terminalSent {
 		return nil
 	}
-	out, err := e.flushAllTools()
+	out, err := e.flushAllThoughts()
 	if err != nil {
-		return nil
+		return out
+	}
+	toolsOut, err := e.flushAllTools()
+	out = append(out, toolsOut...)
+	if err != nil {
+		return out
 	}
 	term, err := e.terminalFrame()
 	if err != nil {
