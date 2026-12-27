@@ -30,10 +30,10 @@ func (a *Aggregate) LastError() *ir.Error {
 	return &cp
 }
 
-// AddAll 累积一批事件。
+// AddAll 累积一批事件（与逐个 Add 等价，EvError 同样记入 LastError）。
 func (a *Aggregate) AddAll(evs []ir.Event) {
 	for _, ev := range evs {
-		a.agg.Add(ev)
+		a.Add(ev)
 	}
 }
 
