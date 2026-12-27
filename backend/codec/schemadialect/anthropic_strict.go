@@ -78,6 +78,11 @@ var anthropicConstraintLabels = [][2]string{
 	{"not", "must not match: {}"},
 }
 
+var anthropicPositionalKeywords = map[string]bool{
+	"example": true, "ge": true, "gt": true, "le": true, "lt": true,
+	"multiple_of": true, "max_digits": true, "decimal_places": true,
+}
+
 var anthropicMapKeywords = map[string]bool{
 	"$defs": true, "definitions": true, "dependentSchemas": true, "patternProperties": true, "properties": true,
 }
@@ -238,6 +243,32 @@ func (st *anthropicSanitizeState) walk(node any, depth int) any {
 		st.markRelax("unsupported grammar keywords moved to description: " + strings.Join(removedKeys, ", "))
 	}
 
+	// 官方 schema-rules「Nonstandard keywords」：nullable 与 x- 自定义键在 >5.5 模型直接 400；
+	// example / ge / multiple_of 等 Pydantic 别名只在 object 节点或紧邻 anyOf 时 400。
+	// 统一移入 description（与官方 transform_schema 一致），不删标准元数据 title/const/examples。
+	extraRemoved := map[string]bool{}
+	mkeys := make([]string, 0, len(m))
+	for k := range m {
+		mkeys = append(mkeys, k)
+	}
+	sort.Strings(mkeys)
+	positionalApplies := anthropicIsObjectNode(m) || m["properties"] != nil || m["anyOf"] != nil || m["oneOf"] != nil
+	extraKeys := make([]string, 0)
+	for _, k := range mkeys {
+		if k == "nullable" || strings.HasPrefix(k, "x-") {
+			extraRemoved[k] = true
+			extraKeys = append(extraKeys, k)
+			notes = append(notes, "nonstandard keyword "+k+": "+strings.TrimSpace(jsonCompactString(m[k])))
+		} else if anthropicPositionalKeywords[k] && positionalApplies {
+			extraRemoved[k] = true
+			extraKeys = append(extraKeys, k)
+			notes = append(notes, "keyword "+k+" not accepted on object/anyOf moved to description: "+strings.TrimSpace(jsonCompactString(m[k])))
+		}
+	}
+	if len(extraKeys) > 0 {
+		st.markRelax("nonstandard or position-invalid keywords moved to description: " + strings.Join(extraKeys, ", "))
+	}
+
 	// 2) 字符串 format 白名单：不在白名单的移入 description 附加说明。
 	formatRemoved := false
 	if fv, has := m["format"].(string); has && !anthropicAllowedFormats[fv] {
@@ -246,13 +277,17 @@ func (st *anthropicSanitizeState) walk(node any, depth int) any {
 		st.markRelax("string format " + strconv.Quote(fv) + " outside Anthropic grammar whitelist moved to description")
 	}
 
-	// 2b) lookaround pattern：Anthropic 受限文法不支持前瞻/后顾断言，
-	// output_config.format 无 strict 开关、原样发送必 400；移入 description 作提示。
+	// 2b) lookaround / 词边界 / 反向引用 pattern：Anthropic 受限文法不支持前瞻后顾断言，
+	// 官方正则规则同样不支持 \b/\B 与 \1-\9；output_config.format 无 strict 开关，移入 description。
 	patternRemoved := false
 	if pv, has := m["pattern"].(string); has && anthropicHasLookaround(pv) {
 		notes = append(notes, "pattern with lookaround assertion: "+pv)
 		patternRemoved = true
 		st.markRelax("lookaround pattern moved to description (Anthropic grammar does not compile lookaround assertions)")
+	} else if pv, has := m["pattern"].(string); has && anthropicHasBackrefOrWordBoundary(pv) {
+		notes = append(notes, "pattern with backreference or word boundary: "+pv)
+		patternRemoved = true
+		st.markRelax("regex pattern with unsupported backreference or word boundary moved to description")
 	}
 
 	// 3) enum 与声明 type 冲突时删 type。
@@ -263,7 +298,7 @@ func (st *anthropicSanitizeState) walk(node any, depth int) any {
 
 	// 4) 组装基础键（保持原键值，剔除已处理项后递归）。
 	for k, v := range m {
-		if unsupported[k] || (k == "type" && dropsType) || (k == "format" && formatRemoved) ||
+		if unsupported[k] || extraRemoved[k] || (k == "type" && dropsType) || (k == "format" && formatRemoved) ||
 			(k == "pattern" && patternRemoved) || k == "description" || k == "oneOf" || k == "anyOf" {
 			continue
 		}
@@ -484,6 +519,37 @@ func AnthropicStrictUnfitReason(raw []byte) string {
 		if fv, ok := n["format"].(string); ok && anthropicMayBeString(n) && !anthropicAllowedFormats[fv] {
 			return "string format " + strconv.Quote(fv) + " is outside Anthropic grammar whitelist"
 		}
+		if (n["anyOf"] != nil || n["oneOf"] != nil) && (n["type"] != nil || n["properties"] != nil) {
+			return "anyOf/oneOf alongside sibling type or properties is rejected by Anthropic grammar (400)"
+		}
+		if arr, ok := n["allOf"].([]any); ok && len(arr) >= 2 {
+			types := map[string]bool{}
+			for _, item := range arr {
+				bm, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				for _, rk := range []string{"$ref", "anyOf", "allOf"} {
+					if _, has := bm[rk]; has {
+						return "allOf with two or more schemas where one directly contains " + rk + " is rejected by Anthropic grammar (400)"
+					}
+				}
+				if ts, ok := bm["type"].(string); ok && ts != "" {
+					types[ts] = true
+				}
+			}
+			if len(types) > 1 {
+				return "allOf with conflicting scalar type values across branches is rejected by Anthropic grammar (400)"
+			}
+		}
+		if ev, ok := n["enum"].([]any); ok {
+			for _, v := range ev {
+				switch v.(type) {
+				case map[string]any, []any:
+					return "complex object/array values inside enum are rejected by Anthropic grammar (400)"
+				}
+			}
+		}
 	}
 	if anthropicHasBadRefs(rootMap) {
 		return "schema contains unresolvable, external, or cyclic $ref references"
@@ -516,6 +582,22 @@ func anthropicMayBeString(n map[string]any) bool {
 func anthropicHasLookaround(pat string) bool {
 	return strings.Contains(pat, "(?=") || strings.Contains(pat, "(?!") ||
 		strings.Contains(pat, "(?<=") || strings.Contains(pat, "(?<!")
+}
+
+// anthropicHasBackrefOrWordBoundary 检测正则里的 \b/\B 词边界或 \1-\9 反向引用；
+// 双反斜杠转义字面量（如 \\b）跳过转义对，不误判。
+func anthropicHasBackrefOrWordBoundary(pat string) bool {
+	for i := 0; i+1 < len(pat); i++ {
+		if pat[i] != '\\' {
+			continue
+		}
+		c := pat[i+1]
+		if c == 'b' || c == 'B' || (c >= '1' && c <= '9') {
+			return true
+		}
+		i++
+	}
+	return false
 }
 
 func anthropicIsOpenObject(n map[string]any) bool {

@@ -77,7 +77,16 @@ func shapeAnthropicStrictSchemas(req *ir.Request, c *noteCollector) {
 			c.put(fmt.Sprintf("dropped strict flag on tool %q (%s cannot compile its schema in strict grammar: %s); tool schema is preserved in full but arguments are no longer guaranteed to validate", t.Name, ProtocolAnthropic, reason))
 			continue
 		}
-		candidates = append(candidates, strictCandidate{idx: i, sr: schemadialect.SanitizeAnthropicSchema([]byte(raw))})
+		sr := schemadialect.SanitizeAnthropicSchema([]byte(raw))
+		if sr.Changed {
+			// 清洗会把 oneOf 合并成 anyOf，清洗后再复核一次结构可编译性，防清洗引入兄弟冲突。
+			if reason := schemadialect.AnthropicStrictUnfitReason(sr.Out); reason != "" {
+				t.Strict = nil
+				c.put(fmt.Sprintf("dropped strict flag on tool %q (%s cannot compile its schema in strict grammar after normalization: %s); tool schema is preserved in full but arguments are no longer guaranteed to validate", t.Name, ProtocolAnthropic, reason))
+				continue
+			}
+		}
+		candidates = append(candidates, strictCandidate{idx: i, sr: sr})
 	}
 	if len(candidates) == 0 {
 		return
