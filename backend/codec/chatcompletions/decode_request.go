@@ -55,6 +55,28 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 			return nil, badRequest(fmt.Sprintf("messages[%d]: %v", i, err))
 		}
 	}
+	// Chat 的 role:"tool" 结果消息本身不带工具类型：按全史 custom 调用的 tool_call_id
+	// 反查回填 ToolResult.Kind，否则转 Responses 时 custom 结果被错配成
+	// function_call_output，转 Anthropic/Gemini 时也漏报 custom 结果降级注记
+	//（对齐 LiteLLM custom_tool_call_ids 反查；后扫描同时容忍乱序到达的畸形历史）。
+	customCallIDs := map[string]bool{}
+	for _, m := range out.Messages {
+		for _, b := range m.Content {
+			if b.Type == ir.BlockToolUse && b.ToolUse != nil &&
+				b.ToolUse.Kind == ir.ToolCustom && b.ToolUse.ID != "" {
+				customCallIDs[b.ToolUse.ID] = true
+			}
+		}
+	}
+	for mi := range out.Messages {
+		for bi := range out.Messages[mi].Content {
+			b := &out.Messages[mi].Content[bi]
+			if b.Type == ir.BlockToolResult && b.ToolResult != nil &&
+				b.ToolResult.Kind == "" && customCallIDs[b.ToolResult.ToolUseID] {
+				b.ToolResult.Kind = ir.ToolCustom
+			}
+		}
+	}
 
 	for _, t := range w.Tools {
 		if t.Type != "" && t.Type != "function" {
