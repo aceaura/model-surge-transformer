@@ -59,6 +59,8 @@ func rpcStatusForKind(kind ir.ErrorKind, httpStatus int) string {
 		return "RESOURCE_EXHAUSTED"
 	case ir.ErrTimeout:
 		return "DEADLINE_EXCEEDED"
+	case ir.ErrCanceled:
+		return "CANCELLED"
 	default:
 		switch httpStatus {
 		case 503:
@@ -88,6 +90,8 @@ func streamCodeForStatus(rpcStatus string, fallback int) int {
 		return 429
 	case "DEADLINE_EXCEEDED":
 		return 504
+	case "CANCELLED":
+		return 499
 	case "UNAVAILABLE":
 		return 503
 	case "CONTEXT_LENGTH_EXCEEDED", "CONTENT_FILTER":
@@ -125,6 +129,8 @@ func renderErrorBody(err *ir.Error, forStream bool) (int, []byte) {
 			rpcStatus = "CONTENT_FILTER"
 		case ir.ErrTimeout:
 			rpcStatus = "DEADLINE_EXCEEDED"
+		case ir.ErrCanceled:
+			rpcStatus = "CANCELLED"
 		case ir.ErrInvalidRequest, ir.ErrAuth, ir.ErrNotFound, ir.ErrRateLimit:
 			if status == 413 || status == 408 || status == 425 || status == 402 {
 				switch err.Kind {

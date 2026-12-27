@@ -34,6 +34,11 @@ func KindForStatus(status int, message string) ir.ErrorKind {
 	// 无害。归 timeout 族让 outcome 从 abnormal 变 retrying；重试次数受 MaxAttempts 兜底。
 	case status == http.StatusRequestTimeout, status == http.StatusTooEarly:
 		return ir.ErrTimeout
+	// 499（Client Closed Request，nginx/gRPC-Gateway 取消请求的惯用状态码）：
+	// 归 ErrCanceled 而非默认 ErrInvalidRequest——取消既不该记目标失败，
+	// 也不该向客户端渲染成 500 内部错误。
+	case status == 499:
+		return ir.ErrCanceled
 	case status == http.StatusBadRequest:
 		if IsContextOverflow(message) {
 			return ir.ErrContextExceeded
@@ -152,6 +157,12 @@ var codeKinds = map[string]ir.ErrorKind{
 	"invalid_prompt":                    ir.ErrInvalidRequest,
 	"server_is_overloaded":              ir.ErrUpstream,
 	"policy_capacity_unavailable":       ir.ErrUpstream,
+	// 上游取消（Gemini CANCELLED、OpenAI 系 cancelled/canceled）：映射为 ErrCanceled，
+	// 让四家流解码器的 emitErrorOnce 落到 TerminalCanceled 而非 TerminalFailed，
+	// 避免用户/上游取消被当成目标故障换号重发扣费（R8-07）。
+	"cancelled":        ir.ErrCanceled,
+	"canceled":         ir.ErrCanceled,
+	"context_canceled": ir.ErrCanceled,
 }
 
 // KindForCode 按错误码/状态串归类，未知码返回 false 交回调用方。
@@ -317,6 +328,10 @@ func StatusForKind(kind ir.ErrorKind) int {
 		// 502 而不是 ErrUpstream 的 500：500 是「上游出错了」，
 		// 502 是「没连上上游」，客户端据此能分清要不要重发。
 		return http.StatusBadGateway
+	case ir.ErrCanceled:
+		// 499 属于 4xx 类，官方 google-genai / anthropic / openai SDK 均按
+		// 客户端错误解析（不进 5xx ServerError/InternalServerError 分支）。
+		return 499
 	default:
 		return http.StatusInternalServerError
 	}

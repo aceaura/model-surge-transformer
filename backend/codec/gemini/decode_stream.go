@@ -1069,8 +1069,8 @@ func DecodeError(status int, header http.Header, body []byte) *ir.Error {
 		out = codec.SalvagedError(status, body, env.Error.Status)
 	}
 	// 本协议是四个里唯一把到期时刻放在体内的：google.rpc.RetryInfo。
-	// 先填体内的，再让 WithRetryAfter 与头里的取更早者。
-	out.RetryAfter = retryInfoAt(env.Error.Details, time.Now())
+	// convertError 已把体内 RetryInfo 写进 out.RetryAfter，WithRetryAfter
+	// 再与头里的取更早者（本仓既有契约：头与体取更早）。
 	return codec.WithRetryAfter(codec.WithParam(out, body), header)
 }
 
@@ -1102,14 +1102,28 @@ func convertError(status int, e *wireError) *ir.Error {
 		return ir.NewError(codec.KindForStatus(status, ""), status, "", "upstream error without detail")
 	}
 	// 本协议的错误体自带 code，流内错误帧没有 HTTP 状态码可用，
-	// 此时以体内的 code 为准。
-	if status == 0 {
-		status = e.Code
+	// 此时以体内的 code 为准（仅采信合法 HTTP 段；裸 gRPC 0–16 规范码
+	// 不能当 HTTP StatusCode 外发）。details 里的 RetryInfo 流/非流同取，
+	// 否则流内限流错误帧的 retryDelay 会整段丢失（R8-07）。
+	retryAt := retryInfoAt(e.Details, time.Now())
+	if status == 0 || status == http.StatusOK {
+		if e.Code >= 100 {
+			status = e.Code
+		}
 		// 流内帧优先按 status 串精确归类（CONTEXT_LENGTH_EXCEEDED / CONTENT_FILTER /
 		// DEADLINE_EXCEEDED 不会被数值 HTTP code 的 KindForStatus 粗化成普通 400/504 upstream）。
 		if k, ok := codec.KindForCode(e.Status); ok {
 			msg := codec.RefineMessage(e.Message)
+			// 数值 HTTP code 与 status 串分属 5xx / 4xx 两类冲突时以数值 HTTP 码为准，
+			// 避免渲染出 500 配 invalid_request_error 这类自相矛盾信封。
+			if status >= 400 && status <= 599 {
+				wantStatus := codec.StatusForKind(k)
+				if (status >= 500) != (wantStatus >= 500) {
+					k = codec.KindForStatus(status, msg)
+				}
+			}
 			err := ir.NewError(k, status, e.Status, msg)
+			err.RetryAfter = retryAt
 			return err
 		}
 	}
@@ -1118,7 +1132,9 @@ func convertError(status int, e *wireError) *ir.Error {
 	msg := codec.RefineMessage(e.Message)
 	// 状态串（RESOURCE_EXHAUSTED 之类）是流内错误帧唯一的分类依据：
 	// 那里没有 HTTP 状态码，不看它限流就会被归成目标故障去冷却。
-	return ir.NewError(codec.KindFor(status, e.Status, msg), status, e.Status, msg)
+	err := ir.NewError(codec.KindFor(status, e.Status, msg), status, e.Status, msg)
+	err.RetryAfter = retryAt
+	return err
 }
 
 // normalizeServiceTier 把 gemini 的档位回声归一进 IR 的原值口径。
