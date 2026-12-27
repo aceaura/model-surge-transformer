@@ -1217,6 +1217,22 @@ func EncodeResponse(resp *ir.Response) ([]byte, error) {
 			if b.Thinking != nil && b.Thinking.Redacted {
 				continue
 			}
+			// 同 item 的 content 通道续块（解码自同时带 summary 与 content 的
+			// reasoning item）：紧跟前一个摘要 reasoning 条目时合回该条目，
+			// 保住 rs_ item id 与 encrypted_content，而不是拆出伪造 id 的第二条
+			// reasoning 条目（与请求侧 EncodeRequest 的合并口径一致）。
+			if b.Thinking != nil && b.Thinking.ContentChannel && b.Thinking.ItemID == "" &&
+				b.Thinking.Signature == "" && len(parts) == 0 && len(out.Output) > 0 {
+				last := &out.Output[len(out.Output)-1]
+				if last.Type == itemReasoning && last.Content == nil && len(last.Summary) > 0 {
+					content, err := json.Marshal([]wirePart{{Type: partReasoningText, Text: b.Thinking.Text}})
+					if err != nil {
+						return nil, err
+					}
+					last.Content = content
+					continue
+				}
+			}
 			// 推理条目要排在它所解释的输出之前，所以先把攒着的文本条目发出去。
 			if err := flush(); err != nil {
 				return nil, err
