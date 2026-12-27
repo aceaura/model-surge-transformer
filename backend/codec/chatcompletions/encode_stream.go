@@ -33,6 +33,10 @@ type streamEncoder struct {
 	// sentToolHeader 记录某个工具调用的 id/name 是否已发过：
 	// 本协议只在首片带这两个字段，重复发送会让部分客户端建出两个调用。
 	sentToolHeader map[int]bool
+	// toolFallbackID 按 IR 块索引缓存合成的兜底工具 ID，保证同一调用跨分片恒定；
+	// toolName 记录已知工具名供孤儿参数增量补头或缺名时兜底。
+	toolFallbackID map[int]string
+	toolName       map[int]string
 	// toolPending 记录已开启但还没见过任何 arguments 增量的工具调用。
 	// 客户端只从 delta 拼参数，零增量（无参工具是常态）会拼出 ""，
 	// json.loads 直接崩，关块时要补一个 "{}"。
@@ -450,9 +454,9 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 		// 后续只有 arguments 分片，此时不发就永远发不出去了。
 		n := e.toolSlot(ev.Index)
 		call := wireToolCall{Index: &n, Type: "function"}
+		var rawID, rawName string
 		if ev.Block != nil && ev.Block.ToolUse != nil {
-			call.ID = ev.Block.ToolUse.ID
-			call.Function.Name = ev.Block.ToolUse.Name
+			rawID, rawName = ev.Block.ToolUse.ID, ev.Block.ToolUse.Name
 			// custom 工具调用（自由文本入参）：官方 Chat Completions 流式 chunk 只支持
 			// type=function，custom 不进流式（有意限制；非流式 message 才认 type=custom，
 			// 故非流式编码器原样保全）。这里只能降级成 function——调用名保留、自由文本
@@ -475,6 +479,7 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 				e.toolRespCallerDropped++
 			}
 		}
+		call.ID, call.Function.Name = e.toolHeaderFields(ev.Index, rawID, rawName)
 		e.sentToolHeader[ev.Index] = true
 		e.toolPending[ev.Index] = true
 		e.toolArgs[ev.Index] = nil
@@ -543,8 +548,10 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 		e.toolArgs[ev.Index] = append(e.toolArgs[ev.Index], ev.Text...)
 		call := wireToolCall{Index: &n, Function: wireFunctionCall{Arguments: ev.Text}}
 		if !e.sentToolHeader[ev.Index] {
-			// 上游漏发块开启帧时补上 type，否则客户端不知道这是函数调用。
+			// 上游漏发块开启帧时补全工具头 type/id/name：只补 type 会让
+			// 官方 SDK 聚出 id=None/name=None，回传时上游直接 400。
 			call.Type = "function"
+			call.ID, call.Function.Name = e.toolHeaderFields(ev.Index, "", "")
 			e.sentToolHeader[ev.Index] = true
 		}
 		// 见过真实增量的调用不再是零增量。
@@ -710,6 +717,34 @@ func (e *streamEncoder) skipDelta(blockIndex int) bool {
 	return kind.IsServerTool() || kind == ir.BlockContainerUpload
 }
 
+// toolHeaderFields 为工具调用首片补齐非空 id 与 name（本协议要求二者必填），
+// 同一 IR 块索引多次请求时返回恒定 id，避免跨分片拼出多个调用。
+func (e *streamEncoder) toolHeaderFields(index int, id, name string) (string, string) {
+	if name == "" {
+		if n, ok := e.toolName[index]; ok && n != "" {
+			name = n
+		} else {
+			name = unknownToolName
+		}
+	} else if e.toolName != nil {
+		e.toolName[index] = name
+	} else {
+		e.toolName = map[int]string{index: name}
+	}
+	if id == "" {
+		if cached, ok := e.toolFallbackID[index]; ok && cached != "" {
+			id = cached
+		} else {
+			if e.toolFallbackID == nil {
+				e.toolFallbackID = map[int]string{}
+			}
+			id = codec.SynthToolID(e.id, name, e.toolSlot(index)+1)
+			e.toolFallbackID[index] = id
+		}
+	}
+	return id, name
+}
+
 // toolSlot 把块索引映射成连续的工具调用序号。
 func (e *streamEncoder) toolSlot(blockIndex int) int {
 	if n, ok := e.toolIndex[blockIndex]; ok {
@@ -818,9 +853,17 @@ func EncodeResponse(resp *ir.Response) ([]byte, error) {
 			// 存进历史，损耗由 EncodeResponseLossy 报出。
 			// R9-11 空白参数补 "{}"，非空畸形原文仍透传。
 			args := ir.ToolArguments(b.ToolUse.Input)
+			name := b.ToolUse.Name
+			if name == "" {
+				name = unknownToolName
+			}
+			id := b.ToolUse.ID
+			if id == "" {
+				id = codec.SynthToolID(resp.ID, name, n+1)
+			}
 			calls = append(calls, wireToolCall{
-				Index: &n, ID: b.ToolUse.ID, Type: "function",
-				Function: wireFunctionCall{Name: b.ToolUse.Name, Arguments: args},
+				Index: &n, ID: id, Type: "function",
+				Function: wireFunctionCall{Name: name, Arguments: args},
 			})
 		case ir.BlockImage, ir.BlockAudio, ir.BlockDocument, ir.BlockFile:
 			// 助手消息的 content 只有文本/拒绝两种合法形态：附件块落进
