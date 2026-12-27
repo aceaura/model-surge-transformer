@@ -111,12 +111,63 @@ type wireBlob struct {
 	DisplayName string `json:"displayName,omitempty"`
 }
 
+// UnmarshalJSON 同时接受 camelCase 与 snake_case 内层键：官方 google-genai
+// Python SDK（v3.12.0 真实抓包）顶层 parts[].inlineData 外键是 camelCase，
+// 但 Blob 内层按 model_dump 原样发 {"data":"...","mime_type":"image/png"}。
+// 只认 mimeType 会让 MediaType 为空、媒体块被误分类成 file。
+func (b *wireBlob) UnmarshalJSON(data []byte) error {
+	type plain wireBlob
+	var aux struct {
+		plain
+		MimeTypeSnake    string `json:"mime_type"`
+		DisplayNameSnake string `json:"display_name"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*b = wireBlob(aux.plain)
+	if b.MimeType == "" {
+		b.MimeType = aux.MimeTypeSnake
+	}
+	if b.DisplayName == "" {
+		b.DisplayName = aux.DisplayNameSnake
+	}
+	return nil
+}
+
 type wireFileData struct {
 	MimeType string `json:"mimeType,omitempty"`
 	FileURI  string `json:"fileUri"`
 	// DisplayName 官方 FileData.displayName（可选，"the name used to refer to this
 	// file to the model, e.g. my_file.pdf"），与 wireBlob 同维，承载 Media.Name。
 	DisplayName string `json:"displayName,omitempty"`
+}
+
+// UnmarshalJSON 与 wireBlob 同理：官方 google-genai Python SDK 在顶层
+// parts[].fileData 内层原样发 file_uri / mime_type / display_name（v3.12.0
+// 真实抓包证实），FileURI 读不到会让文件附件丢失 URL 载荷。
+func (f *wireFileData) UnmarshalJSON(data []byte) error {
+	type plain wireFileData
+	var aux struct {
+		plain
+		MimeTypeSnake    string `json:"mime_type"`
+		FileURISnake     string `json:"file_uri"`
+		DisplayNameSnake string `json:"display_name"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*f = wireFileData(aux.plain)
+	if f.MimeType == "" {
+		f.MimeType = aux.MimeTypeSnake
+	}
+	if f.FileURI == "" {
+		f.FileURI = aux.FileURISnake
+	}
+	if f.DisplayName == "" {
+		f.DisplayName = aux.DisplayNameSnake
+	}
+	return nil
 }
 
 // wireFunctionCall 的 id 可选，多数版本只有函数名。这是本协议与另外三个的关键差异：
