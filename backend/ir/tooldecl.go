@@ -176,12 +176,24 @@ func applyToolRenames(r *Request, renames map[string]string) {
 		if len(r.ToolChoice.Raw) > 0 {
 			var obj map[string]any
 			if err := json.Unmarshal(r.ToolChoice.Raw, &obj); err == nil && obj != nil {
+				changed := false
 				if name, ok := obj["name"].(string); ok {
 					if to, hit := renames[name]; hit {
 						obj["name"] = to
-						if raw, err := json.Marshal(obj); err == nil {
-							r.ToolChoice.Raw = raw
+						changed = true
+					}
+				}
+				if cobj, ok := obj["custom"].(map[string]any); ok {
+					if cname, ok := cobj["name"].(string); ok {
+						if to, hit := renames[cname]; hit {
+							cobj["name"] = to
+							changed = true
 						}
+					}
+				}
+				if changed {
+					if raw, err := json.Marshal(obj); err == nil {
+						r.ToolChoice.Raw = raw
 					}
 				}
 			}

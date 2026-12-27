@@ -228,17 +228,30 @@ func applyToolNameRenames(req *ir.Request, renames map[string]string) {
 			}
 			tc.AllowedTools = allowed
 		}
-		// 同族逐字回写的 Raw 指名选择器若指向被改名的工具，同步其 name，
-		// 否则 rawToolChoiceAlive 会误判它指向未声明工具并报有损丢弃。
+		// 同族逐字回写的 Raw 指名选择器若指向被改名的工具，同步其 name
+		//（含 chat 嵌套 custom 变体的 custom.name），否则会把旧名发给上游
+		// 或让 rawToolChoiceAlive 误判它指向未声明工具。未命中不改字节。
 		if len(tc.Raw) > 0 {
 			var obj map[string]any
 			if err := json.Unmarshal(tc.Raw, &obj); err == nil && obj != nil {
+				changed := false
 				if name, ok := obj["name"].(string); ok {
 					if to, hit := renames[name]; hit {
 						obj["name"] = to
-						if raw, err := json.Marshal(obj); err == nil {
-							tc.Raw = raw
+						changed = true
+					}
+				}
+				if cobj, ok := obj["custom"].(map[string]any); ok {
+					if cname, ok := cobj["name"].(string); ok {
+						if to, hit := renames[cname]; hit {
+							cobj["name"] = to
+							changed = true
 						}
+					}
+				}
+				if changed {
+					if raw, err := json.Marshal(obj); err == nil {
+						tc.Raw = raw
 					}
 				}
 			}
