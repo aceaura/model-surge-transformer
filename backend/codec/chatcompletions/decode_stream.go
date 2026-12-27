@@ -97,6 +97,12 @@ type streamDecoder struct {
 	// 每次合并后重跑 convertUsage 得到 IR 口径 d.usage。
 	usageWire wireUsage
 	done      bool
+	// finishedChoice0 在收到 choice 0 的 finish_reason 后置位：此后所有块已闭合，
+	// 迟到 delta 不能再往已闭合索引发孤儿增量，重复 finish_reason 也不能覆盖停因。
+	finishedChoice0 bool
+	// droppedPostFinish 是 finish_reason 之后仍携带正文/思考/工具载荷而被丢弃的
+	// choice 0 帧数（参考 new-api finishedChoices 处置），经 Notes() 报出不静默。
+	droppedPostFinish int
 }
 
 // toolSlot 是一个正在累积的工具调用。
@@ -210,6 +216,15 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 			}
 			continue
 		}
+		if d.finishedChoice0 {
+			// finish_reason 已闭合全部块：后续帧只吸收顶层 usage / service_tier /
+			// fingerprint / moderation（这些已在上面合并），忽略迟到 delta 与重复
+			// 停因——否则 slot() 会复用已闭合索引发出无开块的孤儿增量，或改写停因。
+			if hasPostFinishDeltaPayload(choice.Delta) {
+				d.droppedPostFinish++
+			}
+			continue
+		}
 		if choice.Delta != nil {
 			events, err := d.decodeDelta(*choice.Delta)
 			if err != nil {
@@ -233,9 +248,24 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 			}
 			// 块在此闭合，但 message_delta 要等 usage 帧，故不在这里发。
 			out = append(out, d.closeAll()...)
+			d.finishedChoice0 = true
 		}
 	}
 	return out, nil
+}
+
+// hasPostFinishDeltaPayload 判断 finish_reason 之后迟到帧的 delta 是否带了
+// 真实载荷（空 delta {}、null content、空串、空数组都不算），用于有损计数。
+func hasPostFinishDeltaPayload(delta *wireMessage) bool {
+	if delta == nil {
+		return false
+	}
+	if delta.ReasoningContent != "" || delta.Refusal != "" ||
+		len(delta.ToolCalls) > 0 || delta.FunctionCall != nil {
+		return true
+	}
+	s := strings.TrimSpace(string(delta.Content))
+	return s != "" && s != "null" && s != `""` && s != "[]"
 }
 
 // hasChatLogProbsPayload 判定一个 choice 的 logprobs 字段是否真带了逐 token 概率载荷。
@@ -664,6 +694,12 @@ func (d *streamDecoder) Notes() []string {
 	if d.droppedCitations > 0 {
 		notes = append(notes, codec.DroppedCitationsNote(d.droppedCitations))
 		d.droppedCitations = 0
+	}
+	if d.droppedPostFinish > 0 {
+		notes = append(notes, fmt.Sprintf(
+			"dropped %d chat stream delta chunk(s) received after finish_reason: blocks were already closed and late content cannot be delivered",
+			d.droppedPostFinish))
+		d.droppedPostFinish = 0
 	}
 	return codec.DedupeNotes(notes)
 }
