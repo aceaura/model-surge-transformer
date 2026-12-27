@@ -39,9 +39,24 @@ type streamDecoder struct {
 	// 跳过续流（SSE 以事件边界自同步，坏一帧不污染后续帧），经 Notes() 报出。
 	// 与 droppedUnknown 分账——那是「认识帧但类型不认识」，这是「帧根本解不开」。
 	droppedBadFrames int
+	// wireToIR 把当前开着的上游 content_block 索引映射到唯一 IR 块索引：
+	// 非规范代理会在 content_block_stop 后复用 index（每块都发 index:0），
+	// 直接透传 ev.Index 会让后一块覆盖前一块。nextIR 单调递增保证同一线索
+	// 索引先后承载多个块时 IR 索引互不冲突；正常递增流映射后索引不变。
+	wireToIR map[int]int
+	nextIR   int
 }
 
 func newStreamDecoder() *streamDecoder { return &streamDecoder{} }
+
+// lookupIRIndex 查当前 wire 索引对应的 IR 索引；未见过开块帧（如非规范上游直发
+// delta）时回退原索引，保持既有直发兼容行为。
+func (d *streamDecoder) lookupIRIndex(wire int) int {
+	if irIdx, ok := d.wireToIR[wire]; ok {
+		return irIdx
+	}
+	return wire
+}
 
 // Notes 实现 codec.StreamNotes。未知帧计数在读取后排干：数字要的是整流结论，
 // 重复调用不该把同一批帧再报一遍。
@@ -178,24 +193,30 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 			initThinking = block.Thinking.Text
 			block.Thinking.Text = ""
 		}
-		out := []ir.Event{{Type: ir.EvBlockStart, Index: ev.Index, Block: &block}}
+		if d.wireToIR == nil {
+			d.wireToIR = map[int]int{}
+		}
+		irIdx := d.nextIR
+		d.nextIR++
+		d.wireToIR[ev.Index] = irIdx
+		out := []ir.Event{{Type: ir.EvBlockStart, Index: irIdx, Block: &block}}
 		if initText != "" {
-			out = append(out, ir.Event{Type: ir.EvTextDelta, Index: ev.Index, Text: initText})
+			out = append(out, ir.Event{Type: ir.EvTextDelta, Index: irIdx, Text: initText})
 		}
 		if initThinking != "" {
-			out = append(out, ir.Event{Type: ir.EvThinkingDelta, Index: ev.Index, Text: initThinking})
+			out = append(out, ir.Event{Type: ir.EvThinkingDelta, Index: irIdx, Text: initThinking})
 		}
 		// 有实现在开启帧就给出完整入参且不再发增量。IR 约定入参只走增量事件，
 		// 所以补发一帧：留在块里会被下游编码器按「开启帧入参必为空」丢掉。
 		if block.ToolUse != nil && block.ToolUse.Input != "" {
 			input := block.ToolUse.Input
 			block.ToolUse.Input = ""
-			out = append(out, ir.Event{Type: ir.EvToolInput, Index: ev.Index, Text: input})
+			out = append(out, ir.Event{Type: ir.EvToolInput, Index: irIdx, Text: input})
 		}
 		if block.ServerToolUse != nil && block.ServerToolUse.Input != "" {
 			input := block.ServerToolUse.Input
 			block.ServerToolUse.Input = ""
-			out = append(out, ir.Event{Type: ir.EvToolInput, Index: ev.Index, Text: input})
+			out = append(out, ir.Event{Type: ir.EvToolInput, Index: irIdx, Text: input})
 		}
 		return out, nil
 
@@ -203,22 +224,23 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		if ev.Delta == nil {
 			return nil, nil
 		}
+		irIdx := d.lookupIRIndex(ev.Index)
 		switch ev.Delta.Type {
 		case deltaText:
-			return []ir.Event{{Type: ir.EvTextDelta, Index: ev.Index, Text: ev.Delta.Text}}, nil
+			return []ir.Event{{Type: ir.EvTextDelta, Index: irIdx, Text: ev.Delta.Text}}, nil
 		case deltaInputJSON:
 			// R9-11 官方常在 tool_use 开块后先发一条 partial_json:"" 的空增量；
 			// 空文本事件不发，避免下游误判已收到参数而跳过 "{}" 兜底或误报 IncompleteTools。
 			if ev.Delta.PartialJSON == "" {
 				return nil, nil
 			}
-			return []ir.Event{{Type: ir.EvToolInput, Index: ev.Index, Text: ev.Delta.PartialJSON}}, nil
+			return []ir.Event{{Type: ir.EvToolInput, Index: irIdx, Text: ev.Delta.PartialJSON}}, nil
 		case deltaThinking:
-			return []ir.Event{{Type: ir.EvThinkingDelta, Index: ev.Index, Text: ev.Delta.Thinking}}, nil
+			return []ir.Event{{Type: ir.EvThinkingDelta, Index: irIdx, Text: ev.Delta.Thinking}}, nil
 		case deltaSignature:
 			return []ir.Event{{
 				Type:          ir.EvSigDelta,
-				Index:         ev.Index,
+				Index:         irIdx,
 				Text:          ev.Delta.Signature,
 				SignatureFrom: Name,
 			}}, nil
@@ -231,7 +253,7 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 			if len(cs) == 0 {
 				return nil, nil
 			}
-			return []ir.Event{{Type: ir.EvCitation, Index: ev.Index, Citations: cs}}, nil
+			return []ir.Event{{Type: ir.EvCitation, Index: irIdx, Citations: cs}}, nil
 		case deltaCompaction:
 			// 服务端压缩回执：encrypted_content 官方要求下一轮逐字回传，
 			// IR 没有槽位。这是「认识但装不下」，与「连语义都不认识的型」
@@ -246,7 +268,9 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		}
 
 	case evContentBlockStop:
-		return []ir.Event{{Type: ir.EvBlockStop, Index: ev.Index}}, nil
+		irIdx := d.lookupIRIndex(ev.Index)
+		delete(d.wireToIR, ev.Index)
+		return []ir.Event{{Type: ir.EvBlockStop, Index: irIdx}}, nil
 
 	case evMessageDelta:
 		if ev.Usage != nil {
