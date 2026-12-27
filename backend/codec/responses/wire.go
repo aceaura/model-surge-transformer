@@ -108,6 +108,9 @@ type wireTool struct {
 	Parameters  json.RawMessage `json:"parameters,omitempty"`
 	// Strict 严格 schema 校验开关（官方 FunctionTool.strict）。
 	Strict *bool `json:"strict,omitempty"`
+	// Tools 是 type == "namespace" 容器工具的嵌套子工具声明
+	// （OpenAI Responses / Codex 分组容器，如 multi_agent_v1）。
+	Tools []wireTool `json:"tools,omitempty"`
 }
 
 type wireReasoning struct {

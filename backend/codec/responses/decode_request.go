@@ -86,7 +86,19 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 		out.DecodeNotes = append(out.DecodeNotes, noteToolCallIDFallback)
 	}
 
+	// 顶层函数名先占位：namespace 子工具展开出的限定名不得覆盖/撞车顶层
+	// 同名函数（无论声明先后顺序），撞车时追加 __2/__3 保证 IR 内工具名唯一。
+	takenToolNames := make(map[string]bool)
 	for _, t := range w.Tools {
+		if t.Type == "function" && t.Name != "" {
+			takenToolNames[t.Name] = true
+		}
+	}
+	for _, t := range w.Tools {
+		if t.Type == "namespace" {
+			appendNamespaceTools(out, t, takenToolNames)
+			continue
+		}
 		// 只认函数工具：web_search 之类的内建工具在上游侧执行，
 		// 本服务无法把它们表达成 IR 的工具定义。
 		//
@@ -686,6 +698,66 @@ func dataURIMediaType(head string) (string, bool) {
 		return head[:j], true
 	}
 	return head, true
+}
+
+// appendNamespaceTools 展开 Responses type=="namespace" 分组容器（参考 CLIProxyAPI
+// qualifyResponsesNamespaceToolName 与 LiteLLM namespace 展开规则）：
+// 子工具以 <namespace>__<child> 唯一限定名展开成普通 IR 函数工具，让跨族上游
+// （Anthropic/Chat/Gemini）能看到并调用它们，而不是因 type != function 整组丢弃。
+// 报损口径：展开改名本身记 rewrote（不报损）；非 function 子项或不带子工具仍跳过并报 skipped（报损）。
+func appendNamespaceTools(out *ir.Request, ns wireTool, taken map[string]bool) {
+	nsName := strings.TrimSpace(ns.Name)
+	expanded := 0
+	for _, m := range ns.Tools {
+		if m.Type != "" && m.Type != "function" {
+			out.DecodeNotes = append(out.DecodeNotes, fmt.Sprintf(
+				"skipped tool %q: unsupported type %q in namespace %q", m.Name, m.Type, ns.Name))
+			continue
+		}
+		child := strings.TrimSpace(m.Name)
+		if child == "" {
+			out.DecodeNotes = append(out.DecodeNotes, fmt.Sprintf(
+				"skipped unnamed tool member in namespace %q", ns.Name))
+			continue
+		}
+		qual := qualifyNamespaceToolName(nsName, child)
+		if taken[qual] {
+			for n := 2; ; n++ {
+				cand := fmt.Sprintf("%s__%d", qual, n)
+				if !taken[cand] {
+					qual = cand
+					break
+				}
+			}
+		}
+		taken[qual] = true
+		out.Tools = append(out.Tools, ir.Tool{
+			Name:        qual,
+			Description: m.Description,
+			Schema:      string(m.Parameters),
+			Strict:      m.Strict,
+		})
+		expanded++
+	}
+	if expanded > 0 {
+		out.DecodeNotes = append(out.DecodeNotes, fmt.Sprintf(
+			"rewrote Responses namespace tool container %q into %d qualified function tool name(s)",
+			ns.Name, expanded))
+	}
+}
+
+func qualifyNamespaceToolName(namespaceName, childName string) string {
+	childName = strings.TrimSpace(childName)
+	if childName == "" || namespaceName == "" || strings.HasPrefix(childName, "mcp__") {
+		return childName
+	}
+	if childName == namespaceName || strings.HasPrefix(childName, namespaceName+"__") {
+		return childName
+	}
+	if strings.HasSuffix(namespaceName, "__") {
+		return namespaceName + childName
+	}
+	return namespaceName + "__" + childName
 }
 
 func decodeToolChoice(raw json.RawMessage, notes *[]string) (*ir.ToolChoice, error) {
