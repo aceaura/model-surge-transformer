@@ -149,9 +149,9 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 	}
 	// safety_identifier 与 user_id 同一维度（滥用检测标识）：metadata.user_id
 	// 槽空着时映进去；两边都有时 user_id 优先，safety_identifier 由诊断报出。
-	id := req.Metadata["user_id"]
+	id := codec.SanitizeAnthropicUserID(req.Metadata["user_id"])
 	if id == "" {
-		id = req.SafetyIdentifier
+		id = codec.SanitizeAnthropicUserID(req.SafetyIdentifier)
 	}
 	if id != "" {
 		w.Metadata = &wireMetadata{UserID: id}

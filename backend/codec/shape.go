@@ -41,6 +41,7 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 		shapeAnthropicAdaptiveSampling(req, c)
 		shapeUnsupportedForcedToolChoice(req, c)
 		shapeAnthropicToolResultCache(req, c)
+		shapeAnthropicUserID(req, c)
 	}
 	if name == ProtocolChatCompletions || name == ProtocolResponses {
 		shapeOpenAIJSONSchemaName(req, c)
