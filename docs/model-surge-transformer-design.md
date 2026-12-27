@@ -7984,10 +7984,10 @@ F 编号精确集合核对（共 33 个）：主编号 17 个（`F-01`、`F-02`�
 
 | 编号 | 优先级 | 问题与证据摘要 | 设计落点（章节） | 必配回归测试 | 当前状态 |
 | --- | --- | --- | --- | --- | --- |
-| F-01 | P0 | `ir.Sanitize` 生产零调用，工具不配对与角色交替未修（`grep` 0 非测试调用；PoC P2 角色序列未拦截）。 | `§7.1`、`§16.8`（图 5 阶段 3）、`§21.4.2` | `TestEncodeFromRunsSanitizeToolPairing` | Open / 待实施 |
-| F-01a | P1 | `applyToolRenames`（`ir/tooldecl.go:102-122`）只同步 `ToolChoice.Name` 与历史 `ToolUse.Name`，漏同步 `ToolChoice.AllowedTools`（`ir/types.go:567`），白名单交集被误清空。 | `§7.1`、`§21.3.5`（`tool_schema.allowed_tools.unsynced` 兜底） | `TestApplyToolRenamesSyncsAllowedTools` | Open / 待实施 |
-| F-01b | P1 | `governToolDecls`（`ir/tooldecl.go:41-50`）在 `seen[name]` 重名检查前写 `renames[orig]=name`（`L44`），被丢弃工具的调用历史被静默嫁接给同名存活工具。 | `§7.1` | `TestGovernToolDeclsRenamesAfterDedup` | Open / 待实施 |
-| F-02 | P1 | `DecodeNotes` 双通道所有权（`transformer.go:146` 不清字段、`sanitize.go:32` 取走；PoC S6），接入 `Sanitize` 后双报或绕过丢失。 | `§16.8.1`（排水式 `DrainDecodeNotes`） | `TestDecodeNotesReportedExactlyOnce` | Open / 待实施 |
+| F-01 | P0 | `ir.Sanitize` 生产零调用，工具不配对与角色交替未修（`grep` 0 非测试调用；PoC P2 角色序列未拦截）。 | `§7.1`、`§16.8`（图 5 阶段 3）、`§21.4.2` | `TestEncodeFromRunsSanitizeToolPairing` | 已实施（2026-12-27 主链接入 `ir.Sanitize`） |
+| F-01a | P1 | `applyToolRenames`（`ir/tooldecl.go:102-122`）只同步 `ToolChoice.Name` 与历史 `ToolUse.Name`，漏同步 `ToolChoice.AllowedTools`（`ir/types.go:567`），白名单交集被误清空。 | `§7.1`、`§21.3.5`（`tool_schema.allowed_tools.unsynced` 兜底） | `TestApplyToolRenamesSyncsAllowedTools` | 已实施（2026-12-27） |
+| F-01b | P1 | `governToolDecls`（`ir/tooldecl.go:41-50`）在 `seen[name]` 重名检查前写 `renames[orig]=name`（`L44`），被丢弃工具的调用历史被静默嫁接给同名存活工具。 | `§7.1` | `TestGovernToolDeclsRenamesAfterDedup` | 已实施（2026-12-27：撞名工具确定性哈希后缀双存活+按声明登记改名） |
+| F-02 | P1 | `DecodeNotes` 双通道所有权（`transformer.go:146` 不清字段、`sanitize.go:32` 取走；PoC S6），接入 `Sanitize` 后双报或绕过丢失。 | `§16.8.1`（排水式 `DrainDecodeNotes`） | `TestDecodeNotesReportedExactlyOnce` | 已实施（2026-12-27 `ir.DrainDecodeNotes` 单次排干） |
 | F-03 | P1 | 显式 `0 < budget_tokens < 1024` 绕过 `shapeParams` 校验；Anthropic `output_config.format` 丢 `Name`/`Strict`（PoC P1 输出 500 且 0 诊断）。 | `§16.8`（`shapeParams`）、`§17.2.4`、`§21.1.3`、`§21.2.4` | `TestExplicitThinkingBudgetMin1024` | Open / 待实施 |
 | F-03b | P1 | 编码器晚期 `budgetForEffort`（`anthropic/encode_request.go:215-232`、`gemini/encode_request.go:66-80,102-114`）在 Shape 与 Strict 之后合成预算，Gemini `high`/`max` 折成整个 `maxTokens` 致正文 0 token。 | `§21.2.4`（F-03b 铁律）、`§17.2.4` | `TestNoBudgetSynthesisInEncoders`（AST 检查 + 数值预留断言） | Open / 待实施 |
 | F-04 | P0 | Strict 门禁位于 `wireparam` 之前（`transformer.go:178` vs `L182`），`Overrides` 可造 `max_tokens=100/budget=99999` 绕过（PoC P3）。 | `§16.8`（图 5 阶段 7–8）、`§16.8.2`（`ApplySafe` + 终检）、`§21.3.6` | `TestStrictAfterWireparamCannotBeBypassed` | Open / 待实施 |

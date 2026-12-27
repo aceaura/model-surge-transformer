@@ -92,9 +92,9 @@ func (t *Transformer) Outbound(name string) (codec.OutboundCodec, bool) {
 
 // ProtocolInfo 管理面能力快照条目。
 type ProtocolInfo struct {
-	Name     string            `json:"name"`
-	Inbound  bool              `json:"inbound"`
-	Outbound bool              `json:"outbound"`
+	Name     string             `json:"name"`
+	Inbound  bool               `json:"inbound"`
+	Outbound bool               `json:"outbound"`
 	Caps     codec.Capabilities `json:"caps"`
 }
 
@@ -141,9 +141,11 @@ func (t *Transformer) DecodeRequest(name string, body []byte) (DecodeResult, err
 	if err != nil {
 		return DecodeResult{}, err
 	}
+	// DrainDecodeNotes 取走即清空：本诊断列表是这批入站注记的唯一上报处，
+	// 后续 EncodeRequestFrom 再 Clone 也不会把它们当编码期说明重报一次（F-02）。
 	return DecodeResult{
 		Request:     req,
-		Diagnostics: codec.DiagnosticsFromNotes(req.DecodeNotes, name, "", codec.StageDecodeRequest),
+		Diagnostics: codec.DiagnosticsFromNotes(ir.DrainDecodeNotes(req), name, "", codec.StageDecodeRequest),
 	}, nil
 }
 
@@ -163,6 +165,17 @@ func (t *Transformer) EncodeRequestFrom(inbound string, req *ir.Request, target 
 	attempt := req.Clone()
 	attempt.Model = target.NativeModel
 
+	// 来源无关结构治理在进入目标 Shape 之前执行一次（F-01），只作用于本次
+	// Attempt 克隆件。裸 InboundCodec.DecodeRequest 直接传入的调用方若仍带
+	// DecodeNotes，在此排干并按真实 StageDecodeRequest 归位（F-02）；门面
+	// DecodeRequest 已排干的正常路径此处为空，不会双报。
+	var preDiags []codec.Diagnostic
+	if rawNotes := ir.DrainDecodeNotes(attempt); len(rawNotes) > 0 {
+		preDiags = append(preDiags, codec.DiagnosticsFromNotes(rawNotes, inbound, "", codec.StageDecodeRequest)...)
+	}
+	preDiags = append(preDiags, codec.DiagnosticsFromNotes(
+		ir.Sanitize(attempt), inbound, target.Protocol, codec.StageEncodeRequest)...)
+
 	var body []byte
 	var notes []string
 	var err error
@@ -174,7 +187,7 @@ func (t *Transformer) EncodeRequestFrom(inbound string, req *ir.Request, target 
 	if err != nil {
 		return EncodeResult{}, err
 	}
-	diags := codec.DiagnosticsFromNotes(notes, inbound, target.Protocol, codec.StageEncodeRequest)
+	diags := append(preDiags, codec.DiagnosticsFromNotes(notes, inbound, target.Protocol, codec.StageEncodeRequest)...)
 	if t.strict && codec.HasLoss(diags) {
 		return EncodeResult{}, &UnsupportedSemanticError{Diagnostics: diags}
 	}

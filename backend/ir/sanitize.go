@@ -18,22 +18,17 @@ func Sanitize(r *Request) []string {
 	if r == nil {
 		return nil
 	}
-	var notes []string
-	// 空消息列表也要走完取说明这一步：解码期的说明与消息无关，
-	// 在这里早返回等于「只声明了工具、还没说话」的第一轮请求丢掉说明。
-	if len(r.Messages) == 0 {
-		notes = append(notes, r.DecodeNotes...)
-		r.DecodeNotes = nil
-		return notes
-	}
 	// 解码阶段的说明先取走：它们描述的是「客户端发来的东西本服务承载不了」，
 	// 与后面几步的「客户端发来的东西畸形、我修了」同属对客户端的交代，
 	// 走同一个通道。取走而不是留在字段里，避免同一条说明被上报两次。
-	notes = append(notes, r.DecodeNotes...)
-	r.DecodeNotes = nil
+	notes := DrainDecodeNotes(r)
 	// 声明治理排在配对治理之前：它会改写工具名并同步历史里的 tool_use，
-	// 后续的配对判定应该看到改写后的名字。
+	// 后续的配对判定应该看到改写后的名字。空 Messages 也必须执行工具
+	// 声明清洗（首轮只带 Tools 声明未发消息的形态，F-01 空消息早退修复）。
 	notes = append(notes, governToolDecls(r)...)
+	if len(r.Messages) == 0 {
+		return notes
+	}
 	notes = append(notes, pairTools(r)...)
 	notes = append(notes, pruneEmpty(r)...)
 	// 角色交替排在清空之后：丢掉中间一条空消息会让原本被隔开的两条
@@ -474,4 +469,16 @@ func sortStrings(v []string) {
 			v[j], v[j-1] = v[j-1], v[j]
 		}
 	}
+}
+
+// DrainDecodeNotes 原子读取并清空 r.DecodeNotes（返回副本，置 r.DecodeNotes=nil）。
+// 供门面 DecodeRequest 与编码入口单次排干使用：谁排干谁负责上报，
+// 避免 Clone 复制切片后同一条入站注记在解码与编码阶段各报一次（F-02）。
+func DrainDecodeNotes(r *Request) []string {
+	if r == nil || len(r.DecodeNotes) == 0 {
+		return nil
+	}
+	out := append([]string(nil), r.DecodeNotes...)
+	r.DecodeNotes = nil
+	return out
 }

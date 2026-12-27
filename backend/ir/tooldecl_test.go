@@ -131,3 +131,97 @@ func hasNote(notes []string, want string) bool {
 	}
 	return false
 }
+
+func TestApplyToolRenamesSyncsAllowedTools(t *testing.T) {
+	req := &Request{
+		Tools: []Tool{{Name: "weather.get current"}, {Name: "other"}},
+		ToolChoice: &ToolChoice{
+			Mode:         ToolChoiceAny,
+			AllowedTools: []string{"weather.get current", "other", "weather.get current"},
+		},
+		Messages: []Message{
+			{Role: RoleUser, Content: []Block{{Type: BlockText, Text: "go"}}},
+			{Role: RoleAssistant, Content: []Block{
+				{Type: BlockToolUse, ToolUse: &ToolUse{ID: "t1", Name: "weather.get current", Input: "{}"}},
+			}},
+			{Role: RoleUser, Content: []Block{
+				{Type: BlockToolResult, ToolResult: &ToolResult{ToolUseID: "t1",
+					Content: []Block{{Type: BlockText, Text: "ok"}}}},
+			}},
+		},
+	}
+	Sanitize(req)
+	if req.Tools[0].Name != "weather.get_current" {
+		t.Fatalf("tool name not sanitized: %+v", req.Tools)
+	}
+	if got := req.ToolChoice.AllowedTools; len(got) != 2 || got[0] != "weather.get_current" || got[1] != "other" {
+		t.Fatalf("AllowedTools not renamed/deduped: %v", got)
+	}
+	if req.Messages[1].Content[0].ToolUse.Name != "weather.get_current" {
+		t.Fatal("historical ToolUse name not renamed")
+	}
+}
+
+func TestGovernToolDeclsRenamesAfterDedup(t *testing.T) {
+	// 两个不同原名清洗后撞成同一个 a_b：两家都存活且历史各自指向自己的工具。
+	req := &Request{
+		Tools: []Tool{{Name: "a_b", Description: "first"}, {Name: "a b", Description: "second"}},
+		Messages: []Message{
+			{Role: RoleUser, Content: []Block{{Type: BlockText, Text: "go"}}},
+			{Role: RoleAssistant, Content: []Block{
+				{Type: BlockToolUse, ToolUse: &ToolUse{ID: "u1", Name: "a_b", Input: "{}"}},
+				{Type: BlockToolUse, ToolUse: &ToolUse{ID: "u2", Name: "a b", Input: "{}"}},
+			}},
+			{Role: RoleUser, Content: []Block{
+				{Type: BlockToolResult, ToolResult: &ToolResult{ToolUseID: "u1", Content: []Block{{Type: BlockText, Text: "r1"}}}},
+				{Type: BlockToolResult, ToolResult: &ToolResult{ToolUseID: "u2", Content: []Block{{Type: BlockText, Text: "r2"}}}},
+			}},
+		},
+	}
+	notes := Sanitize(req)
+	if len(req.Tools) != 2 || req.Tools[0].Name == req.Tools[1].Name {
+		t.Fatalf("both colliding tools must survive with distinct names: %+v (%v)", req.Tools, notes)
+	}
+	got1 := req.Messages[1].Content[0].ToolUse.Name
+	got2 := req.Messages[1].Content[1].ToolUse.Name
+	if got1 != req.Tools[0].Name || got2 != req.Tools[1].Name {
+		t.Fatalf("historical calls misdirected: got (%q,%q), tools (%q,%q)",
+			got1, got2, req.Tools[0].Name, req.Tools[1].Name)
+	}
+
+	// 完全同名重复声明仍只保留首个，且历史 ToolUse 指向存活的首个名字。
+	dup := &Request{
+		Tools: []Tool{{Name: "a b"}, {Name: "a b"}},
+		Messages: []Message{
+			{Role: RoleUser, Content: []Block{{Type: BlockText, Text: "hi"}}},
+			{Role: RoleAssistant, Content: []Block{
+				{Type: BlockToolUse, ToolUse: &ToolUse{ID: "x1", Name: "a b", Input: "{}"}},
+			}},
+			{Role: RoleUser, Content: []Block{
+				{Type: BlockToolResult, ToolResult: &ToolResult{ToolUseID: "x1", Content: []Block{{Type: BlockText, Text: "ok"}}}},
+			}},
+		},
+	}
+	Sanitize(dup)
+	if len(dup.Tools) != 1 || dup.Messages[1].Content[0].ToolUse.Name != dup.Tools[0].Name {
+		t.Fatalf("exact duplicate handling broken: %+v / %+v", dup.Tools, dup.Messages)
+	}
+}
+
+func TestSanitizeEmptyMessagesStillGovernsTools(t *testing.T) {
+	req := &Request{
+		Tools:       []Tool{{Name: "bad name!"}},
+		ToolChoice:  &ToolChoice{Mode: ToolChoiceAny, AllowedTools: []string{"bad name!"}},
+		DecodeNotes: []string{"decode note x"},
+	}
+	notes := Sanitize(req)
+	if len(req.Tools) != 1 || req.Tools[0].Name != "bad_name_" {
+		t.Fatalf("tools not sanitized on empty messages: %+v", req.Tools)
+	}
+	if len(req.ToolChoice.AllowedTools) != 1 || req.ToolChoice.AllowedTools[0] != "bad_name_" {
+		t.Fatalf("allowedTools not synced on empty messages: %v", req.ToolChoice.AllowedTools)
+	}
+	if req.DecodeNotes != nil || !hasNote(notes, "decode note x") {
+		t.Fatalf("DecodeNotes not drained on empty messages: %v / %v", req.DecodeNotes, notes)
+	}
+}
