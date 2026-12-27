@@ -66,3 +66,42 @@ func shapeAnthropicThinkingReplay(req *ir.Request, c *noteCollector) {
 	c.drop("thinking",
 		"assistant tool_use in history has no replayed thinking blocks and no other assistant turn carries thinking: Anthropic rejects enabled thinking here ('Expected thinking or redacted_thinking, but found tool_use')")
 }
+
+// shapeAnthropicThinkingFirst 把 assistant 回合里会上线的思考块归位到 text/tool_use 之前。
+// Anthropic 官方要求思考块排在 content 最前（thinking blocks come first in content,
+// ahead of text and tool_use blocks），否则开启 thinking 时首块为 tool_use 触发 400。
+// 只重排 thinking 与非思考块的分组，思考块彼此之间、非思考块彼此之间的相对顺序均不变，
+// 不修改 Thinking 属性、不改动 thinking 参数（与 shapeAnthropicThinkingReplay 分工）。
+func shapeAnthropicThinkingFirst(req *ir.Request) {
+	for i := range req.Messages {
+		m := &req.Messages[i]
+		if m.Role != ir.RoleAssistant || len(m.Content) < 2 {
+			continue
+		}
+		seenNonThink, misplaced := false, false
+		for _, b := range m.Content {
+			if anthropicEmitsThinkingBlock(b) {
+				if seenNonThink {
+					misplaced = true
+				}
+			} else {
+				seenNonThink = true
+			}
+		}
+		if !misplaced {
+			continue
+		}
+		joined := make([]ir.Block, 0, len(m.Content))
+		for _, b := range m.Content {
+			if anthropicEmitsThinkingBlock(b) {
+				joined = append(joined, b)
+			}
+		}
+		for _, b := range m.Content {
+			if !anthropicEmitsThinkingBlock(b) {
+				joined = append(joined, b)
+			}
+		}
+		m.Content = joined
+	}
+}
