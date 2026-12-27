@@ -20,6 +20,7 @@ type streamDecoder struct {
 	errEmitted bool
 	// sawBusinessStop 记录是否见过非空 stop_reason 的 message_delta 或 message_stop。
 	sawBusinessStop bool
+	sawToolUse      bool
 	sawStopReason   bool
 	sentDelta       bool
 	stopReason      ir.StopReason
@@ -64,7 +65,9 @@ func (d *streamDecoder) Notes() []string {
 }
 
 func (d *streamDecoder) Feed(event, data string) ([]ir.Event, error) {
-	if d.irHalted {
+	// message_stop 即终态：上游多送的迟到 delta、ping 或 error 一律吞掉，
+	// 避免终态后客户端再收正文污染聚合或收到正常结束后的 error 帧。
+	if d.irHalted || d.stopped {
 		return nil, nil
 	}
 	out, split, err := codec.FeedWithSplit(event, data, d.feedOne)
@@ -156,6 +159,9 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 			if block.ServerToolUse != nil && isPlaceholderInput(block.ServerToolUse.Input) {
 				block.ServerToolUse.Input = ""
 			}
+		}
+		if block.ToolUse != nil {
+			d.sawToolUse = true
 		}
 		out := []ir.Event{{Type: ir.EvBlockStart, Index: ev.Index, Block: &block}}
 		// 有实现在开启帧就给出完整入参且不再发增量。IR 约定入参只走增量事件，
@@ -257,6 +263,23 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		return []ir.Event{out}, nil
 
 	case evMessageStop:
+		var out []ir.Event
+		// 部分兼容上游省略 message_delta（或 delta.stop_reason 为空）就直接发
+		// message_stop：不能把空 stopReason 交给下游默认成 end_turn/stop，把工具
+		// 调用谎报为普通结束。有客户端工具块时推断 tool_use，否则 end_turn，
+		// 并在 message_stop 前补发带用量的 EvMessageDelta 供各出站编码器收尾。
+		if !d.sawStopReason {
+			sr := ir.StopEndTurn
+			if d.sawToolUse {
+				sr = ir.StopToolUse
+			}
+			d.stopReason = sr
+			d.sawStopReason = true
+			d.sentDelta = true
+			out = append(out, ir.Event{Type: ir.EvMessageDelta, StopReason: sr, Usage: d.usage})
+			d.notes = append(d.notes,
+				"filled in stop_reason before message_stop: upstream omitted message_delta stop_reason; inferred "+string(sr))
+		}
 		d.stopped = true
 		d.sawBusinessStop = true
 		d.terminal.SawTerminalSignal = true
@@ -265,7 +288,8 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		}
 		d.terminal.StopReason = d.stopReason
 		d.terminal.Usage = d.usage
-		return []ir.Event{{Type: ir.EvMessageStop}}, nil
+		out = append(out, ir.Event{Type: ir.EvMessageStop})
+		return out, nil
 
 	case evError:
 		return d.emitErrorOnce(codec.WithRetryAfter(convertError(0, ev.Error), nil)), nil

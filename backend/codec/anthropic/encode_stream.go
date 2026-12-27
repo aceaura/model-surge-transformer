@@ -320,7 +320,9 @@ func marshalStartBlock(block wireBlock) (json.RawMessage, error) {
 }
 
 func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
-	if e.errored {
+	// message_stop 或错误帧发出后流已终态：后续迟到事件一律忽略，绝不在
+	// message_stop 之后再写 content_block_delta 或 SSE error。
+	if e.stopped || e.errored {
 		return nil, nil
 	}
 	// 审核回执 / 客户端关联键值回声只随 message_start / message_delta 到达；
