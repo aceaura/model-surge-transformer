@@ -232,6 +232,12 @@ func encodeMessage(m ir.Message, names *toolNameCursor, keepToolID bool) ([]wire
 			// 本协议没有 refusal part：拒绝正文并入文本而不是丢弃，
 			// 「这是拒绝」由 finishReason=SAFETY 承载。丢正文会让历史里
 			// 这一轮变成空回复，模型看不到自己拒绝过。
+			// 空文本 part 不承载信息且触发 Gemini 非空 text 校验（Vercel
+			// convert-to-google-messages.ts 同样跳过 text=="" 的 part）；
+			// 整则消息全空时下方 len(parts)>0 门控会把该条一并略过。
+			if b.Text == "" {
+				continue
+			}
 			parts = append(parts, wirePart{Text: b.Text})
 		case ir.BlockImage, ir.BlockAudio, ir.BlockDocument, ir.BlockFile:
 			if b.Media == nil {
