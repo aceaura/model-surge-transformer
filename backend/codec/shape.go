@@ -44,6 +44,7 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 		shapeAnthropicUserID(req, c)
 		shapeAnthropicUserThinkingGuard(req, c)
 		shapeAnthropicMessageTextGuard(req, c)
+		shapeAnthropicTrailingThinking(req)
 		shapeAnthropicToollessHistory(req, c)
 	}
 	if name == ProtocolChatCompletions || name == ProtocolResponses {
