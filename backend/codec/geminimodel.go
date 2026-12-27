@@ -90,3 +90,26 @@ func GeminiRejectsPenaltyParams(model string) bool {
 	}
 	return false
 }
+
+// GeminiRejectsSamplingParams 判定目标 Gemini 模型是否会对
+// temperature / topP / topK 直接返回 HTTP 400。
+// 出处：Firebase AI Logic model-parameters 文档（页面更新 2026-12-08，核对 2026-12-27）
+// https://firebase.google.com/docs/ai-logic/model-parameters ：
+// “for the Gemini TTS models and the latest Gemini Nano Banana models,
+// setting them can cause the request to fail with a 400 error.”
+// latest Nano Banana 仅收录快照与 thinking 文档共同确认的最新代精确 model ID
+// gemini-nano-banana-3；未核实的 *-image / 更早 Nano Banana 一律 fail-open，
+// 绝不用宽泛 image 子串一刀切。
+func GeminiRejectsSamplingParams(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	for _, prefix := range []string{"google/", "models/"} {
+		m = strings.TrimPrefix(m, prefix)
+	}
+	if !strings.HasPrefix(m, "gemini-") {
+		return false
+	}
+	if strings.Contains(m, "tts") {
+		return true
+	}
+	return m == "gemini-nano-banana-3"
+}

@@ -71,6 +71,7 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 		shapeGeminiLogProbs(req, c)
 		shapeGeminiSeedRange(req, c)
 		shapeGeminiPenaltyParamGate(req, c)
+		shapeGeminiSamplingParamGate(req, c)
 	}
 	if name == ProtocolResponses {
 		shapeOpenAIReasoningContext(req, c)
