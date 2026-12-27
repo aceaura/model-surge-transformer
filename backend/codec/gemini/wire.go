@@ -818,6 +818,27 @@ type wireGroundingSupport struct {
 
 type wireGroundingSegment struct {
 	Text string `json:"text,omitempty"`
+	// PartIndex 是官方 Segment.part_index：被引片段所属 Part 在 Content.parts
+	// 内的下标（google-genai Segment.part_index 文档）。缺省 nil 与 part 0 区分。
+	PartIndex *int `json:"partIndex,omitempty"`
+}
+
+// UnmarshalJSON 兼容 protojson 的 snake_case 键 part_index。
+func (s *wireGroundingSegment) UnmarshalJSON(data []byte) error {
+	type plain wireGroundingSegment
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "partIndex", "part_index", &p.PartIndex); err != nil {
+		return err
+	}
+	*s = wireGroundingSegment(p)
+	return nil
 }
 
 // wireGroundingChunk 一个接地来源块。web 是网页检索结果，retrievedContext 是

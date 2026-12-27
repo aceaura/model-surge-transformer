@@ -345,8 +345,12 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 			// Chat/Responses annotations 按递增 index 累出重复标注。
 			fresh := make([]ir.Citation, 0, len(cits))
 			for _, c := range cits {
-				if !d.emittedCiteURLs[c.URL] {
-					d.emittedCiteURLs[c.URL] = true
+				// 去重键是 (URL, CitedText)：同一来源可支撑多个不同片段，
+				// 仅按 URL 去重会把后几段引用吞掉；而重复帧携带的同一来源
+				// 同一片段仍按键去重（无 CitedText 时退化为按 URL 去重）。
+				key := c.URL + "\x00" + c.CitedText
+				if !d.emittedCiteURLs[key] {
+					d.emittedCiteURLs[key] = true
 					fresh = append(fresh, c)
 				}
 			}
@@ -588,54 +592,102 @@ func droppedResponseMediaNote(p wirePart) string {
 // anthropic 的 citations 填的是同一个槽位，gemini 上游此前整路静默丢弃。
 //
 // 只保全来源身份（URL+标题+被引原文），不携带数字范围：gemini 的
-// startIndex/endIndex 是相对候选**全文**的**字节**偏移，而 ir.Citation.Start/End
+// startIndex/endIndex 是相对所属 Part 的**字节**偏移（官方 Segment 文档），而 ir.Citation.Start/End
 // 是单个文本块内的 **rune** 偏移，且流式正文按累计/回退帧下发（见
 // classifyText），字节→rune 换算在这条路径上不可靠——错位的引用会把来源挂到
 // 错误的文字段上，比不带范围更糟。范围缺席时 HasRange 为假，下游编码器照常
 // 按「只有 URL 的引用」处置，Portable 仍为真，来源身份不丢。
 func candidateCitations(c wireCandidate) []ir.Citation {
+	cits, _ := candidateCitationsWithParts(c)
+	return cits
+}
+
+// candidateCitationsWithParts 与 candidateCitations 同批引用，额外返回平行
+// 的 partHints：由 groundingSupports.segment.partIndex 指出的原 Part 下标，
+// 非 grounding 片段或上游未给 partIndex 时为 -1。非流式据此把引用挂到对应
+// Part 产出的文本块，而不是把所有来源都堆到第一个文本块上。
+func candidateCitationsWithParts(c wireCandidate) ([]ir.Citation, []int) {
 	var out []ir.Citation
-	seen := map[string]bool{}
-	add := func(url, title, cited string) {
-		if url == "" || seen[url] {
+	var hints []int
+	seenURL := map[string]bool{}
+	bareIdx := map[string]int{} // 仅当该 URL 仍是一条无 CitedText 的裸条目时 >=0
+	seenSeg := map[string]bool{}
+	add := func(url, title, cited string, partHint int) {
+		if url == "" {
 			return
 		}
-		seen[url] = true
+		if cited == "" {
+			if seenURL[url] {
+				return
+			}
+			seenURL[url] = true
+			bareIdx[url] = len(out)
+			out = append(out, ir.Citation{URL: url, Title: title})
+			hints = append(hints, -1)
+			return
+		}
+		segKey := url + "\x00" + cited
+		if seenSeg[segKey] {
+			return
+		}
+		seenSeg[segKey] = true
+		seenURL[url] = true
+		// 同 URL 若已有裸来源（如 citationSources 只给了 URI），首段引用
+		// 升级该条目补齐 CitedText，避免同一 URL 同时出现裸条与片段条；
+		// 后续不同片段另起条目，官方支持同一 URL 多处高亮（Bifrost 同此）。
+		if bi, ok := bareIdx[url]; ok && bi >= 0 {
+			out[bi].CitedText = cited
+			bareIdx[url] = -1
+			if partHint >= 0 {
+				hints[bi] = partHint
+			}
+			return
+		}
 		out = append(out, ir.Citation{URL: url, Title: title, CitedText: cited})
+		hints = append(hints, partHint)
 	}
 	if c.CitationMetadata != nil {
 		for _, s := range c.CitationMetadata.CitationSources {
-			add(s.URI, "", "")
+			add(s.URI, "", "", -1)
 		}
 	}
-	if c.GroundingMetadata != nil {
-		citedIdx := map[int]bool{}
-		segText := map[int]string{}
-		for _, s := range c.GroundingMetadata.GroundingSupports {
-			for _, idx := range s.GroundingChunkIndices {
-				if idx >= 0 && idx < len(c.GroundingMetadata.GroundingChunks) {
-					citedIdx[idx] = true
-					if s.Segment != nil && s.Segment.Text != "" {
-						if _, ok := segText[idx]; !ok {
-							segText[idx] = s.Segment.Text
-						}
+	if gm := c.GroundingMetadata; gm != nil {
+		if len(gm.GroundingSupports) > 0 {
+			// 官方 GroundingSupport 是「一段文字 -> 多个来源」：按
+			// (support, chunkIdx) 逐对产出引用（对齐 Bifrost），多源片段
+			// 与同 URL 多段被引都不能按 chunk/URL 折叠掉。
+			for _, s := range gm.GroundingSupports {
+				cited := ""
+				partHint := -1
+				if s.Segment != nil {
+					cited = s.Segment.Text
+					if s.Segment.PartIndex != nil {
+						partHint = *s.Segment.PartIndex
 					}
 				}
-			}
-		}
-		for i, ch := range c.GroundingMetadata.GroundingChunks {
-			if ch.Web != nil {
-				if len(c.GroundingMetadata.GroundingSupports) > 0 {
-					if !citedIdx[i] {
+				for _, idx := range s.GroundingChunkIndices {
+					if idx < 0 || idx >= len(gm.GroundingChunks) {
 						continue
 					}
-					add(ch.Web.URI, ch.Web.Title, segText[i])
-				} else {
-					add(ch.Web.URI, ch.Web.Title, "")
+					ch := gm.GroundingChunks[idx]
+					if ch.Web != nil && ch.Web.URI != "" {
+						add(ch.Web.URI, ch.Web.Title, cited, partHint)
+					}
 				}
 			}
-			if ch.RetrievedContext != nil {
-				add(ch.RetrievedContext.URI, ch.RetrievedContext.Title, ch.RetrievedContext.Text)
+			for _, ch := range gm.GroundingChunks {
+				if ch.RetrievedContext != nil {
+					add(ch.RetrievedContext.URI, ch.RetrievedContext.Title, ch.RetrievedContext.Text, -1)
+				}
+			}
+		} else {
+			for _, ch := range gm.GroundingChunks {
+				if ch.Web != nil {
+					add(ch.Web.URI, ch.Web.Title, "", -1)
+				}
+				if ch.RetrievedContext != nil {
+					add(ch.RetrievedContext.URI, ch.RetrievedContext.Title, ch.RetrievedContext.Text, -1)
+				}
 			}
 		}
 	}
@@ -646,11 +698,11 @@ func candidateCitations(c wireCandidate) []ir.Citation {
 		for _, um := range c.UrlContextMetadata.UrlMetadata {
 			switch um.UrlRetrievalStatus {
 			case "", "UNSPECIFIED", "SUCCESS":
-				add(um.RetrievedUrl, "", "")
+				add(um.RetrievedUrl, "", "", -1)
 			}
 		}
 	}
-	return out
+	return out, hints
 }
 
 // countCitationLicenses 数候选的引用来源里携带非空 license 的条数。官方
@@ -1082,7 +1134,7 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		}
 		// 来源标注（grounding/citation metadata）在候选级到达，映射成 ir.Citation
 		// 后挂到本候选的文本块上；候选没有正文块可挂时计入丢弃、经注记报出。
-		cits := candidateCitations(cand)
+		cits, citePartHints := candidateCitationsWithParts(cand)
 		// 引用来源的 license：与流式同判据。在 Content==nil 提前 continue 之前先计，
 		// 否则无正文块的候选携带的 license 会漏计。
 		citationLicenses += countCitationLicenses(cand)
@@ -1091,7 +1143,8 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 			continue
 		}
 		textBlockIdx := -1
-		for _, p := range cand.Content.Parts {
+		partToIRText := map[int]int{}
+		for partOrd, p := range cand.Content.Parts {
 			switch {
 			case p.FunctionCall != nil:
 				calls++
@@ -1129,6 +1182,7 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 					if textBlockIdx < 0 {
 						textBlockIdx = len(out.Content)
 					}
+					partToIRText[partOrd] = len(out.Content)
 					out.Content = append(out.Content, ir.Block{Type: ir.BlockText, Text: text})
 				}
 				if p.ThoughtSignature != "" {
@@ -1162,7 +1216,29 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		}
 		if len(cits) > 0 {
 			if textBlockIdx >= 0 {
-				out.Content[textBlockIdx].Citations = append(out.Content[textBlockIdx].Citations, cits...)
+				for i, cit := range cits {
+					// 优先按官方 segment.partIndex 定位到该 Part 产出的文本块；
+					// 未给 partIndex 时退回按 CitedText 包含关系定位；都不行
+					// 才退回首个文本块（无范围标注的历史兜底行为）。
+					target := -1
+					if i < len(citePartHints) && citePartHints[i] >= 0 {
+						if bi, ok := partToIRText[citePartHints[i]]; ok {
+							target = bi
+						}
+					}
+					if target < 0 && cit.CitedText != "" {
+						for bi, b := range out.Content {
+							if b.Type == ir.BlockText && strings.Contains(b.Text, cit.CitedText) {
+								target = bi
+								break
+							}
+						}
+					}
+					if target < 0 {
+						target = textBlockIdx
+					}
+					out.Content[target].Citations = append(out.Content[target].Citations, cit)
+				}
 			} else {
 				droppedCitations += len(cits)
 			}
