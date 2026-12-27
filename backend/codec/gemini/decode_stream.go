@@ -291,7 +291,7 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 		mergeGeminiUsageSnapshot(&d.usageWire, *frame.UsageMetadata, data)
 		merged, _ := convertUsage(d.usageWire)
 		d.usage = &merged
-		if t := normalizeServiceTier(frame.UsageMetadata.ServiceTier); t != "" {
+		if t := usageTierEcho(*frame.UsageMetadata); t != "" {
 			d.serviceTier = t
 		}
 	}
@@ -1136,7 +1136,7 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		// 档位回声随 usageMetadata 到达：此前不读→gemini 上游的实际执行档位
 		// 静默丢失、客户端看不到也无注记。归一后原值进 IR，跨族由入站编码器
 		// 的 MapServiceTierEcho/TierEchoDropNote 处理。
-		out.ServiceTier = normalizeServiceTier(w.UsageMetadata.ServiceTier)
+		out.ServiceTier = usageTierEcho(*w.UsageMetadata)
 	}
 	if w.PromptFeedback != nil {
 		if br := w.PromptFeedback.BlockReason; isPromptBlockReason(br) && !candidatesHaveParts(w.Candidates) {
@@ -1587,6 +1587,22 @@ func convertError(status int, e *wireError) *ir.Error {
 	// 状态串（RESOURCE_EXHAUSTED 之类）是流内错误帧唯一的分类依据：
 	// 那里没有 HTTP 状态码，不看它限流就会被归成目标故障去冷却。
 	return finish(ir.NewError(codec.KindFor(status, e.Status, msg), status, e.Status, msg))
+}
+
+// usageTierEcho 提取上游实际执行档位：Vertex 系响应常以 trafficType 回显
+// （ON_DEMAND / ON_DEMAND_PRIORITY / ON_DEMAND_FLEX），与 Bifrost
+// mapGeminiTrafficTypeToBifrost + 先 trafficType 后 serviceTier 的口径一致；
+// trafficType 未识别或缺省时回落到 serviceTier 原值归一。
+func usageTierEcho(u wireUsage) string {
+	switch u.TrafficType {
+	case "ON_DEMAND":
+		return "default"
+	case "ON_DEMAND_PRIORITY":
+		return "priority"
+	case "ON_DEMAND_FLEX":
+		return "flex"
+	}
+	return normalizeServiceTier(u.ServiceTier)
 }
 
 // normalizeServiceTier 把 gemini 的档位回声归一进 IR 的原值口径。

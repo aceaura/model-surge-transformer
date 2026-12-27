@@ -953,6 +953,10 @@ type wireUsage struct {
 	// 计费/优先级档位、也没有任何注记，与 anthropic/chat/responses 三族都捕获
 	// tier echo 不对称。归一与透传见 decode_stream.go normalizeServiceTier。
 	ServiceTier string `json:"serviceTier,omitempty"`
+	// TrafficType 是 Vertex/Gemini usageMetadata 的实际流量类型回显
+	//（ON_DEMAND/ON_DEMAND_PRIORITY/ON_DEMAND_FLEX 等），与 serviceTier
+	// 一样能标识执行档位；Bifrost 优先读 trafficType 再回落 serviceTier。
+	TrafficType string `json:"trafficType,omitempty"`
 	// 以下五个 *TokensDetails 是官方 UsageMetadata 按模态（TEXT/IMAGE/AUDIO/
 	// VIDEO）拆分的 token 明细，元素为 ModalityTokenCount{modality,tokenCount}。
 	// 此前全未建模→多模态 gemini 上游返回时被 json.Unmarshal 静默吞掉，与已保全
@@ -1019,6 +1023,7 @@ func (w *wireUsage) UnmarshalJSON(data []byte) error {
 		{"toolUsePromptTokenCount", "tool_use_prompt_token_count", &p.ToolUsePromptTokenCount},
 		{"totalTokenCount", "total_token_count", &p.TotalTokenCount},
 		{"serviceTier", "service_tier", &p.ServiceTier},
+		{"trafficType", "traffic_type", &p.TrafficType},
 		{"promptTokensDetails", "prompt_tokens_details", &p.PromptTokensDetails},
 		{"candidatesTokensDetails", "candidates_tokens_details", &p.CandidatesTokensDetails},
 		{"responseTokensDetails", "response_tokens_details", &p.ResponseTokensDetails},
