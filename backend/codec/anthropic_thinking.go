@@ -51,13 +51,15 @@ func shapeAnthropicThinkingModelCaps(req *ir.Request, caps Capabilities, c *note
 		return
 	}
 
-	// 明确关闭思考：对恒开思考的模型省略 disabled 而非发送 disabled。
+	// 明确关闭思考：对恒开思考的模型（或 Opus 5 / Haiku 5 在 xhigh/max
+	// effort 下）省略 disabled 而非发送 disabled。
 	if t.Off() {
-		if anthropicRejectsDisabledThinking(m) {
+		if anthropicRejectsDisabledThinking(m, t.Effort) {
 			t.Enabled = nil
 			t.Adaptive = false
+			eff := strings.ToLower(strings.TrimSpace(t.Effort))
 			c.drop("thinking.type disabled", fmt.Sprintf(
-				"model %s keeps adaptive thinking always on and rejects disabled, omitted the disabled thinking flag so the request is accepted (the model may still think)", req.Model))
+				"model %s rejects disabled thinking (always-on family or effort %q on Opus 5/Haiku 5), omitted the disabled thinking flag so the request is accepted (the model may still think)", req.Model, eff))
 		}
 		return
 	}
@@ -182,12 +184,21 @@ func shapeAnthropicAdaptiveSampling(req *ir.Request, c *noteCollector) {
 	}
 }
 
-func anthropicRejectsDisabledThinking(m string) bool {
+// anthropicRejectsDisabledThinking 镜像 Bifrost RejectsDisabledThinking 的
+// 模型名回退规则：Fable/Mythos 与 Opus/Sonnet 5.5 恒拒 disabled；Opus 5 与
+// Haiku 5 在 effort 为 xhigh 或 max 时也拒 disabled（上游 400）。
+func anthropicRejectsDisabledThinking(m, effort string) bool {
 	if anthropicIsFableFamily(m) {
 		return true
 	}
 	for _, tok := range []string{"opus-5-5", "opus-5.5", "sonnet-5-5", "sonnet-5.5"} {
 		if strings.Contains(m, tok) {
+			return true
+		}
+	}
+	if strings.Contains(m, "opus-5") || strings.Contains(m, "haiku-5") {
+		switch strings.ToLower(strings.TrimSpace(effort)) {
+		case "xhigh", "max":
 			return true
 		}
 	}
