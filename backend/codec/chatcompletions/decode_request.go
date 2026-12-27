@@ -51,8 +51,9 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	}
 	out.StopSequences = stop
 
+	seenConversation := false
 	for i, m := range w.Messages {
-		if err := appendMessage(out, m); err != nil {
+		if err := appendMessage(out, m, &seenConversation); err != nil {
 			return nil, badRequest(fmt.Sprintf("messages[%d]: %v", i, err))
 		}
 	}
@@ -212,20 +213,56 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	return out, nil
 }
 
+// inlineSystemReminderBlocks 把会话中段的 system/developer 文本块包进
+// <system-reminder> 标签；纯空白文本块丢弃避免空壳标签，非文本块原样保留。
+func inlineSystemReminderBlocks(blocks []ir.Block) []ir.Block {
+	out := make([]ir.Block, 0, len(blocks))
+	for _, b := range blocks {
+		if b.Type == ir.BlockText {
+			if strings.TrimSpace(b.Text) == "" {
+				continue
+			}
+			b.Text = "<system-reminder>\n" + b.Text + "\n</system-reminder>"
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
 // appendMessage 把一条 wire 消息并入 IR。
 //
 // 本协议把系统提示、工具结果都表达为消息，而 IR 分别放在 System 字段与
 // 消息内的块，因此这里是一对多的展开而非逐条映射。
-func appendMessage(out *ir.Request, m wireMessage) error {
+func appendMessage(out *ir.Request, m wireMessage, seenConversation *bool) error {
 	switch m.Role {
 	case roleSystem, roleDeveloper:
 		blocks, err := decodeContent(m.Content)
 		if err != nil {
 			return err
 		}
-		out.System = append(out.System, blocks...)
+		// 仅会话开始前的连续 system/developer 消息上提为顶层系统提示。
+		// 会话中段（已有 user/assistant/tool 回合之后）的 system/developer
+		// 若并入 req.System，会被出站编码器重排到整个 prompt 最前：既颠倒
+		// 指令与历史的作用顺序，又使其后的缓存前缀失效。改为按原位置内联
+		// 成 <system-reminder> 文本块放进 user 回合（与 Bifrost 一致）。
+		if !*seenConversation {
+			out.System = append(out.System, blocks...)
+			return nil
+		}
+		wrapped := inlineSystemReminderBlocks(blocks)
+		if len(wrapped) == 0 {
+			return nil
+		}
+		out.Messages = append(out.Messages, ir.Message{
+			Role:    ir.RoleUser,
+			Name:    m.Name,
+			Content: wrapped,
+		})
 		return nil
+	}
+	*seenConversation = true
 
+	switch m.Role {
 	case roleTool:
 		blocks, err := decodeContent(m.Content)
 		if err != nil {

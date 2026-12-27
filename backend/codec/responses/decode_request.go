@@ -55,15 +55,29 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 		}
 	}
 	rewroteCallID := false
+	seenConversation := false
 	for i, raw := range items {
 		var item wireItem
 		if err := json.Unmarshal(raw, &item); err != nil {
+			seenConversation = true
 			// 整条解不动但带 type：归不透明条目，同族逐字回吐（见 appendItem）。
 			if wt := itemTypeOf(raw); wt != "" {
 				appendOpaqueItem(out, wt, raw)
 				continue
 			}
 			return nil, badRequest(fmt.Sprintf("input[%d]: %v", i, err))
+		}
+		probeKind := item.Type
+		if probeKind == "" && item.Role != "" {
+			probeKind = itemMessage
+		}
+		// 会话开始前的连续 system/developer 条目并入 req.System；会话中途
+		// 出现的 system/developer 条目保持原位置内联，不上提重排（同 Chat）。
+		midSystem := false
+		if probeKind == itemMessage && (item.Role == roleSystem || item.Role == roleDeveloper) {
+			midSystem = seenConversation
+		} else {
+			seenConversation = true
 		}
 		switch item.Type {
 		case itemFunctionCall, itemCustomToolCall:
@@ -79,7 +93,7 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 				item.CallID = newID
 			}
 		}
-		if err := appendItem(out, item, raw); err != nil {
+		if err := appendItem(out, item, raw, midSystem); err != nil {
 			return nil, badRequest(fmt.Sprintf("input[%d]: %v", i, err))
 		}
 	}
@@ -260,12 +274,28 @@ func rejectStrayRefusal(blocks []ir.Block, role string) error {
 	return nil
 }
 
+// inlineSystemReminderBlocks 把会话中段的 system/developer 文本块包进
+// <system-reminder> 标签；纯空白文本块丢弃避免空壳标签，非文本块原样保留。
+func inlineSystemReminderBlocks(blocks []ir.Block) []ir.Block {
+	out := make([]ir.Block, 0, len(blocks))
+	for _, b := range blocks {
+		if b.Type == ir.BlockText {
+			if strings.TrimSpace(b.Text) == "" {
+				continue
+			}
+			b.Text = "<system-reminder>\n" + b.Text + "\n</system-reminder>"
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
 // appendItem 把一个条目并入 IR。raw 是该条目的线上原文，未知条目类型整块
 // 归不透明时要靠它逐字保真（wireItem 只认得已建模的键）。
 //
 // 条目类型比消息角色更细：function_call 与 function_call_output 是独立条目，
 // 而 IR 把它们当成消息里的块，所以这里要合并进相邻的消息而非各自成条。
-func appendItem(out *ir.Request, item wireItem, raw json.RawMessage) error {
+func appendItem(out *ir.Request, item wireItem, raw json.RawMessage, midSystem bool) error {
 	// 缺 type 时按 role 推断：本协议允许省略 type 写成裸消息。
 	kind := item.Type
 	if kind == "" && item.Role != "" {
@@ -289,7 +319,12 @@ func appendItem(out *ir.Request, item wireItem, raw json.RawMessage) error {
 			if err := rejectStrayRefusal(blocks, item.Role); err != nil {
 				return err
 			}
-			out.System = append(out.System, blocks...)
+			if midSystem {
+				// 内联成 user 文本块，itemID 传空以免覆盖前一条消息的同族 ID。
+				appendBlocks(out, ir.RoleUser, inlineSystemReminderBlocks(blocks), "")
+			} else {
+				out.System = append(out.System, blocks...)
+			}
 		case roleAssistant:
 			appendBlocks(out, ir.RoleAssistant, blocks, item.ID)
 			// phase 是 assistant message 条目的阶段标记（commentary|final_answer），
