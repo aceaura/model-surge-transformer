@@ -3,6 +3,7 @@ package ir
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -168,6 +169,22 @@ func applyToolRenames(r *Request, renames map[string]string) {
 				}
 			}
 			r.ToolChoice.AllowedTools = allowed
+		}
+		// 同族逐字回写的 Raw 指名选择器若引用被改名工具，必须同步其 name：
+		// 编码器 Raw 优先于结构化 Name 回写，漏改会把旧名发到上游造成
+		// tool_choice 指向未声明工具。新字节另起切片，不改共享底稿。
+		if len(r.ToolChoice.Raw) > 0 {
+			var obj map[string]any
+			if err := json.Unmarshal(r.ToolChoice.Raw, &obj); err == nil && obj != nil {
+				if name, ok := obj["name"].(string); ok {
+					if to, hit := renames[name]; hit {
+						obj["name"] = to
+						if raw, err := json.Marshal(obj); err == nil {
+							r.ToolChoice.Raw = raw
+						}
+					}
+				}
+			}
 		}
 	}
 	for mi := range r.Messages {
