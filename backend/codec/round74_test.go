@@ -134,8 +134,8 @@ func TestR74TransformationsGatedOnDelivery(t *testing.T) {
 }
 
 // ④ image detail 只在图片确实送达时才报；file_id 无从投递时不再叠报（那条措辞断言
-// 「上游会切图、计费不同」，对没送达的图是假话）。anthropic 收 file 引用（ImageFileRef
-// 真），file_id 图片可投递，detail 仍应报——与 TestForeignImageFileRefDeliveredDetailStillNoted 一致。
+// 「上游会切图、计费不同」，对没送达的图是假话）。anthropic 的 ImageFileRef 为假，
+// file_id 图片无从投递，detail 不报、只报整块 image file reference。
 func TestR74DetailGatedOnDelivery(t *testing.T) {
 	// gemini：ImageDetail 假、ImageFileRef 假。file_id-only 图片无从投递 → 不报 detail，
 	// 但整块「image file reference」必须在。
@@ -162,13 +162,14 @@ func TestR74DetailGatedOnDelivery(t *testing.T) {
 		t.Errorf("gemini 内联图片应报 detail 丢弃：%v", geminiData)
 	}
 
-	// anthropic：ImageFileRef 真，file_id 图片可投递；ImageDetail 假 → detail 仍报。
+	// anthropic：ImageFileRef 假（官方 image source 不含 file），file_id 图片无从投递 →
+	// 不报 detail，只报整块 image file reference 丢弃。
 	antRef := r74lossy(t, codec.ProtocolAnthropic, r74imageReq(&ir.Media{FileID: "file-x", Detail: "high"}))
-	if r74count(antRef, "image detail") != 1 {
-		t.Errorf("anthropic file_id 图片可投递，detail 应照常报：%v", antRef)
+	if r74count(antRef, "image detail") != 0 {
+		t.Errorf("anthropic file_id 图片无从投递却报了 detail：%v", antRef)
 	}
-	if r74count(antRef, "image file reference") != 0 {
-		t.Errorf("anthropic 原生收 file 引用，不该报 file reference 丢弃：%v", antRef)
+	if r74count(antRef, "image file reference") != 1 {
+		t.Errorf("anthropic file_id 图片应报恰一条 image file reference：%v", antRef)
 	}
 }
 

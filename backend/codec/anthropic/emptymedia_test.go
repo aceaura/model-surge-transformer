@@ -7,13 +7,10 @@ import (
 	"github.com/aceaura/model-surge-transformer/backend/ir"
 )
 
-// 只带 file_id 的文档（无 base64/URL）：anthropic 官方 document_block 的 source
-// union 含 FileDocumentSourceParam（{type:"file",file_id}），故应编出**合法的 file
-// 源**逐字投递，而不是早先误以为的「缺 data 的非法 base64 源」→ 整块跳过。轮次48
-// 据 anthropic-sdk-python 核实修正：本族原生收文件引用，同族往返无损、不报有损注记。
-// （真正三载体全空、连 file_id 都没有的空壳文档仍走跳过分支，见 TestEncodeSkipsEmptyShellAudio
-// 的同型逻辑与 imagefidelity 的空壳图片用例。）
-func TestEncodeEmitsFileSourceForFileIDOnlyDocument(t *testing.T) {
+// 只带 file_id 的文档（无 base64/URL）：官方 anthropic 0.105.2 的 document source union
+// 实测只有 base64/url/plain_text/content，不含 {type:"file",file_id}。出站必须整块跳过
+// （不伪造 file 源也不写缺 data 的 base64 源），保留同消息文本并报「未作为媒体投递」注记。
+func TestEncodeSkipsFileIDOnlyDocumentWithoutFabricatingFileSource(t *testing.T) {
 	req := &ir.Request{
 		Model: "m",
 		Messages: []ir.Message{{
@@ -29,27 +26,20 @@ func TestEncodeEmitsFileSourceForFileIDOnlyDocument(t *testing.T) {
 		t.Fatalf("encode: %v", err)
 	}
 	s := string(body)
-	if !strings.Contains(s, `"type":"document"`) || !strings.Contains(s, `"type":"file"`) ||
-		!strings.Contains(s, `"file_id":"file-abc"`) {
-		t.Fatalf("file_id-only 文档没编出合法 file 源: %s", s)
+	if strings.Contains(s, `"type":"file"`) || strings.Contains(s, "file-abc") || strings.Contains(s, `"type":"base64"`) {
+		t.Fatalf("file_id-only 文档编出了非法源: %s", s)
 	}
-	// 不得编出缺 data 的非法 base64 源。
-	if strings.Contains(s, `"type":"base64"`) {
-		t.Fatalf("编出了非法 base64 源: %s", s)
-	}
-	// 文件名随 document.title 带回。
-	if !strings.Contains(s, `"title":"x.pdf"`) {
-		t.Errorf("文档文件名没随 title 带回: %s", s)
-	}
-	// 文本部件仍在，消息没被拖空。
 	if !strings.Contains(s, "read this") {
 		t.Fatalf("同消息的文本部件被误伤: %s", s)
 	}
-	// 同族可投递，不该报「无可投递载荷」。
+	found := false
 	for _, n := range notes {
-		if strings.Contains(n, "no payload") {
-			t.Fatalf("file 源可投递，不该报有损注记: %v", notes)
+		if strings.Contains(n, "document blocks") && strings.Contains(n, "it is not sent as media") {
+			found = true
 		}
+	}
+	if !found {
+		t.Fatalf("缺文档 file_id 未投递的有损注记: %v", notes)
 	}
 }
 

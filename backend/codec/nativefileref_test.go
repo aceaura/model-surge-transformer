@@ -11,9 +11,9 @@ import (
 // 引用时，能否投递取决于目标协议有没有原生文件引用槽位（caps.NativeFileRef）。
 // chat_completions 的 file part、responses 的 input_file 逐字带回，不算损耗，
 // 不得报「无可投递载荷」；gemini 降级为文本，仍要报。anthropic 没有通用文件
-// part（NativeFileRef 假），但有按类型定死的 document file 源
-//（FileDocumentSourceParam）：文档的 file_id 引用同族可逐字投递、不报，而音频与
-// 未知类型通用文件仍无从投递、照报（见下方 anthropic 专项用例）。
+// part（NativeFileRef 假），官方 document/image source union 也不含 file
+// （见 TestDescribeLossyAnthropicDocFileRefNoted / TestDescribeLossyAnthropicImageFileRefNoted），
+// 故 anthropic 上一切只剩 file_id 的媒体都无从投递、照报（见下方 anthropic 专项用例）。
 // 三载体（含 file_id）全空时所有目标都无从编起，一律报。此前判据只看
 // !HasPayload()（FileID 刻意不算载荷），对 chat/responses 误报成「没当媒体发」。
 
@@ -54,9 +54,9 @@ func TestDescribeLossyTrulyEmptyDocumentNotedRegardless(t *testing.T) {
 func TestNativeFileRefCapabilityMatchesEncoders(t *testing.T) {
 	// 事实出处对齐：NativeFileRef 指「通用文件引用槽位，document/file/audio 皆可
 	// 凭 file_id 投递」。只有 chat_completions（file part）与 responses（input_file）
-	// 满足，故这两族为真。anthropic 只有按类型定死的 image / document(PDF) file 源
-	//（图片走 ImageFileRef，文档见 TestDescribeLossyAnthropicDocFileRefSilent），
-	// 音频与通用文件无从投递 → NativeFileRef 仍为假；gemini 降级为文本，亦为假。
+	// 满足，故这两族为真。anthropic 官方 image/document source union 不含 file
+	//（ImageFileRef 与 NativeFileRef 皆为假，见下方两条 anthropic 专项用例），
+	// 图片、文档、音频与通用文件凭 file_id 均无从投递；gemini 降级为文本，亦为假。
 	want := map[string]bool{
 		ProtocolAnthropic:       false,
 		ProtocolChatCompletions: true,
@@ -74,16 +74,16 @@ func TestNativeFileRefCapabilityMatchesEncoders(t *testing.T) {
 	}
 }
 
-// anthropic 的 document file 源（FileDocumentSourceParam）：文档只带 file_id 时
-// 同族可逐字投递，不报「无可投递载荷」。
-func TestDescribeLossyAnthropicDocFileRefSilent(t *testing.T) {
+// anthropic 没有官方 document file 源（官方 0.105.2 source union 不含 file）：
+// 文档只带 file_id 时出站跳过，必须报「无可投递载荷」。
+func TestDescribeLossyAnthropicDocFileRefNoted(t *testing.T) {
 	oc, ok := Outbound(ProtocolAnthropic)
 	if !ok {
 		t.Fatalf("Outbound(anthropic) 不可用")
 	}
 	got := strings.Join(DescribeLossy(docRefReq("file_abc"), ProtocolAnthropic, oc.Caps()), "\n")
-	if strings.Contains(got, "it is not sent as media") {
-		t.Errorf("anthropic 文档 file_id 引用应可投递、不该报无可投递载荷:\n%s", got)
+	if !strings.Contains(got, "it is not sent as media") {
+		t.Errorf("anthropic 文档 file_id 引用无从投递、应报无可投递载荷:\n%s", got)
 	}
 }
 
@@ -103,21 +103,20 @@ func TestDescribeLossyAnthropicAudioFileRefStillNoted(t *testing.T) {
 	}
 }
 
-// anthropic 的 image file 源（FileImageSourceParam）：图片只带 file_id 时同族可
-// 逐字投递（ImageFileRef 为真），不报「图片引用无从投递」。
-func TestDescribeLossyAnthropicImageFileRefSilent(t *testing.T) {
+// anthropic 图片 file_id 无官方源可投递（ImageFileRef 假）：报「图片引用无从投递」。
+func TestDescribeLossyAnthropicImageFileRefNoted(t *testing.T) {
 	oc, ok := Outbound(ProtocolAnthropic)
 	if !ok {
 		t.Fatalf("Outbound(anthropic) 不可用")
 	}
-	if !oc.Caps().ImageFileRef {
-		t.Fatalf("anthropic ImageFileRef 应为真（官方 image_block 含 FileImageSourceParam）")
+	if oc.Caps().ImageFileRef {
+		t.Fatalf("anthropic ImageFileRef 应为假（官方 image_block source 不含 file）")
 	}
 	req := &ir.Request{Messages: msg(ir.Block{
 		Type: ir.BlockImage, Media: &ir.Media{FileID: "file_img"},
 	})}
 	got := strings.Join(DescribeLossy(req, ProtocolAnthropic, oc.Caps()), "\n")
-	if strings.Contains(got, "cannot point at a file-service id") {
-		t.Errorf("anthropic 图片 file_id 引用应可投递、不该报图片引用丢失:\n%s", got)
+	if !strings.Contains(got, "cannot point at a file-service id") {
+		t.Errorf("anthropic 图片 file_id 引用无从投递、应报图片引用丢失:\n%s", got)
 	}
 }

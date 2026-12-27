@@ -140,13 +140,10 @@ func (outboundCodec) Caps() codec.Capabilities {
 		// 官方 Tool.strict：schema 严格校验保证。
 		ToolStrict: true,
 		Images:     true,
-		// 官方 image_block_param 的 source union 含 FileImageSourceParam
-		// （{type:"file",file_id}），图片可只凭上游文件服务 id 投递且仍是图片，
-		// 与 responses input_image.file_id 同维 → 图片 file_id 引用对 anthropic
-		// 无损。注意 NativeFileRef 仍为假：anthropic 没有「通用文件 part」，只有
-		// 按类型定死的 image / document(PDF) 两种 file 源，音频与未知类型通用文件
-		// 无从投递，故不满足 NativeFileRef「document/file/audio 皆可」的语义。
-		ImageFileRef:  true,
+		// ImageFileRef 与 NativeFileRef 均为假：官方 anthropic image/document
+		// 的 source union 不含 {type:"file",file_id}（Files API 走 container_upload
+		// 块而非 image/document.source），纯 file_id 媒体无槽位可投递，出站跳过
+		// 并由有损诊断报出。
 		CacheControl:  true,
 		TopK:          true,
 		StopSequences: true,

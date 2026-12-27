@@ -350,9 +350,10 @@ func decodeBlock(b wireBlock, raw json.RawMessage) (ir.Block, bool, error) {
 			MediaType: b.Source.MediaType,
 			Data:      b.Source.Data,
 			URL:       b.Source.URL,
-			// type=file 源只带 file_id（官方 FileImageSourceParam /
-			// FileDocumentSourceParam，无 media_type/data/url）。落进 Media.FileID：
-			// 同族逐字往返，跨族投给原生收 file_id 的目标（responses）可保全。
+			// type=file 源只带 file_id（非官方标准源，部分代理上游会发；官方
+			// anthropic 0.105.2 的 image/document source union 不含 file）。
+			// 仍读进 Media.FileID：跨族投给原生收 file_id 的目标（responses）可用，
+			// 投给 anthropic 自身则由出站跳过并报损，绝不伪造 source.type=file。
 			FileID: b.Source.FileID,
 		}
 		// transformations.oversized_image 是图片块专属的渲染指令（官方只在
@@ -379,7 +380,7 @@ func decodeBlock(b wireBlock, raw json.RawMessage) (ir.Block, bool, error) {
 		// type=file 源没有内联字节可嗅（media_type 恒空），SniffMediaType 给不出
 		// 类型 → MediaKindFor 一律落 BlockFile，会丢掉「这是图片还是文档」。容器名
 		// 此刻是唯一信号，按 wire 块型还原，保证同族往返图片仍是图片、文档仍是文档
-		//（出站编码器据此选 image / document 的 file 源）。
+		//（跨族投递与有损诊断仍区分图片与通用文档）。
 		if b.Source.Type == "file" {
 			if b.Type == blockImage {
 				out.Type = ir.BlockImage

@@ -1,20 +1,18 @@
 package anthropic
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/aceaura/model-surge-transformer/backend/ir"
 )
 
-// 轮次48：anthropic 官方 image_block_param 与 document_block_param 的 source union
-// 都含 {type:"file",file_id}（FileImageSourceParam / FileDocumentSourceParam，据
-// anthropic-sdk-python 核实）。此前 wireSource 只建模 type/media_type/data/url，file
-// 源的 file_id 被 json.Unmarshal 静默吞掉 → 媒体变空壳 → 同族 anthropic→anthropic
-// 往返时编码器按 !HasPayload 整块跳过，整个图片/文档块蒸发。这组测试钉住：file 源
-// 解码入 IR（含按 wire 容器还原图片/文档块型）、同族逐字往返、IR 直构编码、base64 源
-// 不受影响、FileID 熬过 Clone。
+// 经官方 anthropic==0.105.2 实测（TypeAdapter(ImageBlockParam/DocumentBlockParam)），
+// image/document 的 source union 并不含 {type:"file",file_id}——写 source.type=file
+// 必被上游拒 400（Anthropic Files API 走 container_upload 块而非 image/document.source）。
+// 这组测试钉住：入站遇到 source.type=file 时 file_id 仍读进 IR.Media（含按 wire 容器
+// 还原块型），但出站绝不编出非法 file 源、file_id-only 块跳过并交由有损诊断报损；
+// base64 源不受影响、FileID 熬过 Clone。
 
 const imgFileBody = `{"type":"image","source":{"type":"file","file_id":"file_img_1"}}`
 
@@ -53,58 +51,53 @@ func TestDocumentFileSourceDecodedIntoIR(t *testing.T) {
 	}
 }
 
-func TestImageFileSourceRoundTripsVerbatim(t *testing.T) {
-	reqBody := `{"model":"claude-opus-5","messages":[{"role":"user","content":[` + imgFileBody + `]}]}`
+func TestImageFileSourceSkippedOnOutbound(t *testing.T) {
+	reqBody := `{"model":"claude-opus-5","messages":[{"role":"user","content":[{"type":"text","text":"hi"},` + imgFileBody + `]}]}`
 	req, err := DecodeRequest([]byte(reqBody))
 	if err != nil {
 		t.Fatalf("DecodeRequest: %v", err)
 	}
-	wire, err := EncodeRequest(req)
+	wire, notes, err := outboundCodec{}.EncodeRequestLossy(req)
 	if err != nil {
-		t.Fatalf("EncodeRequest: %v", err)
+		t.Fatalf("EncodeRequestLossy: %v", err)
 	}
 	s := string(wire)
-	if !strings.Contains(s, `"type":"file"`) || !strings.Contains(s, `"file_id":"file_img_1"`) {
-		t.Fatalf("图片 file 源同族往返丢失：%s", s)
+	if strings.Contains(s, `"type":"file"`) || strings.Contains(s, "file_img_1") {
+		t.Fatalf("出站伪造了官方不支持的 file 源：%s", s)
 	}
-	// 还原成 image 容器，不能误写成 document。
-	if !strings.Contains(s, `"type":"image"`) {
-		t.Errorf("图片 file 源应还原为 image 容器：%s", s)
+	if !strings.Contains(strings.Join(notes, "\n"), "image file reference") {
+		t.Fatalf("缺图片 file_id 未投递注记：%v", notes)
 	}
 }
 
-func TestDocumentFileSourceRoundTripsVerbatim(t *testing.T) {
-	reqBody := `{"model":"claude-opus-5","messages":[{"role":"user","content":[` + docFileBody + `]}]}`
+func TestDocumentFileSourceSkippedOnOutbound(t *testing.T) {
+	reqBody := `{"model":"claude-opus-5","messages":[{"role":"user","content":[{"type":"text","text":"hi"},` + docFileBody + `]}]}`
 	req, err := DecodeRequest([]byte(reqBody))
 	if err != nil {
 		t.Fatalf("DecodeRequest: %v", err)
 	}
-	wire, err := EncodeRequest(req)
+	wire, notes, err := outboundCodec{}.EncodeRequestLossy(req)
 	if err != nil {
-		t.Fatalf("EncodeRequest: %v", err)
+		t.Fatalf("EncodeRequestLossy: %v", err)
 	}
 	s := string(wire)
-	if !strings.Contains(s, `"type":"file"`) || !strings.Contains(s, `"file_id":"file_doc_1"`) {
-		t.Fatalf("文档 file 源同族往返丢失：%s", s)
+	if strings.Contains(s, `"type":"file"`) || strings.Contains(s, "file_doc_1") {
+		t.Fatalf("出站伪造了官方不支持的 file 源：%s", s)
 	}
-	if !strings.Contains(s, `"type":"document"`) {
-		t.Errorf("文档 file 源应还原为 document 容器：%s", s)
-	}
-	if !strings.Contains(s, `"title":"report.pdf"`) {
-		t.Errorf("文档 file 源往返应带回 title：%s", s)
+	if !strings.Contains(strings.Join(notes, "\n"), "document blocks") {
+		t.Fatalf("缺文档未投递有损注记：%v", notes)
 	}
 }
 
-// IR 直构路径（不经解码器）：图片只带 FileID、无 Data/URL，encodeBlock 应写出 file 源
-// 而非整块跳过。
-func TestEncodeBlockWritesImageFileSourceFromIR(t *testing.T) {
-	wb, ok, err := encodeBlock(ir.Block{Type: ir.BlockImage, Media: &ir.Media{FileID: "file_x"}})
-	if err != nil || !ok {
-		t.Fatalf("encodeBlock: ok=%v err=%v", ok, err)
+// IR 直构路径（不经解码器）：图片只带 FileID、无 Data/URL，encodeBlock 应整块跳过
+// 而非伪造官方不支持的 source.type=file。
+func TestEncodeBlockSkipsImageFileIDOnlyFromIR(t *testing.T) {
+	_, ok, err := encodeBlock(ir.Block{Type: ir.BlockImage, Media: &ir.Media{FileID: "file_x"}})
+	if err != nil {
+		t.Fatalf("encodeBlock: err=%v", err)
 	}
-	b, _ := json.Marshal(wb)
-	if !strings.Contains(string(b), `"type":"file"`) || !strings.Contains(string(b), `"file_id":"file_x"`) {
-		t.Fatalf("图片 file 源没写出：%s", b)
+	if ok {
+		t.Fatal("file_id-only 图片不应编出块")
 	}
 }
 

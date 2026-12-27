@@ -33,12 +33,10 @@ func TestEncodeSkipsEmptyShellImage(t *testing.T) {
 	}
 }
 
-// 只带 file_id 的 Responses 图片投到 anthropic：轮次48 据 anthropic-sdk-python 核实，
-// 官方 image_block 的 source union 含 FileImageSourceParam（{type:"file",file_id}），
-// 本族**有**图片文件引用这一维（caps.ImageFileRef 真）→ file_id 逐字投递、不报「图片
-// 引用丢失」。但 detail 档位仍无槽位（anthropic 图片源不带 detail，caps.ImageDetail 假），
-// 这一维照样丢弃并报注记。
-func TestForeignImageFileRefDeliveredDetailStillNoted(t *testing.T) {
+// 只带 file_id 的 Responses 图片投到 anthropic：官方 anthropic image.source union 不含
+// {type:"file",file_id}（ImageFileRef 假），图片整块未投递——报「image file reference」
+// 整块丢弃，且不再叠报「上游会按默认档切图」的 detail 注记（图都没送到，叠报是假话）。
+func TestForeignImageFileRefDroppedOnAnthropicAndNoted(t *testing.T) {
 	req := &ir.Request{
 		Model: "m",
 		Messages: []ir.Message{{
@@ -54,24 +52,22 @@ func TestForeignImageFileRefDeliveredDetailStillNoted(t *testing.T) {
 		t.Fatalf("encode: %v", err)
 	}
 	s := string(body)
-	// file_id 现在合法投递为 image file 源。
-	if !strings.Contains(s, `"type":"image"`) || !strings.Contains(s, `"type":"file"`) ||
-		!strings.Contains(s, `"file_id":"file-abc"`) {
-		t.Fatalf("图片 file_id 没编出合法 file 源: %s", s)
+	if strings.Contains(s, "file-abc") || strings.Contains(s, `"type":"file"`) {
+		t.Fatalf("图片 file_id 被伪造成 file 源发出: %s", s)
 	}
 	var refNote, detailNote bool
 	for _, n := range notes {
-		if strings.Contains(n, "file reference") {
+		if strings.Contains(n, "image file reference") {
 			refNote = true
 		}
-		if strings.Contains(n, "detail") {
+		if strings.Contains(n, "image detail") {
 			detailNote = true
 		}
 	}
-	if refNote {
-		t.Fatalf("anthropic 原生收图片 file 引用，不该报 file reference 丢弃: %v", notes)
+	if !refNote {
+		t.Fatalf("缺图片 file reference 丢弃注记: %v", notes)
 	}
-	if !detailNote {
-		t.Fatalf("缺 detail 丢弃注记: %v", notes)
+	if detailNote {
+		t.Fatalf("图片未投递却叠报了 image detail 注记: %v", notes)
 	}
 }
