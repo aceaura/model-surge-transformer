@@ -96,7 +96,7 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 	w.Verbosity = req.Verbosity
 	w.SafetyIdentifier = req.SafetyIdentifier
 	w.Moderation = req.Moderation
-	w.PromptCacheOptions = req.PromptCacheOptions
+	w.PromptCacheOptions, _ = filterChatPromptCacheOptions(req.PromptCacheOptions)
 	w.PromptCacheRetention = req.PromptCacheRetention
 	w.ResponseFormat = encodeResponseFormat(req.ResponseFormat)
 

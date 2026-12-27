@@ -230,6 +230,9 @@ func (outboundCodec) EncodeRequestLossy(req *ir.Request) ([]byte, []string, erro
 	}
 	// 诊断按原始请求推导：shape 已把部分字段降级掉，拿改写后的请求去推
 	// 会漏报本该报的丢弃。
+	if n := promptCacheOptionsSubkeyNote(req.PromptCacheOptions); n != "" {
+		shapeNotes = append(shapeNotes, n)
+	}
 	return body, codec.MergeNotes(codec.DescribeLossy(req, Name, caps), shapeNotes), nil
 }
 
