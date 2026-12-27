@@ -94,6 +94,14 @@ type streamDecoder struct {
 	// 丢弃不能静默——gemini 解码侧同损经 codec.DroppedCitationsNote 报出，本
 	// 协议流式/非流式同损同报（规则 b/c），经 Notes() 补齐。
 	droppedCitations int
+	// pendingCitations 暂存 text 槽位尚未开启前到达的引用：部分上游会在首帧
+	// role delta 或独立帧里先发 delta.annotations，正文随后才到。一旦 text
+	// 槽位开启（或收尾时已有 text 槽位）即冲刷挂到该块；整流仍无 text 槽位
+	// 才经 Notes() 计入 DroppedCitationsNote 报丢弃，不再把早到标注静默丢掉。
+	pendingCitations []ir.Citation
+	// seenCitations 记录已收下（含待冲刷）的引用指纹，去重上游逐帧全量回传
+	// 的累积 annotations 列表，避免同一来源在 IR 与下游聚合结果里重复出现。
+	seenCitations map[string]bool
 
 	// stopReason 与 usage 先攒着，到 [DONE] 才发一帧 message_delta。
 	// 本协议把它们分散在不同 chunk（finish_reason 一帧、usage 另一帧），
@@ -429,13 +437,23 @@ func (d *streamDecoder) decodeDelta(delta wireMessage) ([]ir.Event, error) {
 	// 标注随正文增量在 delta.annotations 上到达。只挂到已存在的正文槽位：
 	// 没收到过正文就分配一个块，客户端会多出一个空文本块，而标注与正文
 	// 分离后偏移量全部失效。
-	if cs := decodeAnnotations(delta.Annotations); len(cs) > 0 {
+	// 先冲刷早到且已等到正文槽位的引用，再处理本帧内联标注，保持到达顺序。
+	if len(d.pendingCitations) > 0 {
 		if idx, ok := d.slots["text"]; ok {
-			out = append(out, ir.Event{Type: ir.EvCitation, Index: idx, Citations: cs})
-		} else {
-			// 没收到过正文槽位：引用挂不上去，整批丢弃。与非流式 attachCitations
-			// 的无文本块分支同损，计数经 Notes() 报出（gemini 同损同报，规则 b/c）。
-			d.droppedCitations += len(cs)
+			out = append(out, ir.Event{Type: ir.EvCitation, Index: idx, Citations: d.pendingCitations})
+			d.pendingCitations = nil
+		}
+	}
+	if cs := decodeAnnotations(delta.Annotations); len(cs) > 0 {
+		fresh := d.freshCitations(cs)
+		if len(fresh) > 0 {
+			if idx, ok := d.slots["text"]; ok {
+				out = append(out, ir.Event{Type: ir.EvCitation, Index: idx, Citations: fresh})
+			} else {
+				// 正文槽位尚未开启：先暂存（已记入 seenCitations，后续累积帧不会重复入队），
+				// 若到流结束仍没等到正文槽位再由 Notes() 按 no text block to attach 报出。
+				d.pendingCitations = append(d.pendingCitations, fresh...)
+			}
 		}
 	}
 
@@ -716,8 +734,34 @@ func (d *streamDecoder) allocIndex() int {
 	return idx
 }
 
+func (d *streamDecoder) citationKey(c ir.Citation) string {
+	return fmt.Sprintf("%s\x00%s\x00%d\x00%d", c.URL, c.Title, c.Start, c.End)
+}
+
+func (d *streamDecoder) freshCitations(cs []ir.Citation) []ir.Citation {
+	if d.seenCitations == nil {
+		d.seenCitations = map[string]bool{}
+	}
+	fresh := make([]ir.Citation, 0, len(cs))
+	for _, c := range cs {
+		k := d.citationKey(c)
+		if d.seenCitations[k] {
+			continue
+		}
+		d.seenCitations[k] = true
+		fresh = append(fresh, c)
+	}
+	return fresh
+}
+
 func (d *streamDecoder) closeAll() []ir.Event {
 	var out []ir.Event
+	if len(d.pendingCitations) > 0 {
+		if idx, ok := d.slots["text"]; ok {
+			out = append(out, ir.Event{Type: ir.EvCitation, Index: idx, Citations: d.pendingCitations})
+			d.pendingCitations = nil
+		}
+	}
 	if d.hasOpenSlot {
 		out = append(out, ir.Event{Type: ir.EvBlockStop, Index: d.openSlotIdx})
 		if d.closedIdx == nil {
@@ -803,8 +847,10 @@ func (d *streamDecoder) Notes() []string {
 		notes = append(notes, codec.DroppedStreamContentPartsNote(d.droppedContentParts))
 		d.droppedContentParts = 0
 	}
-	if d.droppedCitations > 0 {
-		notes = append(notes, codec.DroppedCitationsNote(d.droppedCitations))
+	if total := d.droppedCitations + len(d.pendingCitations); total > 0 {
+		// 未冲刷的 pendingCitations 不在此处清空（后续正文帧仍可能落上），
+		// 只按当前仍未挂上的条数报注记，与 round79 立即查询 Notes() 的锁一致。
+		notes = append(notes, codec.DroppedCitationsNote(total))
 		d.droppedCitations = 0
 	}
 	if d.droppedPostFinish > 0 {
