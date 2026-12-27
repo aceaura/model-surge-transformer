@@ -689,6 +689,9 @@ func decodeToolChoice(raw json.RawMessage) (*ir.ToolChoice, error) {
 	// 被 400 拒掉（"name is required"）——客户端既拿不到限制也拿不到注记。
 	// 收窄落地见 codec.ShapeRequest 的 enforceToolAllowlist。
 	if obj.Type == "allowed_tools" {
+		if m := obj.Mode; m != "" && m != "auto" && m != "required" {
+			return nil, fmt.Errorf("allowed_tools mode must be \"auto\" or \"required\", got %q", m)
+		}
 		out := &ir.ToolChoice{Mode: ir.ToolChoiceAuto}
 		if obj.Mode == "required" {
 			out.Mode = ir.ToolChoiceAny

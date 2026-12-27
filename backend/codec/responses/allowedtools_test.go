@@ -89,18 +89,21 @@ func TestAllowedToolsNarrowOnEncode(t *testing.T) {
 	}
 }
 
-// 交集全空时无从收窄：整个工具列表照发（被禁的工具递到了模型面前），
-// 必须报出——这是白名单唯一产生损耗的路径。
+// 交集全空时无从收窄：工具声明保留以维持请求合法，但 tool_choice 必须落到
+// "none" 禁调（R6-R4），并保留 could not enforce 损耗说明。
 func TestUnenforceableAllowlistReported(t *testing.T) {
 	req := toolFixture()
-	req.ToolChoice = &ir.ToolChoice{Mode: ir.ToolChoiceAuto, AllowedTools: []string{"ghost"}}
+	req.ToolChoice = &ir.ToolChoice{Mode: ir.ToolChoiceAny, AllowedTools: []string{"ghost"}}
 	body, notes, err := outboundCodec{}.EncodeRequestLossy(req)
 	if err != nil {
 		t.Fatalf("EncodeRequestLossy: %v", err)
 	}
 	s := string(body)
 	if !strings.Contains(s, `"alpha"`) || !strings.Contains(s, `"beta"`) {
-		t.Errorf("无从收窄时应照发整个列表：%s", s)
+		t.Errorf("无从收窄时工具声明仍保留：%s", s)
+	}
+	if !strings.Contains(s, `"tool_choice":"none"`) || strings.Contains(s, `"tool_choice":"required"`) {
+		t.Errorf("零匹配白名单必须落 tool_choice=none，不得保留 required：%s", s)
 	}
 	joined := strings.Join(notes, "; ")
 	if !strings.Contains(joined, "could not enforce the tool allowlist of 1 name(s)") {

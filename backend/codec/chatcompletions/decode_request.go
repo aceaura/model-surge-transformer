@@ -565,6 +565,9 @@ func decodeToolChoice(raw json.RawMessage) (*ir.ToolChoice, error) {
 		if err := json.Unmarshal(raw, &obj); err != nil {
 			return nil, fmt.Errorf("allowed_tools must be an object: %w", err)
 		}
+		if m := obj.AllowedTools.Mode; m != "" && m != "auto" && m != "required" {
+			return nil, fmt.Errorf("allowed_tools.mode must be \"auto\" or \"required\", got %q", m)
+		}
 		out := &ir.ToolChoice{Mode: ir.ToolChoiceAuto}
 		if obj.AllowedTools.Mode == "required" {
 			out.Mode = ir.ToolChoiceAny

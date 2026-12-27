@@ -202,9 +202,11 @@ func shapeTools(req *ir.Request, caps Capabilities, c *noteCollector) {
 // 发给上游，它的 schema 形状不再是这一轮的问题，不必白走一遍归一；也排在
 // shapeToolChoice 之前，让指名调用的校验对着收窄后的最终工具集合。
 //
-// 收窄成功不报有损：限制通过「上游看不见别的工具」等价成立。只有白名单与
-// 已声明的非服务端工具全无交集时无从收窄，照原样发出并报出——那时模型可
-// 能调到客户端排除的工具。
+// 收窄成功不报有损：限制通过「上游看不见别的工具」等价成立。白名单与已声明的
+// 非服务端工具全无交集时（R6-R4，Bifrost chat.go:766-772 同规）：保留工具声明
+// 但把 tool_choice 落到 none（并清掉 AllowedTools/Raw 防回写旧 allowed_tools），
+// 同时报 loss 注记——绝不能保留 required/any 或全量 auto 去反向强迫/放任调用
+// 客户端明令排除的工具。
 func enforceToolAllowlist(req *ir.Request, c *noteCollector) {
 	if !req.ToolChoice.AllowlistApplies() {
 		return
@@ -213,8 +215,9 @@ func enforceToolAllowlist(req *ir.Request, c *noteCollector) {
 	if !ok {
 		c.put(fmt.Sprintf(
 			"could not enforce the tool allowlist of %d name(s): none of them is a declared tool, "+
-				"so the full tool list went through and the model may call tools the client excluded",
+				"so tool_choice fell back to none to forbid calling excluded tools",
 			len(req.ToolChoice.AllowedTools)))
+		req.ToolChoice = &ir.ToolChoice{Mode: ir.ToolChoiceNone}
 		return
 	}
 	req.Tools = kept
