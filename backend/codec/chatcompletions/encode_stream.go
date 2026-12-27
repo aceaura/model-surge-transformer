@@ -509,7 +509,17 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 		// 范围的条目照样发（本协议允许无范围标注），全空才不发。没有 URL
 		// 的（Anthropic 文档类引用）装不进 url_citation，计数后由 Notes() 报出。
 		e.droppedCites += codec.CountNonPortableCitations(ev.Citations)
-		as := encodeAnnotations(e.text[ev.Index], ev.Citations)
+		// annotations 的偏移相对整条消息的拼接文本，而非单个文本块：
+		// 先把前序文本块正文拼成 prefix，用与非流式 EncodeResponse 相同的
+		// shiftCitations 把块内范围平移到消息坐标系（多字节字符按 rune 计）。
+		var prefixB strings.Builder
+		for i := 0; i < ev.Index; i++ {
+			prefixB.WriteString(e.text[i])
+		}
+		pfx := prefixB.String()
+		own := e.text[ev.Index]
+		shifted := shiftCitations(ev.Citations, pfx, own)
+		as := encodeAnnotations(pfx+own, shifted)
 		if len(as) == 0 {
 			return nil, nil
 		}
