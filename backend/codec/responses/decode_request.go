@@ -702,7 +702,8 @@ func decodeToolChoice(raw json.RawMessage) (*ir.ToolChoice, error) {
 	// typed 变体（{"type":"mcp"/"file_search"/"computer_use"/...}，官方
 	// ToolChoiceTypesParam 与 ToolChoiceMcpParam）：没有 name，字段随变体
 	// 互不相同，没有跨族统一维度可建模。整个进 Raw 不透明槽，同族出站
-	// 原样回写；外族编不出对应形状（tool_choice 缺省），损耗由
+	// 在对应工具声明存活时回写（非函数托管工具声明不入 IR，
+	// 整形层会按 R6-R3 丢弃死引用并报 loss）；外族编不出对应形状（tool_choice 缺省），损耗由
 	// DescribeLossy 报出。此前这个形态被下面的 "name is required" 400
 	// 拒掉——客户端的合法请求根本进不来。function/custom 是已建模变体，
 	// 缺 name 依然是客户端错误，照旧拒（Raw 收下只会在上游再挨一次 400）。

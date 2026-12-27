@@ -37,15 +37,38 @@ func TestTypedToolChoiceCrossFamilyNotes(t *testing.T) {
 		oc, _ := codec.Outbound(name)
 		notes := strings.Join(codec.DescribeLossy(req, name, oc.Caps()), "; ")
 		if name == codec.ProtocolResponses {
+			// DescribeLossy 只看原始 IR，不负责预判整形；同族不报「跨族编不出」注记。
 			if strings.Contains(notes, "tool_choice") {
 				t.Errorf("responses 同族谎报 typed tool_choice 降级: %q", notes)
 			}
-			body, err := oc.EncodeRequest(req)
-			if err != nil {
-				t.Fatalf("responses EncodeRequest: %v", err)
+			// R6-R3：出站 tools 只声明函数工具（alpha），MCP 声明本身不入 IR，
+			// 原样回写 mcp 选择器会引用未声明工具触发上游 400；整形层必须丢弃并记 loss。
+			lossy, ok := oc.(codec.LossyEncoder)
+			if !ok {
+				t.Fatalf("responses 出站未实现 LossyEncoder")
 			}
-			if !strings.Contains(string(body), `"tool_choice":{"type":"mcp","server_label":"dmcp"}`) {
-				t.Errorf("responses 同族没原样回写: %s", body)
+			body, shapeNotes, err := lossy.EncodeRequestLossy(req)
+			if err != nil {
+				t.Fatalf("responses EncodeRequestLossy: %v", err)
+			}
+			if strings.Contains(string(body), `"tool_choice"`) {
+				t.Errorf("responses 同族回写了死引用 mcp tool_choice: %s", body)
+			}
+			if !strings.Contains(strings.Join(shapeNotes, "; "), "tool_choice") {
+				t.Errorf("丢弃死引用 tool_choice 未记注记: %v", shapeNotes)
+			}
+			// 正对照：Mode 留空但指向存活函数的 Raw 选择器仍原样逐字回写。
+			live := req.Clone()
+			live.ToolChoice = &ir.ToolChoice{
+				Raw:       json.RawMessage(`{"type":"function","name":"alpha"}`),
+				RawFamily: codec.ProtocolResponses,
+			}
+			liveBody, err := oc.EncodeRequest(live)
+			if err != nil {
+				t.Fatalf("responses live EncodeRequest: %v", err)
+			}
+			if !strings.Contains(string(liveBody), `"tool_choice":{"type":"function","name":"alpha"}`) {
+				t.Errorf("存活函数 Raw 选择器未原样回写: %s", liveBody)
 			}
 			continue
 		}

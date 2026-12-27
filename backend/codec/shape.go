@@ -362,6 +362,18 @@ func shapeToolChoice(req *ir.Request, c *noteCollector) {
 	if req.ToolChoice == nil {
 		return
 	}
+	// R6-R3：本族 Raw 不透明 typed 选择器（Mode 留零值）在目标只编码函数工具时，
+	// 若原选择器指向非函数工具（web_search/mcp 等被解码丢弃）或幽灵函数名，
+	// 原样回写会让上游 400「tool_choice 引用未提供工具」。只对真正会逐字回写
+	// Raw 的同族目标做存活检查，清除死引用并记 replaceLoss。
+	if req.ToolChoice.Mode == "" && len(req.ToolChoice.Raw) > 0 && req.ToolChoice.RawFamily == c.name {
+		if !rawToolChoiceAlive(req.ToolChoice.Raw, req.Tools) {
+			c.replaceLoss("tool_choice",
+				"typed tool_choice selector has no matching function tool in the final request tools, dropped to avoid upstream 400")
+			req.ToolChoice = nil
+			return
+		}
+	}
 	if req.ToolChoice.Mode != ir.ToolChoiceTool {
 		return
 	}
@@ -375,6 +387,25 @@ func shapeToolChoice(req *ir.Request, c *noteCollector) {
 	// 工具」的保证确实丢了，必须报 loss 让 Strict 拒绝（F-05b③）。
 	c.replaceLoss("tool_choice", "the named tool is not declared in this request, downgraded to auto (forced tool constraint lost)")
 	req.ToolChoice = &ir.ToolChoice{Mode: ir.ToolChoiceAuto}
+}
+
+// rawToolChoiceAlive 判定 Raw typed 选择器指向的函数工具是否仍在最终工具声明里。
+// 各出站目前只把 req.Tools 编码成函数工具（Responses 恒写 type:"function"），
+// 故只有 type=="function" 且 name 命中存活函数工具才算可安全回写。
+func rawToolChoiceAlive(raw json.RawMessage, tools []ir.Tool) bool {
+	var sel struct {
+		Type string `json:"type"`
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(raw, &sel); err != nil || sel.Type != "function" || sel.Name == "" {
+		return false
+	}
+	for _, t := range tools {
+		if t.Name == sel.Name {
+			return true
+		}
+	}
+	return false
 }
 
 // forcedToolChoice 判断 tool_choice 是否强制模型调工具。
