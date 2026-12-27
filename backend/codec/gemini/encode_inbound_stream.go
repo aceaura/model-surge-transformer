@@ -263,6 +263,9 @@ func (e *inboundStreamEncoder) encodeEvent(ev ir.Event) ([][]byte, error) {
 		return nil, nil
 
 	case ir.EvMessageDelta:
+		if ev.Audio != nil {
+			e.droppedAudio = true
+		}
 		if ev.StopReason != "" {
 			e.stopReason = ev.StopReason
 		}

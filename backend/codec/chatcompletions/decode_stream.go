@@ -1,6 +1,7 @@
 package chatcompletions
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,6 +69,14 @@ type streamDecoder struct {
 	// fingerprint 后端配置指纹：与档位同样的到达规律（chunk 顶层，可能
 	// 晚于首帧），随首帧与收尾帧两处交付。
 	fingerprint string
+	// 音频输出分片（官方 ChatCompletionChunk.ChoiceDeltaAudio）：id/data/transcript
+	// 逐片到达，最后一帧常只带 expires_at；攒成完整 AudioOutput 随收尾 EvMessageDelta 交付。
+	audioSeen         bool
+	audioID           string
+	audioData         []byte
+	audioExpiresAt    int64
+	audioTranscript   strings.Builder
+	droppedAudioParts int
 	// moderation 上游的审核回执（官方 chat.completion.chunk.moderation，随独立的
 	// moderation chunk 抵达，可能晚于内容帧）。攒到收尾帧交付：聚合器在
 	// EvMessageDelta 上读 ev.Moderation 落进 ir.Response.ResponsesModeration。
@@ -261,6 +270,9 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 			}
 			continue
 		}
+		// 音频分片在 finish_reason 收尾块闭合之后仍可能送来最后一帧 expires_at；
+		// 它不打开正文块，先于 finishedChoice0 守卫收下，随最终 EvMessageDelta 一并交付。
+		d.accumulateAudioDelta(choice.Delta)
 		if d.finishedChoice0 {
 			// finish_reason 已闭合全部块：后续帧只吸收顶层 usage / service_tier /
 			// fingerprint / moderation（这些已在上面合并），忽略迟到 delta 与重复
@@ -297,6 +309,42 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		}
 	}
 	return out, nil
+}
+
+const maxStreamAudioBytes = 32 << 20
+
+// accumulateAudioDelta 累积官方 chat SSE delta.audio 分片。每片 data 是独立
+// base64 载荷，先解码成原始字节拼接再统一编码，避免跨片 base64 padding 错位。
+func (d *streamDecoder) accumulateAudioDelta(delta *wireMessage) {
+	if delta == nil || len(delta.Audio) == 0 || string(delta.Audio) == "null" {
+		return
+	}
+	var a audioOutput
+	if err := json.Unmarshal(delta.Audio, &a); err != nil {
+		d.droppedAudioParts++
+		return
+	}
+	d.audioSeen = true
+	if a.ID != "" {
+		d.audioID = a.ID
+	}
+	if a.ExpiresAt != 0 {
+		d.audioExpiresAt = a.ExpiresAt
+	}
+	if a.Transcript != "" {
+		d.audioTranscript.WriteString(a.Transcript)
+	}
+	if a.Data != "" {
+		b, err := base64.StdEncoding.DecodeString(a.Data)
+		if err != nil {
+			b, err = base64.RawStdEncoding.DecodeString(a.Data)
+		}
+		if err != nil || len(d.audioData)+len(b) > maxStreamAudioBytes {
+			d.droppedAudioParts++
+			return
+		}
+		d.audioData = append(d.audioData, b...)
+	}
 }
 
 // hasPostFinishDeltaPayload 判断 finish_reason 之后迟到帧的 delta 是否带了
@@ -859,6 +907,11 @@ func (d *streamDecoder) Notes() []string {
 			d.droppedPostFinish))
 		d.droppedPostFinish = 0
 	}
+	if d.droppedAudioParts > 0 {
+		notes = append(notes, fmt.Sprintf(
+			"dropped %d chat stream audio delta part(s) that were undecodable or exceeded the audio size budget", d.droppedAudioParts))
+		d.droppedAudioParts = 0
+	}
 	if d.droppedReasoningAlt > 0 {
 		notes = append(notes, alternateReasoningNote(d.droppedReasoningAlt))
 		d.droppedReasoningAlt = 0
@@ -895,6 +948,12 @@ func (d *streamDecoder) finishConfirmed() []ir.Event {
 	}
 	delta := ir.Event{Type: ir.EvMessageDelta, StopReason: sr, Usage: d.usage,
 		ServiceTier: d.serviceTier, SystemFingerprint: d.fingerprint, Moderation: d.moderation}
+	if d.audioSeen {
+		delta.Audio = &ir.AudioOutput{
+			ID: d.audioID, Data: base64.StdEncoding.EncodeToString(d.audioData),
+			ExpiresAt: d.audioExpiresAt, Transcript: d.audioTranscript.String(),
+		}
+	}
 	d.terminal.SawTerminalSignal = true
 	d.terminal.StopReason = delta.StopReason
 	d.terminal.State = ir.TerminalStateForStopReason(delta.StopReason)

@@ -226,6 +226,9 @@ func (a *Aggregator) Add(ev Event) {
 			b.Citations = DedupeCitations(append(b.Citations, ev.Citations...))
 		}
 	case EvMessageDelta:
+		if ev.Audio != nil {
+			a.resp.Audio = ev.Audio
+		}
 		if ev.StopReason != "" {
 			a.resp.StopReason = ev.StopReason
 		}

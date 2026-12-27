@@ -563,6 +563,9 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 		return e.closeBlock(ev.Index)
 
 	case ir.EvMessageDelta:
+		if ev.Audio != nil {
+			e.droppedAudio = true
+		}
 		if ev.StopReason != "" {
 			e.stopReason = ev.StopReason
 		}

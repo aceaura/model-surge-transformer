@@ -583,6 +583,9 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 		return e.closeFrames(ev.Index), nil
 
 	case ir.EvMessageDelta:
+		if ev.Audio != nil {
+			e.notes = append(e.notes, codec.AudioOutputDropNote())
+		}
 		// 官方聚合器对 message_delta.stop_reason 直接覆盖赋值：空 StopReason
 		// 的进度事件只合并 usage，不发 message_delta，避免把 stop_reason 洗成 null。
 		if ev.StopReason == "" || e.sentDelta {
