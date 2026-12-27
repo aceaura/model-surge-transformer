@@ -99,10 +99,13 @@ type streamDecoder struct {
 // 用 Builder 而不是往字符串上 += ：分片数由上游决定，而 += 每片一次全量
 // 重分配。同一条理由见 ir 聚合器的 acc。
 type toolSlot struct {
-	index     int
-	id        string
-	name      string
-	pending   strings.Builder
+	index   int
+	id      string
+	name    string
+	pending strings.Builder
+	// raw 累积该槽位全部入参片段（不随 announce 清空），供 finishConfirmed
+	// 复核参数是否完整（R8-12 Chat 收齐 tool_calls 后复核停因）。
+	raw       strings.Builder
 	announced bool
 	// custom 标记这是 type=custom 的自定义工具调用：入参是自由文本（走 wire
 	// custom.input）而非 JSON 的 function.arguments。block_start 要据此带
@@ -413,6 +416,7 @@ func (d *streamDecoder) decodeToolCalls(calls []wireToolCall) ([]ir.Event, error
 			slot.name = nameFrag
 		}
 
+		slot.raw.WriteString(inputFrag)
 		if slot.announced {
 			if inputFrag != "" {
 				out = append(out, ir.Event{
@@ -597,7 +601,14 @@ func (d *streamDecoder) finishConfirmed() []ir.Event {
 	}
 	d.done = true
 	out := d.closeAll()
-	delta := ir.Event{Type: ir.EvMessageDelta, StopReason: d.stopReason, Usage: d.usage,
+	// R8-12 收齐 tool_calls 后复核停因：上游给 finish_reason:"stop" 但输出里带
+	// 完整工具调用时升为 tool_use（部分兼容上游的常态），避免客户端拿到 end_turn
+	// 不执行工具；length / content_filter 等截断与安全停因不升格。
+	sr := d.stopReason
+	if (sr == ir.StopEndTurn || sr == "") && d.hasCompleteToolCall() {
+		sr = ir.StopToolUse
+	}
+	delta := ir.Event{Type: ir.EvMessageDelta, StopReason: sr, Usage: d.usage,
 		ServiceTier: d.serviceTier, SystemFingerprint: d.fingerprint, Moderation: d.moderation}
 	d.terminal.SawTerminalSignal = true
 	d.terminal.StopReason = delta.StopReason
@@ -637,6 +648,19 @@ func (d *streamDecoder) TerminalInfo() ir.TerminalInfo {
 		d.terminal.Usage = d.usage
 	}
 	return d.terminal.Clone()
+}
+
+// hasCompleteToolCall 判本次流是否收齐过至少一个名字非空、参数完整的工具调用。
+func (d *streamDecoder) hasCompleteToolCall() bool {
+	for _, s := range d.toolSlots {
+		if s.name == "" {
+			continue
+		}
+		if s.custom || s.raw.Len() == 0 || json.Valid([]byte(s.raw.String())) {
+			return true
+		}
+	}
+	return false
 }
 
 // Finish 处理上游流结束时的收尾（正常终止冲刷或 PrematureEOF 错误）。
@@ -742,6 +766,19 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 				Input: m.FunctionCall.Arguments,
 			}})
 		}
+	}
+	// R8-12 与非流式/聚合器同契约：finish_reason:"stop" + 完整 tool_calls 升 tool_use，
+	// 截断与安全停因不升。
+	hasCompleteTool := false
+	for _, b := range out.Content {
+		if b.Type == ir.BlockToolUse && b.ToolUse != nil && b.ToolUse.Name != "" &&
+			(b.ToolUse.Kind == ir.ToolCustom || b.ToolUse.Input == "" || json.Valid([]byte(b.ToolUse.Input))) {
+			hasCompleteTool = true
+			break
+		}
+	}
+	if hasCompleteTool && (out.StopReason == ir.StopEndTurn || out.StopReason == "") {
+		out.StopReason = ir.StopToolUse
 	}
 	var notes []string
 	if maxCandidate > 0 {

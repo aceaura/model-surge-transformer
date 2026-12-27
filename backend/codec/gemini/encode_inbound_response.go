@@ -240,7 +240,11 @@ func encodeFinishReason(reason ir.StopReason) string {
 	switch reason {
 	case ir.StopEndTurn, ir.StopToolUse, ir.StopStopSequence, ir.StopCompaction:
 		return "STOP"
-	case ir.StopMaxTokens, ir.StopIncomplete:
+	case ir.StopMaxTokens, ir.StopContextWindow, ir.StopMaxMessages, ir.StopSteered,
+		ir.StopPauseTurn, ir.StopIncomplete:
+		// 截断/预算/上下文窗口/通用未完成在 Gemini 只有 MAX_TOKENS 能表达
+		// 「输出没正常完」，绝不能折成 STOP 掩盖截断（R8-12）。具体成因
+		// 由 DescribeResponseStopReasonLoss 折叠注记报出。
 		return "MAX_TOKENS"
 	case ir.StopContentFilter:
 		return "SAFETY"

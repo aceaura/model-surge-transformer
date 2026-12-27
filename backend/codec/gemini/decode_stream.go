@@ -34,10 +34,6 @@ type streamDecoder struct {
 	nextIndex   int
 	messageID   string
 	callCounter int
-	// sawCall 记录本次响应有没有函数调用。本协议即使以工具调用收尾
-	// 也报 STOP，不单独记就会把 tool_use 降级成 end_turn，
-	// 客户端会以为回合结束而不去执行工具。
-	sawCall bool
 	// sawUsableTool 记录本次流里有没有名字非空的函数调用块：MALFORMED_*
 	// 只有带着可用工具块时才是「该执行工具」的正常回合，否则是上游坏回合。
 	sawUsableTool bool
@@ -632,8 +628,7 @@ func (d *streamDecoder) closeCurrent() []ir.Event {
 // emitCall 把一个完整的函数调用发成开块、入参、闭块三个事件。
 func (d *streamDecoder) emitCall(call *wireFunctionCall, signature string) ([]ir.Event, error) {
 	out := d.closeCurrent()
-	d.sawCall = true
-	if call != nil && call.Name != "" {
+	if call != nil && call.Name != "" && (len(call.Args) == 0 || json.Valid(call.Args)) {
 		d.sawUsableTool = true
 	}
 
@@ -699,7 +694,9 @@ func (d *streamDecoder) Finish() []ir.Event {
 	if delta.StopReason == "" {
 		delta.StopReason = ir.StopEndTurn
 	}
-	if d.sawCall && delta.StopReason == ir.StopEndTurn {
+	// R8-12 与聚合器/非流式同契约：仅干净结束 + 完整可用工具块升 tool_use，
+	// MAX_TOKENS 等截断或错误停因不升；在 Finish 统一结算（与 functionCall 到达先后无关）。
+	if d.sawUsableTool && (delta.StopReason == ir.StopEndTurn || delta.StopReason == "") {
 		delta.StopReason = ir.StopToolUse
 	}
 	d.terminal.SawTerminalSignal = true
@@ -912,10 +909,11 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		// 按类别内容安全评级：IR 无结构化槽位，探测计数报出（与流式同判据）。
 		safetyRatings += len(cand.SafetyRatings)
 	}
-	if malformedReason != "" && !hasUsableToolBlock(out.Content) {
+	usableTool := hasUsableToolBlock(out.Content)
+	if malformedReason != "" && !usableTool {
 		return nil, notes, malformedFinishError(malformedReason, malformedFinishMsg)
 	}
-	if calls > 0 && (out.StopReason == "" || out.StopReason == ir.StopEndTurn) {
+	if usableTool && (out.StopReason == "" || out.StopReason == ir.StopEndTurn) {
 		out.StopReason = ir.StopToolUse
 	}
 	if maxCandidate > 0 {
@@ -1138,7 +1136,9 @@ func malformedFinishError(reason, finishMessage string) *ir.Error {
 func hasUsableToolBlock(blocks []ir.Block) bool {
 	for _, b := range blocks {
 		if b.Type == ir.BlockToolUse && b.ToolUse != nil && b.ToolUse.Name != "" {
-			return true
+			if b.ToolUse.Input == "" || json.Valid([]byte(b.ToolUse.Input)) {
+				return true
+			}
 		}
 	}
 	return false
