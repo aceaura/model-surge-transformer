@@ -125,7 +125,9 @@ func encodeRequestWithOrphans(req *ir.Request) ([]byte, []string, error) {
 		tc.ThinkingBudget = &budget
 		cfg.ThinkingConfig = tc
 	}
-	cfg.CandidateCount = req.Candidates
+	if !codec.GeminiRejectsPenaltyParams(req.Model) {
+		cfg.CandidateCount = req.Candidates
+	}
 	// Gemini logprobs 计数上限为 20，且只在 responseLogprobs=true 时生效；
 	// 解析与诊断注记共用 codec.ResolveGeminiLogProbs（Bifrost 同款映射）。
 	lp := codec.ResolveGeminiLogProbs(req.LogProbs, req.TopLogProbs)
@@ -133,8 +135,10 @@ func encodeRequestWithOrphans(req *ir.Request) ([]byte, []string, error) {
 	cfg.Logprobs = lp.Logprobs
 	// Gemini seed 线宽是 int32：OpenAI 等来源的 64 位 seed 超界时夹紧而非发去 400。
 	cfg.Seed, _, _ = codec.ResolveGeminiSeed(req.Seed)
-	cfg.PresencePenalty = req.PresencePenalty
-	cfg.FrequencyPenalty = req.FrequencyPenalty
+	if !codec.GeminiRejectsPenaltyParams(req.Model) {
+		cfg.PresencePenalty = req.PresencePenalty
+		cfg.FrequencyPenalty = req.FrequencyPenalty
+	}
 	// R7-C1：Gemini 3.x 之前的模型会拒收「JSON responseMimeType/responseSchema +
 	// 函数声明」的组合。优先保住 function calling，不写 JSON 响应约束（有损说明由
 	// DescribeLossy 按同一 GeminiJSONToolsConflict 谓词给出）。

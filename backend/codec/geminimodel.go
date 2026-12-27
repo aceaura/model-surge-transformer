@@ -56,3 +56,37 @@ func GeminiJSONToolsConflict(req *ir.Request) bool {
 	}
 	return false
 }
+
+// GeminiRejectsPenaltyParams 判定目标 Gemini 模型是否会对 presencePenalty /
+// frequencyPenalty / candidateCount 直接返回 HTTP 400。
+// Google 官方 Firebase AI Logic model-parameters 文档明确点名：Gemini 4.x、
+// Gemini TTS 模型、gemini-3.7-flash、gemini-3.8-flash（即 3.7 起各版本）以及
+// 「Starting with gemini-3.7-flash, the request will fail with a 400 error」。
+// 未识别或非上述模型 fail-open 返回 false。
+func GeminiRejectsPenaltyParams(model string) bool {
+	if IsGemini4PlusModel(model) {
+		return true
+	}
+	m := strings.ToLower(strings.TrimSpace(model))
+	m = strings.TrimPrefix(m, "google/")
+	m = strings.TrimPrefix(m, "models/")
+	if !strings.HasPrefix(m, "gemini-") {
+		return false
+	}
+	if strings.Contains(m, "tts") {
+		return true
+	}
+	if strings.HasPrefix(m, "gemini-3.") {
+		rest := m[len("gemini-3."):]
+		i := 0
+		for i < len(rest) && rest[i] >= '0' && rest[i] <= '9' {
+			i++
+		}
+		if i > 0 {
+			if minor, err := strconv.Atoi(rest[:i]); err == nil && minor >= 7 {
+				return true
+			}
+		}
+	}
+	return false
+}
