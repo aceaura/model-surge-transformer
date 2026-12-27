@@ -427,7 +427,105 @@ func convertUsage(u wireUsage) ir.Usage {
 	// beta 迭代用量细分原文透传：message_start / message_delta / 非流式响应
 	// 三处都经这里解码，判别式值域在演进不建模。
 	out.Iterations = u.Iterations
+	applyIterationUsageTotals(&out, u.Iterations)
 	return out
+}
+
+// wireUsageIteration 只读 beta usage.iterations 数组元素里计费求和需要的字段。
+// 官方判别联合的 type 取值为 message / compaction / advisor_message / fallback_message；
+// 未识别的 type 不进 executor 求和，仍随 Iterations 原文透传。
+type wireUsageIteration struct {
+	Type                     string                  `json:"type"`
+	InputTokens              int64                   `json:"input_tokens"`
+	OutputTokens             int64                   `json:"output_tokens"`
+	CacheReadInputTokens     int64                   `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens int64                   `json:"cache_creation_input_tokens"`
+	CacheCreation            *wireCacheCreationUsage `json:"cache_creation"`
+}
+
+// applyIterationUsageTotals 吸收 Vercel convertAnthropicUsage / LiteLLM / Bifrost 对
+// beta usage.iterations 的计费口径（R8-04）：
+//
+//   - 开启 compaction 时，顶层 input/output 只反映最后一轮 message 回复，不含
+//     compaction 迭代的消耗；不并入则跨族客户端（收不到 iterations 明细）少算这部分 token。
+//   - advisor_message 是 advisor 子模型推理，按另一模型费率单独计价，不能混进 executor 总量。
+//   - 出现 fallback_message 时，顶层用量已经直接镜像真正服务的 fallback 答案，直接用顶层值，
+//     不能把被拦截的主模型 message 尝试再叠一遍。
+//   - 非数组/空数组/没有 executor 迭代（例如纯 advisor 回合）时保持顶层原值不动。
+//
+// 原始 iterations 字节始终保留在 out.Iterations，同族 beta 往返不丢明细。
+func applyIterationUsageTotals(out *ir.Usage, raw json.RawMessage) {
+	if out == nil || len(raw) == 0 {
+		return
+	}
+	var iters []wireUsageIteration
+	if err := json.Unmarshal(raw, &iters); err != nil || len(iters) == 0 {
+		return
+	}
+	for i := range iters {
+		if iters[i].Type == "fallback_message" {
+			return
+		}
+	}
+	var sumIn, sumOut, sumCR, sumCW, sum5m, sum1h int64
+	var execCount int
+	hasBreakdown := false
+	for i := range iters {
+		it := &iters[i]
+		if it.Type != "compaction" && it.Type != "message" {
+			continue
+		}
+		execCount++
+		if it.InputTokens > 0 {
+			sumIn += it.InputTokens
+		}
+		if it.OutputTokens > 0 {
+			sumOut += it.OutputTokens
+		}
+		if it.CacheReadInputTokens > 0 {
+			sumCR += it.CacheReadInputTokens
+		}
+		if it.CacheCreationInputTokens > 0 {
+			sumCW += it.CacheCreationInputTokens
+		}
+		if it.CacheCreation != nil {
+			hasBreakdown = true
+			m5 := it.CacheCreation.Ephemeral5mInputTokens
+			h1 := it.CacheCreation.Ephemeral1hInputTokens
+			if m5 > 0 {
+				sum5m += m5
+			}
+			if h1 > 0 {
+				sum1h += h1
+			}
+			if it.CacheCreationInputTokens <= 0 {
+				if m5 > 0 {
+					sumCW += m5
+				}
+				if h1 > 0 {
+					sumCW += h1
+				}
+			}
+		}
+	}
+	if execCount == 0 {
+		return
+	}
+	out.InputTokens = sumIn
+	out.OutputTokens = sumOut
+	out.CacheReadTokens = sumCR
+	out.CacheWriteTokens = sumCW
+	if hasBreakdown {
+		// 与 LiteLLM _aggregate_cache_creation_token_details 同口径：某些迭代只给
+		// 总写入量没给 TTL 拆分时，未明细分摊进默认 5m 档，保证两档之和等于总写入量。
+		undetailed := sumCW - sum5m - sum1h
+		if undetailed < 0 {
+			undetailed = 0
+		}
+		out.CacheWrite5mTokens = sum5m + undetailed
+		out.CacheWrite1hTokens = sum1h
+		out.CacheWriteDetailsKnown = true
+	}
 }
 
 // decodeStopDetails 拒绝分类进 IR。category/explanation 官方可显式 null，
