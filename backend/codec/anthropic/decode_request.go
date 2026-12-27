@@ -494,6 +494,11 @@ func decodeToolChoice(tc *wireToolChoice) (*ir.ToolChoice, error) {
 	case "none":
 		return &ir.ToolChoice{Mode: ir.ToolChoiceNone}, nil
 	case "tool":
+		// R6-R8：官方 ToolChoiceToolParam 的 name 是 Required[str]，
+		// 空 name 进 IR 后跨族具名编码可能产出 function.name="" 触发上游 400。
+		if tc.Name == "" {
+			return nil, fmt.Errorf("name is required for tool_choice type tool")
+		}
 		return &ir.ToolChoice{Mode: ir.ToolChoiceTool, Name: tc.Name}, nil
 	default:
 		// 未知模式必须报错而非静默回落 nil：nil 是「客户端没提工具选择」那一档，

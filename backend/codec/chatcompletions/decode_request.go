@@ -71,7 +71,7 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 			Strict:      t.Function.Strict,
 		})
 	}
-	choice, err := decodeToolChoice(w.ToolChoice)
+	choice, err := decodeToolChoice(w.ToolChoice, &out.DecodeNotes)
 	if err != nil {
 		return nil, badRequest(fmt.Sprintf("tool_choice: %v", err))
 	}
@@ -103,7 +103,7 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 		})
 	}
 	if out.ToolChoice == nil && len(w.FunctionCall) > 0 {
-		fc, err := decodeToolChoice(w.FunctionCall)
+		fc, err := decodeToolChoice(w.FunctionCall, &out.DecodeNotes)
 		if err != nil {
 			return nil, badRequest(fmt.Sprintf("function_call: %v", err))
 		}
@@ -520,7 +520,7 @@ func decodeStop(raw json.RawMessage) ([]string, error) {
 	return many, nil
 }
 
-func decodeToolChoice(raw json.RawMessage) (*ir.ToolChoice, error) {
+func decodeToolChoice(raw json.RawMessage, notes *[]string) (*ir.ToolChoice, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil, nil
 	}
@@ -572,7 +572,13 @@ func decodeToolChoice(raw json.RawMessage) (*ir.ToolChoice, error) {
 		if obj.AllowedTools.Mode == "required" {
 			out.Mode = ir.ToolChoiceAny
 		}
-		out.AllowedTools = decodeAllowedToolNames(obj.AllowedTools.Tools)
+		var dropped int
+		out.AllowedTools, dropped = decodeAllowedToolNames(obj.AllowedTools.Tools)
+		if dropped > 0 && notes != nil {
+			*notes = append(*notes, fmt.Sprintf(
+				"dropped %d non-function selector(s) in allowed_tools: only function names can narrow the function allowlist, server_label was not treated as a function name",
+				dropped))
+		}
 		return out, nil
 	case "custom":
 		// 指名自定义工具（官方 ChatCompletionNamedToolChoiceCustomParam）：名字
@@ -603,6 +609,12 @@ func decodeToolChoice(raw json.RawMessage) (*ir.ToolChoice, error) {
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return nil, fmt.Errorf("must be a string or a function object: %w", err)
 	}
+	// R6-R8：官方 ChatCompletionNamedToolChoiceParam 的 type 必填且只准是
+	// "function"（扁平 {"type":"bogus","function":{"name":"f"}} 不得蒙混过关）；
+	// type 留空只给废弃扁平 {"name":...} 形态放行。
+	if obj.Type != "" && obj.Type != "function" {
+		return nil, fmt.Errorf("unsupported tool_choice type %q: expected \"function\"", obj.Type)
+	}
 	if obj.Function.Name == "" {
 		// 废弃 function_call 的指名形态是扁平 {"name":"x"}（无 type、无
 		// function 包装）：同值集折进现代槽位时从这一支命中。带 type 而非
@@ -624,13 +636,16 @@ func decodeToolChoice(raw json.RawMessage) (*ir.ToolChoice, error) {
 // 字符串也照收——白名单本质是一串名字。认不出来就当没有：宁可少收窄（无从
 // 收窄时整形阶段会报出）也不要凭空捏一个名字进去。与 responses 的同名解码器
 // 同口径（两族的白名单条目形态一致）。
-func decodeAllowedToolNames(list []json.RawMessage) []string {
+func decodeAllowedToolNames(list []json.RawMessage) ([]string, int) {
 	var names []string
+	dropped := 0
 	for _, item := range list {
 		var s string
 		if err := json.Unmarshal(item, &s); err == nil {
 			if s != "" {
 				names = append(names, s)
+			} else {
+				dropped++
 			}
 			continue
 		}
@@ -641,6 +656,7 @@ func decodeAllowedToolNames(list []json.RawMessage) []string {
 			} `json:"function"`
 		}
 		if err := json.Unmarshal(item, &obj); err != nil {
+			dropped++
 			continue
 		}
 		name := obj.Name
@@ -649,9 +665,11 @@ func decodeAllowedToolNames(list []json.RawMessage) []string {
 		}
 		if name != "" {
 			names = append(names, name)
+		} else {
+			dropped++
 		}
 	}
-	return names
+	return names, dropped
 }
 
 func badRequest(msg string) error {

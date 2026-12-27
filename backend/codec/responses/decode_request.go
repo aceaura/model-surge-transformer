@@ -73,7 +73,7 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 			Strict:      t.Strict,
 		})
 	}
-	choice, err := decodeToolChoice(w.ToolChoice)
+	choice, err := decodeToolChoice(w.ToolChoice, &out.DecodeNotes)
 	if err != nil {
 		return nil, badRequest(fmt.Sprintf("tool_choice: %v", err))
 	}
@@ -657,7 +657,7 @@ func dataURIMediaType(head string) (string, bool) {
 	return head, true
 }
 
-func decodeToolChoice(raw json.RawMessage) (*ir.ToolChoice, error) {
+func decodeToolChoice(raw json.RawMessage, notes *[]string) (*ir.ToolChoice, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil, nil
 	}
@@ -696,7 +696,13 @@ func decodeToolChoice(raw json.RawMessage) (*ir.ToolChoice, error) {
 		if obj.Mode == "required" {
 			out.Mode = ir.ToolChoiceAny
 		}
-		out.AllowedTools = decodeAllowedToolNames(obj.Tools)
+		var dropped int
+		out.AllowedTools, dropped = decodeAllowedToolNames(obj.Tools)
+		if dropped > 0 && notes != nil {
+			*notes = append(*notes, fmt.Sprintf(
+				"dropped %d non-function selector(s) in allowed_tools: only function names can narrow the function allowlist, server_label was not treated as a function name",
+				dropped))
+		}
 		return out, nil
 	}
 	// typed 变体（{"type":"mcp"/"file_search"/"computer_use"/...}，官方
@@ -729,13 +735,16 @@ func decodeToolChoice(raw json.RawMessage) (*ir.ToolChoice, error) {
 // {"type":"function","name":...}，chat 风格的 {"function":{"name":...}} 与
 // 裸字符串形态也照收——白名单本质是一串名字。认不出来就当没有：宁可少收
 // 窄（无从收窄时整形阶段会报出）也不要凭空捏一个名字进去。
-func decodeAllowedToolNames(list []json.RawMessage) []string {
+func decodeAllowedToolNames(list []json.RawMessage) ([]string, int) {
 	var names []string
+	dropped := 0
 	for _, item := range list {
 		var s string
 		if err := json.Unmarshal(item, &s); err == nil {
 			if s != "" {
 				names = append(names, s)
+			} else {
+				dropped++
 			}
 			continue
 		}
@@ -746,6 +755,7 @@ func decodeAllowedToolNames(list []json.RawMessage) []string {
 			} `json:"function"`
 		}
 		if err := json.Unmarshal(item, &obj); err != nil {
+			dropped++
 			continue
 		}
 		name := obj.Name
@@ -754,9 +764,11 @@ func decodeAllowedToolNames(list []json.RawMessage) []string {
 		}
 		if name != "" {
 			names = append(names, name)
+		} else {
+			dropped++
 		}
 	}
-	return names
+	return names, dropped
 }
 
 func badRequest(msg string) error {
