@@ -713,7 +713,7 @@ func decodePart(raw json.RawMessage) (ir.Block, int, error) {
 		if p.InputAudio != nil {
 			return ir.Block{Type: ir.BlockAudio, Media: &ir.Media{
 				MediaType: audioMediaType(p.InputAudio.Format),
-				Data:      p.InputAudio.Data,
+				Data:      normalizeResponsesInlineBase64(p.InputAudio.Data),
 			}, PromptCacheBreakpoint: pcb}, 0, nil
 		}
 		// 扁平 input_audio（官方 ResponseInputAudioURLParam / ResponseInputAudioFileParam）：
@@ -723,6 +723,10 @@ func decodePart(raw json.RawMessage) (ir.Block, int, error) {
 		if p.AudioURL != "" {
 			decoded := decodeImageURL(p.AudioURL)
 			media.MediaType, media.Data, media.URL = decoded.MediaType, decoded.Data, decoded.URL
+			// data URI 载荷与嵌套 data 同口径归一：IR 的 Media.Data 约定标准
+			// base64，折行空白 / URL-safe 字母表原样带进 Gemini inlineData.data /
+			// Chat input_audio.data 会触发上游 400 或 SDK 校验失败。
+			media.Data = normalizeResponsesInlineBase64(media.Data)
 		}
 		if mt := flatAudioFormatMediaType(p.AudioFormat); mt != "" {
 			// 显式 format 优先于 data URI 头里的 media type（例如头写
@@ -766,6 +770,24 @@ func decodePart(raw json.RawMessage) (ir.Block, int, error) {
 		return ir.Block{Type: ir.BlockOpaque,
 			Opaque: &ir.Opaque{WireType: p.Type, Body: raw, From: Name}}, 0, nil
 	}
+}
+
+// normalizeResponsesInlineBase64 把 input_audio 携带的 base64 归一成标准编码。
+// IR 的 Media.Data 约定为标准 base64；MIME 折行空白或 URL-safe 字母表原样带进
+// Gemini inlineData.data / Chat input_audio.data 会触发上游 400 或 SDK 校验失败。
+// chat（normalizeInlineBase64，r296va 锁定）与 gemini（canonicalB64）入站都已
+// 归一，responses 音频此前独缺：客户端发 URL-safe / 折行 base64 音频，跨族
+// 出站原样透传必败载荷。解不出来时保留原串（非 base64 内容交由编码侧既有
+// 降级路径处理），不静默清空媒体。与 chatcompletions 那份刻意各留一份：
+// 合并要把 wire 层细节上提到中立层，公共层不该知道有协议把两件事合起来。
+func normalizeResponsesInlineBase64(s string) string {
+	if s == "" {
+		return s
+	}
+	if raw, ok := decodeResponsesBareBase64(s); ok {
+		return base64.StdEncoding.EncodeToString(raw)
+	}
+	return s
 }
 
 // audioMediaType 把本协议的裸格式名补成完整 media type。
