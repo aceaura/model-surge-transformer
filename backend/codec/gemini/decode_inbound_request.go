@@ -79,6 +79,34 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 			if p.Text != "" {
 				out.System = append(out.System, ir.Block{Type: ir.BlockText, Text: p.Text})
 			}
+			// systemInstruction 不止文本：Gemini 官方允许系统指令带多模态 part
+			// （inlineData 图片/PDF、fileData 远程引用，langchain-google-genai
+			// _convert_to_parts 即按 text + inline_data 组装 system_instruction）。
+			// 此前只读 p.Text，媒体 part 整段静默蒸发——客户端放在系统指令里的
+			// 参考图在跨族转发（如 Gemini→Anthropic，Anthropic 的 system 原生收图）
+			// 时无声丢失，模型看不到本该约束它的视觉上下文。与 contents 的 part
+			// 解码同源归一（嗅探/规范化/媒体类别），让 IR.System 带上媒体块，由各
+			// 出站协议按自身承载能力原生携带或降级注记，不在入站这一层提前丢。
+			switch {
+			case p.InlineData != nil:
+				m := &ir.Media{
+					MediaType: p.InlineData.MimeType,
+					Data:      p.InlineData.Data,
+					Name:      p.InlineData.DisplayName,
+				}
+				applyGeminiPartMediaMeta(m, p)
+				m.Data, m.MediaType = normalizeGeminiInline(m.Data, m.MediaType)
+				out.System = append(out.System, ir.Block{Type: codec.MediaKindFor(m.MediaType), Media: m})
+			case p.FileData != nil:
+				m := &ir.Media{
+					MediaType: p.FileData.MimeType,
+					URL:       p.FileData.FileURI,
+					Name:      p.FileData.DisplayName,
+				}
+				applyGeminiPartMediaMeta(m, p)
+				m = normalizeGeminiFile(m)
+				out.System = append(out.System, ir.Block{Type: codec.MediaKindFor(m.MediaType), Media: m})
+			}
 		}
 	}
 
