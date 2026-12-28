@@ -92,6 +92,31 @@ func jsonContainerEmpty(raw json.RawMessage) bool {
 	return false
 }
 
+// contextManagementEmpty 在 jsonContainerEmpty 的顶层空值口径之上，再认
+// context_management 特有的「仅含空 edits 列表」壳：{"edits":[]} / {"edits":null}
+// （含内部空白）。context_management 的语义完全由 edits 列表承载，edits 为空
+// 即「没请求任何裁剪」，与顶层 {} / null 等价，跨族丢弃不损失信息，不该报
+// 「requested context management ... dropped」的假阳性注记（误报与漏报同为
+// 缺口）。只认「唯一键 edits 且其值为空容器」的纯壳：带别的键（未知内容）或
+// edits 非空都是真载荷，按非空保守处理——宁可报、不可漏。非法 JSON 同样保守。
+func contextManagementEmpty(raw json.RawMessage) bool {
+	if jsonContainerEmpty(raw) {
+		return true
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return false
+	}
+	if len(obj) != 1 {
+		return false
+	}
+	edits, ok := obj["edits"]
+	if !ok {
+		return false
+	}
+	return jsonContainerEmpty(edits)
+}
+
 // 无丢弃时返回 nil。
 func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 	if req == nil {
@@ -307,8 +332,9 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 	// 上下文管理（context_management，anthropic beta）：外族没有上下文编辑槽位，
 	// 客户端请求的上下文裁剪（如清除旧工具调用）整条丢弃，上游发送未裁剪的完整
 	// 上下文，可能撞上客户端本以为会被裁掉的窗口上限。anthropic 同族原样往返
-	// （RawMessage 透传），报了就是谎报。
-	if !jsonContainerEmpty(req.ContextManagement) && name != ProtocolAnthropic {
+	// （RawMessage 透传），报了就是谎报。判空走 contextManagementEmpty：除顶层
+	// 空值外，{"edits":[]} 这类仅含空 edits 的壳也等于没请求裁剪，不报假阳性。
+	if !contextManagementEmpty(req.ContextManagement) && name != ProtocolAnthropic {
 		note("context_management", "no context-editing slot: the requested context management (e.g. clearing old tool uses) is dropped, the upstream sends the full unpruned context and may hit the window limit the client expected to be pruned")
 	}
 	// 请求级诊断（diagnostics，anthropic：{previous_message_id}）：外族没有承载
