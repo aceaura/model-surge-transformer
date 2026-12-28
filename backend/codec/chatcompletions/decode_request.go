@@ -481,7 +481,7 @@ func decodePartMode(raw json.RawMessage, allowRefusal bool) (ir.Block, error) {
 		}
 		return ir.Block{Type: ir.BlockAudio, Media: &ir.Media{
 			MediaType: audioMediaType(p.InputAudio.Format),
-			Data:      p.InputAudio.Data,
+			Data:      normalizeInlineBase64(p.InputAudio.Data),
 		}, PromptCacheBreakpoint: pcb}, nil
 	case partFile:
 		if p.File == nil {
@@ -587,7 +587,21 @@ func splitDataURI(url string) (media, data string, ok bool) {
 	if !ok {
 		return "", "", false
 	}
-	return media, payload, true
+	return media, normalizeInlineBase64(payload), true
+}
+
+// normalizeInlineBase64 把 data URI / input_audio 携带的 base64 归一成标准编码。
+// IR 的 Media.Data 约定为标准 base64；MIME 折行空白或 URL-safe 字母表原样带进
+// Gemini inlineData.data / Anthropic source.data 会触发上游 400 或 SDK 校验失败。
+// 解不出来时保留原串（非 base64 内容交由编码侧既有降级路径处理），不静默清空媒体。
+func normalizeInlineBase64(s string) string {
+	if s == "" {
+		return s
+	}
+	if raw, ok := decodeBareBase64(s); ok {
+		return base64.StdEncoding.EncodeToString(raw)
+	}
+	return s
 }
 
 // dataURIMediaType 从 data URI 的头部取出 media type，并确认载荷是 base64。
