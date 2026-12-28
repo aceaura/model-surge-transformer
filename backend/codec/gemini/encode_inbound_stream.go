@@ -37,6 +37,8 @@ type inboundStreamEncoder struct {
 	blockKind map[int]ir.BlockType
 	skipIdx   map[int]bool
 	tools     map[int]*streamToolBuf
+	// toolClosed 记录已收到 EvBlockStop 但仍在 tools 里等待按 IR 块序刷出的工具下标。
+	toolClosed map[int]bool
 	// thoughts 暂存各思考块的正文与签名，块收尾时合成一个
 	// {text, thought:true, thoughtSignature} part，避免把签名拆成孤立 part。
 	thoughts     map[int]*thoughtStreamBuf
@@ -89,6 +91,7 @@ func newInboundStreamEncoder() *inboundStreamEncoder {
 		blockKind:   map[int]ir.BlockType{},
 		skipIdx:     map[int]bool{},
 		tools:       map[int]*streamToolBuf{},
+		toolClosed:  map[int]bool{},
 		thoughts:    map[int]*thoughtStreamBuf{},
 		seenCiteURI: map[string]bool{},
 	}
@@ -258,7 +261,11 @@ func (e *inboundStreamEncoder) encodeEvent(ev ir.Event) ([][]byte, error) {
 
 	case ir.EvBlockStop:
 		if _, ok := e.tools[ev.Index]; ok {
-			return e.flushTools([]int{ev.Index})
+			if e.toolClosed == nil {
+				e.toolClosed = map[int]bool{}
+			}
+			e.toolClosed[ev.Index] = true
+			return e.r299wAFlushClosedToolPrefix()
 		}
 		return nil, nil
 
@@ -462,6 +469,37 @@ func (e *inboundStreamEncoder) flushTools(indices []int) ([][]byte, error) {
 		return nil, nil
 	}
 	return e.frameParts(parts)
+}
+
+// r299wAFlushClosedToolPrefix 按 IR 块下标升序刷出已闭合工具的连续前缀。
+// Gemini 并行 functionCall 的先后顺序必须与后续 functionResponse 位置一一对应
+// （非流式与 anthropic/chat/responses 出站均按块序输出），若上游乱序闭合工具块
+// （先闭 index 大的 beta 再闭 index 小的 alpha），不能在 beta 的 EvBlockStop 就把它
+// 抢先发给 Gemini 客户端，否则并行函数调用顺序被反转。顺序闭合的单工具/前缀仍立即
+// 刷出，不增加任何首包延迟；断流残留由 flushAllTools 兜底。
+func (e *inboundStreamEncoder) r299wAFlushClosedToolPrefix() ([][]byte, error) {
+	if len(e.tools) == 0 || len(e.toolClosed) == 0 {
+		return nil, nil
+	}
+	indices := make([]int, 0, len(e.tools))
+	for idx := range e.tools {
+		indices = append(indices, idx)
+	}
+	sort.Ints(indices)
+	var ready []int
+	for _, idx := range indices {
+		if !e.toolClosed[idx] {
+			break
+		}
+		ready = append(ready, idx)
+	}
+	if len(ready) == 0 {
+		return nil, nil
+	}
+	for _, idx := range ready {
+		delete(e.toolClosed, idx)
+	}
+	return e.flushTools(ready)
 }
 
 func (e *inboundStreamEncoder) flushAllTools() ([][]byte, error) {
