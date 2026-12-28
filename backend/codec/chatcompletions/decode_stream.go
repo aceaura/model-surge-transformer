@@ -514,6 +514,18 @@ func (d *streamDecoder) decodeDelta(delta wireMessage) ([]ir.Event, error) {
 		// 丢弃等于让旧兼容上游的调用整段蒸发。
 		toolCalls = []wireToolCall{{Function: *delta.FunctionCall}}
 	}
+	if len(toolCalls) > 0 && d.hasOpenSlot {
+		// 工具调用使用独立块索引，不经过 slot()。若不在工具增量前闭合当前
+		// 正文/思考槽，后续正文增量会复用旧索引写到工具块之后（生命周期重叠
+		// 且跨工具拼回同一文本块），与 slot() 的切槽闭合契约不一致。
+		out = append(out, ir.Event{Type: ir.EvBlockStop, Index: d.openSlotIdx})
+		if d.closedIdx == nil {
+			d.closedIdx = map[int]bool{}
+		}
+		d.closedIdx[d.openSlotIdx] = true
+		d.hasOpenSlot = false
+		d.openSlotKey = ""
+	}
 	calls, err := d.decodeToolCalls(toolCalls)
 	if err != nil {
 		return nil, err
@@ -762,6 +774,26 @@ func (d *streamDecoder) slot(key string, kind ir.BlockType) (int, []ir.Event) {
 		d.closedIdx[d.openSlotIdx] = true
 		d.hasOpenSlot = false
 		d.openSlotKey = ""
+	}
+	// 工具块不经过 openSlot（可并行交错），但从工具切回正文/思考槽时必须先把
+	// 已宣告且未闭合的工具块按索引顺序闭合，否则下游（如 Anthropic）会收到
+	// content_block_start(新文本块) 早于前一个 tool_use 的 content_block_stop。
+	if len(d.toolSlots) > 0 {
+		openTool := map[int]bool{}
+		for _, ts := range d.toolSlots {
+			if ts != nil && ts.announced && !d.closedIdx[ts.index] {
+				openTool[ts.index] = true
+			}
+		}
+		for _, idx := range d.order {
+			if openTool[idx] {
+				out = append(out, ir.Event{Type: ir.EvBlockStop, Index: idx})
+				if d.closedIdx == nil {
+					d.closedIdx = map[int]bool{}
+				}
+				d.closedIdx[idx] = true
+			}
+		}
 	}
 	idx := d.allocate(key)
 	d.hasOpenSlot = true
