@@ -319,17 +319,29 @@ func decodeInboundTools(rawTools []json.RawMessage, notes *[]string) []ir.Tool {
 	var out []ir.Tool
 	for _, raw := range rawTools {
 		var obj map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &obj); err != nil {
+		if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+			// 非对象（或 null）工具条目此前被静默跳过，客户端不知道声明没进 IR。
+			*notes = append(*notes, "skipped malformed gemini tool declaration: entry is not a JSON object")
 			continue
 		}
-		var wt wireTools
 		declRaw, hasDecl := obj["functionDeclarations"]
 		if !hasDecl {
 			declRaw, hasDecl = obj["function_declarations"]
 		}
 		if hasDecl {
-			if err := json.Unmarshal(declRaw, &wt.FunctionDeclarations); err == nil {
-				for _, d := range wt.FunctionDeclarations {
+			// 按原始元素逐个解：单个声明字段类型错误只跳坏元素、保住同组合法工具，
+			// 避免整组反序列化失败把合法声明一起吞掉且不出任何说明。
+			var rawDecls []json.RawMessage
+			if err := json.Unmarshal(declRaw, &rawDecls); err != nil {
+				*notes = append(*notes, "skipped malformed gemini functionDeclarations: expected an array of function declarations")
+			} else {
+				badDecls := 0
+				for _, rawDecl := range rawDecls {
+					var d wireFunctionDecl
+					if err := json.Unmarshal(rawDecl, &d); err != nil {
+						badDecls++
+						continue
+					}
 					schema := lowercaseSchemaTypes(d.Parameters)
 					if (schema == "" || schema == "null") && len(d.ParametersJSONSchema) > 0 && string(d.ParametersJSONSchema) != "null" {
 						// parametersJsonSchema 本就是标准小写 JSON Schema，无需再做 OpenAPI type 大写归一。
@@ -350,6 +362,10 @@ func decodeInboundTools(rawTools []json.RawMessage, notes *[]string) []ir.Tool {
 						t.ResponseJSONSchema = string(d.ResponseJSONSchema)
 					}
 					out = append(out, t)
+				}
+				if badDecls > 0 {
+					*notes = append(*notes, fmt.Sprintf(
+						"skipped %d malformed gemini functionDeclarations entry(s): expected declaration objects with string fields", badDecls))
 				}
 			}
 		}
