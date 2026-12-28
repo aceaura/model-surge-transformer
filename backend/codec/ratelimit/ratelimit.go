@@ -29,11 +29,14 @@ var resetHeaders = []string{
 	"anthropic-ratelimit-unified-reset",
 	"anthropic-ratelimit-unified-5h-reset",
 	"anthropic-ratelimit-unified-7d-reset",
-	// Anthropic 标准限流的三个分窗，值是 RFC3339。
+	// Anthropic 标准限流的分窗与聚合窗，值是 RFC3339。
 	// 它们与 unified 那三个并列而非互斥：同一次响应上可能只回其中一组。
+	// tokens-reset 是官方文档里「当前生效的最严 token 限额」聚合窗的复位
+	// 时刻（anthropic-ratelimit-tokens-*），429 上可能只回它而不回分窗。
 	"anthropic-ratelimit-requests-reset",
 	"anthropic-ratelimit-input-tokens-reset",
 	"anthropic-ratelimit-output-tokens-reset",
+	"anthropic-ratelimit-tokens-reset",
 	// OpenAI 兼容 / xAI。
 	"x-ratelimit-reset-requests",
 	"x-ratelimit-reset-tokens",
