@@ -1208,13 +1208,21 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		return nil, nil, convertError(0, w.Error)
 	}
 	var notes []string
-	// 选定承载候选：优先 index 0，上游没给 0（如只回 2、5）时退到最小 index，
-	// 而不是把整份回答丢成空白。丢掉的候选按不同索引计路数，不按最大 index 虚报。
-	// 与 chat 非流式解码同口径（r287tc）；index 0 在场时行为不变（含安全拦截的
-	// 无正文候选仍由它承载 finishReason）。
+	// 选定承载候选：优先 index 0，上游没给 0（如只回 2、5）时退到最小的
+	// 「带 content」候选，而不是把整份回答丢成空白。丢掉的候选按不同索引计
+	// 路数，不按最大 index 虚报。与 chat 非流式解码同口径（r287tc）；index 0
+	// 在场时行为不变（含安全拦截的无正文候选仍由它承载 finishReason）。
+	// r377oc：缺 0 回退不能只看 index 大小——最小 index 候选可能只有
+	// finishReason 没有 content（如 SAFETY/RECITATION 拦截路），此时正文在
+	// 更高 index 的带 content 候选上，按最小 index 选会把整份回答塌成空白。
+	// chat 的回退只认 Message != nil 的路，这里镜像为 Content != nil；
+	// 全部候选都无 content 时才退回最小 index 承载停因。丢弃计数同口径：
+	// 只有带 content 的非承载候选才算「丢了一路回答」，finish-only 候选
+	// 不承载正文，不计入（chat 同样只计 Message != nil 的路）。
 	targetIdx := 0
 	hasZero := false
 	lowestIdx := -1
+	lowestContentIdx := -1
 	for _, cand := range w.Candidates {
 		if cand.Index == 0 {
 			hasZero = true
@@ -1222,9 +1230,16 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		if lowestIdx == -1 || cand.Index < lowestIdx {
 			lowestIdx = cand.Index
 		}
+		if cand.Content != nil && (lowestContentIdx == -1 || cand.Index < lowestContentIdx) {
+			lowestContentIdx = cand.Index
+		}
 	}
-	if !hasZero && lowestIdx >= 0 {
-		targetIdx = lowestIdx
+	if !hasZero {
+		if lowestContentIdx >= 0 {
+			targetIdx = lowestContentIdx
+		} else if lowestIdx >= 0 {
+			targetIdx = lowestIdx
+		}
 	}
 	droppedIdx := map[int]bool{}
 	nulParts := 0
@@ -1265,7 +1280,11 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	var citationLicenses int
 	for _, cand := range w.Candidates {
 		if cand.Index != targetIdx {
-			droppedIdx[cand.Index] = true
+			// r377oc：与 chat 非流式同口径——只有带 content 的被丢候选才计
+			// 一路回答损失；finish-only 候选无正文可丢，不虚报。
+			if cand.Content != nil {
+				droppedIdx[cand.Index] = true
+			}
 			continue
 		}
 		if cand.FinishMessage != "" {
