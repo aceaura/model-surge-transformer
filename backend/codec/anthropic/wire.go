@@ -79,6 +79,12 @@ type wireOutputConfig struct {
 	// Effort 思考档位（low/medium/high/xhigh/max，官方 OutputConfig.effort，
 	// 是 OpenAI reasoning_effort 值集的子集——没有 none/minimal）。
 	Effort string `json:"effort,omitempty"`
+	// TaskBudget 跨上下文会话级 token 预算（beta，官方 BetaOutputConfigParam.
+	// task_budget：{type:"tokens", total, remaining}）。客户端做客户端侧 compaction
+	// 时用它声明整个会话的 token 总预算并跟踪剩余用量。本服务不解析、原文透传
+	// （同 mcp_servers/diagnostics 纪律）：同族原样回写，跨族整块丢弃由 DescribeLossy
+	// 报出。显式 null 与空壳在解码侧归一为没给。出站 omitempty 保证缺席时不造键。
+	TaskBudget json.RawMessage `json:"task_budget,omitempty"`
 }
 
 type wireJSONOutputFormat struct {

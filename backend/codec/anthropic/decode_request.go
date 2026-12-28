@@ -173,6 +173,16 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 		}
 		out.Thinking.Effort = f.Effort
 	}
+	// output_config.task_budget（beta）：跨上下文会话级 token 预算，anthropic 专属、
+	// 无跨族等价物，不解析、原文透传（同 mcp_servers/diagnostics 纪律）。显式 null
+	// 与空壳 {} 归一为没给：total/type 是官方必填键，空壳不承载任何预算声明，原样
+	// 回写反而向上游凭空造出一个非法 task_budget 壳（同 container 空壳归一纪律）。
+	if f := w.OutputConfig; f != nil && len(f.TaskBudget) > 0 && string(f.TaskBudget) != "null" {
+		var shell map[string]json.RawMessage
+		if err := json.Unmarshal(f.TaskBudget, &shell); err != nil || len(shell) > 0 {
+			out.OutputTaskBudget = f.TaskBudget
+		}
+	}
 	// 顶层缓存便捷糖与推理地理偏好原值进 IR；不展开、不映射。
 	if w.CacheControl != nil {
 		out.TopCacheCtl = w.CacheControl.Type

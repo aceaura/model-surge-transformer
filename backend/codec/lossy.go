@@ -345,6 +345,13 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 	if !jsonContainerEmpty(req.Diagnostics) && name != ProtocolAnthropic {
 		note("diagnostics", "no request-level diagnostics slot: the previous_message_id used to opt into prompt-cache divergence reporting is dropped, so the response cannot carry diagnostics.cache_miss_reason explaining why the prompt-cache prefix was not reused")
 	}
+	// 跨上下文会话级 token 预算（output_config.task_budget，anthropic beta）：外族
+	// 没有会话级预算槽位，客户端声明的 total/remaining 整条丢弃，上游无从按客户端
+	// 预期的总预算协调客户端侧 compaction。anthropic 同族原样往返（RawMessage 透传），
+	// 报了就是谎报。判空走 jsonContainerEmpty：空壳不承载预算声明，不报假阳性。
+	if !jsonContainerEmpty(req.OutputTaskBudget) && name != ProtocolAnthropic {
+		note("output_config.task_budget", "no cross-context token-budget slot: the client's session-level task budget (total/remaining tokens used to coordinate client-side compaction) is dropped, the upstream cannot honor the declared budget")
+	}
 	// 域专属访问计划（access_programs，responses 独有，{cyber: standard|
 	// daybreak_blue|daybreak_red}）：外族没有访问计划槽位，客户端显式选定的 cyber
 	// 档位整条丢弃，上游按模型 tier 与组织/项目权限自行解析默认计划（通常是

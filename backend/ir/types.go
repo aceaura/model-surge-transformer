@@ -847,6 +847,15 @@ type Request struct {
 	// 至多让 cache_miss_reason 缺失，请求本身照常成功，故透传而非像 responses 的
 	// previous_response_id 那样拒收。
 	Diagnostics json.RawMessage `json:"diagnostics,omitempty"`
+	// OutputTaskBudget 是 anthropic output_config.task_budget 的跨上下文会话级
+	// token 预算（beta，官方 BetaOutputConfigParam.task_budget：{type:"tokens",
+	// total, remaining}）。客户端用它声明整个会话的 token 总预算，并在做客户端侧
+	// compaction 时跟踪剩余用量；与 max_tokens（单请求输出上限）、thinking 预算
+	// （思考量）是不同维度。与 mcp_servers/diagnostics 同款：anthropic 专属、无跨族
+	// 等价物，不解析、原文透传（json.RawMessage 不可变惯例，Clone 随 out:=*r 浅拷贝
+	// 共享字节）；同族 anthropic→anthropic 原样回写兑现，跨族整块丢弃并由诊断报出
+	// （谓词 name!=anthropic）。显式 null 与空壳 {} 在解码侧归一为没给。
+	OutputTaskBudget json.RawMessage `json:"output_task_budget,omitempty"`
 	// ParallelToolCalls 是否允许一轮里并行多个工具调用。三态指针：
 	// 没给就不替客户端表态（同 ThinkingConfig.Enabled 的判据）。
 	ParallelToolCalls *bool `json:"parallel_tool_calls,omitempty"`

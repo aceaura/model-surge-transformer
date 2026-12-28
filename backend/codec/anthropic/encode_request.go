@@ -190,6 +190,15 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 			w.OutputConfig.Effort = req.Thinking.Effort
 		}
 	}
+	// output_config.task_budget 同族原样回写（beta 跨上下文会话级 token 预算，
+	// 不解析、不改形）。跨族到不了这里——别的出站编码器没有这个槽位，丢弃由
+	// DescribeLossy 报出。复用上面可能已建的 output_config。
+	if len(req.OutputTaskBudget) > 0 {
+		if w.OutputConfig == nil {
+			w.OutputConfig = &wireOutputConfig{}
+		}
+		w.OutputConfig.TaskBudget = req.OutputTaskBudget
+	}
 	// 顶层缓存便捷糖与推理地理偏好原样回写：两者都是本协议专属维度，
 	// 同族保真，跨族由诊断报出。
 	if req.TopCacheCtl != "" {
