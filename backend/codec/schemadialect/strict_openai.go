@@ -232,6 +232,25 @@ func widenNullable(m map[string]any) map[string]any {
 	for k, v := range m {
 		cp[k] = v
 	}
+	// enum/const 独立于 type 约束值域：只把 type 放宽到含 "null" 时，null 仍被
+	// enum/const 排除，null 分支是死分支——可选属性被拉进 required 后事实上
+	// 必填，调用方被迫编造值。值域不含 null 时整体包 anyOf 加独立 null 分支
+	// （与下面无 type 情形同一处置）；已含 null 则走常规 type 放宽即可。
+	if enum, ok := cp["enum"].([]any); ok {
+		nullInEnum := false
+		for _, v := range enum {
+			if v == nil {
+				nullInEnum = true
+				break
+			}
+		}
+		if !nullInEnum {
+			return map[string]any{"anyOf": []any{m, map[string]any{"type": "null"}}}
+		}
+	}
+	if c, hasConst := cp["const"]; hasConst && c != nil {
+		return map[string]any{"anyOf": []any{m, map[string]any{"type": "null"}}}
+	}
 	if anyOf, ok := cp["anyOf"].([]any); ok {
 		for _, br := range anyOf {
 			if bm, isM := br.(map[string]any); isM {
