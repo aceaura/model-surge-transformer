@@ -216,6 +216,21 @@ func DowngradeMedia(b ir.Block) ir.Block {
 	return ir.Block{Type: ir.BlockText, Text: text + "]", CacheCtl: b.CacheCtl}
 }
 
+// HTTPSourceURL 判断远程媒体引用是否是上游拉取器可访问的 http(s) URL。
+// Anthropic 的 image/document url source 只拉取 http/https，不认 gs:// 等
+// 对象存储私有 scheme（gs:// 仅 Vertex/Gemini 原生 fileData 支持）。
+func HTTPSourceURL(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return false
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return u.Scheme == "http" || u.Scheme == "https"
+}
+
 // MediaKindFor 给出 media type 所属的 IR 块类型，供解码侧把
 // 协议自带的宽泛容器（如 responses 的 input_file）归到正确的类型。
 func MediaKindFor(mediaType string) ir.BlockType {

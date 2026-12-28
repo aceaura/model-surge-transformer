@@ -313,7 +313,9 @@ func encodeBlock(b ir.Block) (wireBlock, bool, error) {
 		// 官方 URLImageSourceParam / URLPDFSourceParam 只有 type 与 url 两键，
 		// 不带 media_type 或 data（Anthropic 对未知键报 extra_forbidden）；
 		// URL 载体优先时也只发 URL 两键，避免同时塞入 base64 的 data。
-		if b.Media.URL != "" {
+		// 非 http(s) URL（如 gs://）上游拉取器取不到：上面无内联字节时已降级，
+		// 这里在仍带内联字节的情形回落 base64，不把私有 scheme 原样塞给 url 槽。
+		if codec.HTTPSourceURL(b.Media.URL) {
 			out.Source = &wireSource{Type: "url", URL: b.Media.URL}
 		} else {
 			out.Source = &wireSource{Type: "base64", MediaType: media, Data: b.Media.Data}
@@ -523,6 +525,11 @@ func anthropicMediaContainer(media string) (string, bool) {
 // 后自行判定内容类型，出站 url source 也只需 type/url 两键，按容器块型放行。
 func anthropicBlockMediaContainer(b ir.Block) (string, bool) {
 	if b.Media == nil {
+		return "", false
+	}
+	// 仅有非 http(s) URL（如 Gemini gs:// fileUri）且没有内联字节时，Anthropic
+	// 拉取器无法凭 url source 取件，判为不可容器化走降级文本，与 lossy 注记同源。
+	if b.Media.URL != "" && b.Media.Data == "" && !codec.HTTPSourceURL(b.Media.URL) {
 		return "", false
 	}
 	media := codec.SniffMediaType(b.Media)

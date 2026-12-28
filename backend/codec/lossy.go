@@ -590,13 +590,21 @@ func describeBlocksLossy(blocks []ir.Block, name string, caps Capabilities, note
 			// anthropic 的 image/document 凭 url source 两键即可投递（上游拉取后自行嗅探），
 			// URL 无扩展名导致嗅不出 MIME 时编码器并不降级，诊断口径须与编码器一致。
 			anthropicURLContainerOK := name == ProtocolAnthropic && b.Media != nil &&
-				b.Media.URL != "" && SniffMediaType(b.Media) == "" &&
+				b.Media.URL != "" && HTTPSourceURL(b.Media.URL) && SniffMediaType(b.Media) == "" &&
 				(b.Type == ir.BlockImage || b.Type == ir.BlockDocument)
+			// 仅有非 http(s) URL（如 gs://）且无内联字节的媒体在 Anthropic 出站会被
+			// anthropicBlockMediaContainer 降级为文本占位（编码器判据同源）；与
+			// 「类型不支持」分支互斥，只报一条准确的降级原因。
+			anthropicNonHTTPURLOnly := name == ProtocolAnthropic && b.Media != nil &&
+				b.Media.Data == "" && b.Media.URL != "" && !HTTPSourceURL(b.Media.URL)
+			if anthropicNonHTTPURLOnly {
+				note(string(b.Type)+" blocks", "the part is only a non-HTTP(S) URL and Anthropic url sources only fetch http(s) URLs, downgraded to a text placeholder")
+			}
 			geminiFilesURINoMIMEOK := name == ProtocolGemini && b.Media != nil &&
 				b.Media.URL != "" && b.Media.Data == "" &&
 				strings.HasPrefix(b.Media.URL, "https://generativelanguage.googleapis.com/") &&
 				strings.Contains(b.Media.URL, "/files/") && SniffMediaType(b.Media) == ""
-			if (b.Media == nil || b.Media.HasPayload()) && !anthropicURLContainerOK && !geminiFilesURINoMIMEOK && !caps.AcceptsMedia(SniffMediaType(b.Media)) {
+			if (b.Media == nil || b.Media.HasPayload()) && !anthropicNonHTTPURLOnly && !anthropicURLContainerOK && !geminiFilesURINoMIMEOK && !caps.AcceptsMedia(SniffMediaType(b.Media)) {
 				note(string(b.Type)+" blocks", "unsupported media type, downgraded to text")
 			}
 			// 类型在白名单里（上面那条因此不报），但只带远程 URL、没有内联字节，
