@@ -90,7 +90,7 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 	shapeParams(req, caps, c)
 	shapeSystem(req, caps, c)
 	if name == ProtocolChatCompletions {
-		shapeChatSystemBlockBoundary(req)
+		shapeChatSystemBlockBoundary(req, c)
 	}
 	budgetCache(req, caps, c)
 	// 排在最后：shapeTools 会改工具名、也会丢掉整个工具声明，
@@ -1081,12 +1081,28 @@ func shapeSystem(req *ir.Request, caps Capabilities, c *noteCollector) {
 	}}
 }
 
-// shapeChatSystemBlockBoundary 防止 Chat Completions 多段纯文本系统提示被
-// encodeContent 无分隔拼成一句：仅当全部为无 OpenAI 显式缓存断点的纯文本块时，
-// 以空行合并为单块，与上面 shapeSystem 对 SystemAsText 协议的 "\n\n" 分隔口径一致。
-// 含图片或显式断点的多块在出站本就展开为独立 part，不合并以免丢块结构与断点。
-func shapeChatSystemBlockBoundary(req *ir.Request) {
-	if req == nil || len(req.System) < 2 {
+// shapeChatSystemBlockBoundary 把 Chat Completions 的系统提示整成上游收得下的形态。
+//
+// 其一，OpenAI 的 system/developer 消息 content parts 只认 text（官方 SDK
+// ChatCompletionSystemMessageParam.content 的元素仅 ChatCompletionContentPartTextParam）。
+// 系统提示里的图片等媒体块若照编成 image_url part，会被上游按非法 content type 拒整轮
+// （400），而请求里看不出真因。与 shapeSystem 对 SystemAsText 协议同口径：媒体降级成
+// 说明性文本并留 rewrite 注记，而不是静默递一个必败的形状。
+//
+// 其二，防止多段纯文本系统提示被 encodeContent 无分隔拼成一句：仅当全部为无 OpenAI
+// 显式缓存断点的纯文本块时，以空行合并为单块，与 shapeSystem 的 "\n\n" 分隔口径一致。
+// 含显式断点的多块在出站本就展开为独立 part，不合并以免丢块结构与断点。
+func shapeChatSystemBlockBoundary(req *ir.Request, c *noteCollector) {
+	if req == nil || len(req.System) == 0 {
+		return
+	}
+	for i, b := range req.System {
+		if b.Type.IsMedia() {
+			c.rewrite("system media", "system prompts carry text only, attachment described in words instead")
+			req.System[i] = DowngradeMedia(b)
+		}
+	}
+	if len(req.System) < 2 {
 		return
 	}
 	parts := make([]string, len(req.System))
