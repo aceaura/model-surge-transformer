@@ -27,13 +27,17 @@ type inboundGenerateReq struct {
 	ToolConfigSnake   *wireToolConfig   `json:"tool_config,omitempty"`
 	GenerationConfig  *wireGenerateCfg  `json:"generationConfig,omitempty"`
 	CachedContent     string            `json:"cachedContent,omitempty"`
+	// SafetySettings 只用于报出丢弃注记：IR 没有安全阈值维度，但客户端显式
+	// 设置的按类别阻断阈值不能静默落空（与 cachedContent 同纪律）。
+	SafetySettings []json.RawMessage `json:"safetySettings,omitempty"`
 
 	// protojson 同时允许 proto 原名（snake_case），与既有 tool_config 同例。
-	SystemInstructionSnake *wireContent     `json:"system_instruction,omitempty"`
-	GenerationConfigSnake  *wireGenerateCfg `json:"generation_config,omitempty"`
-	CachedContentSnake     string           `json:"cached_content,omitempty"`
-	ServiceTier            string           `json:"serviceTier,omitempty"`
-	ServiceTierSnake       string           `json:"service_tier,omitempty"`
+	SystemInstructionSnake *wireContent      `json:"system_instruction,omitempty"`
+	GenerationConfigSnake  *wireGenerateCfg  `json:"generation_config,omitempty"`
+	CachedContentSnake     string            `json:"cached_content,omitempty"`
+	SafetySettingsSnake    []json.RawMessage `json:"safety_settings,omitempty"`
+	ServiceTier            string            `json:"serviceTier,omitempty"`
+	ServiceTierSnake       string            `json:"service_tier,omitempty"`
 	// Labels 与 ServiceTier 同为顶层请求字段（protojson camelCase 与原名同为 labels）。
 	Labels map[string]string `json:"labels,omitempty"`
 }
@@ -61,6 +65,9 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	}
 	if w.ServiceTier == "" && w.ServiceTierSnake != "" {
 		w.ServiceTier = w.ServiceTierSnake
+	}
+	if len(w.SafetySettings) == 0 && len(w.SafetySettingsSnake) > 0 {
+		w.SafetySettings = w.SafetySettingsSnake
 	}
 
 	out := &ir.Request{
@@ -274,8 +281,45 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 			fmt.Sprintf("dropped cachedContent %q from gemini request: IR carries no explicit cache-resource reference", w.CachedContent),
 		})...)
 	}
+	if note := safetySettingsDropNote(w.SafetySettings); note != "" {
+		out.DecodeNotes = append(out.DecodeNotes, note)
+	}
 	out.DecodeNotes = codec.DedupeNotes(out.DecodeNotes)
 	return out, nil
+}
+
+// safetySettingsDropNote 把入站 safetySettings 压成一条丢弃注记。
+//
+// IR 没有安全阈值维度，跨家族转发时这些设置必然落空；但「客户端显式要求
+// 放行/收紧某类内容」与「没提要求」是两种意图，静默吞掉会让调用方以为阈值
+// 生效了。与 cachedContent 同纪律：收下、不转发、按类别=阈值报出。
+// 条目键名用官方 SafetySetting.category（protojson camel/snake 同名）；顶层
+// safetySettings/safety_settings 别名 camelCase 优先。类别排序保证同一组设置
+// 产生同一措辞（可被 DedupeNotes 去重）。
+func safetySettingsDropNote(raw []json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	pairs := make([]string, 0, len(raw))
+	for _, item := range raw {
+		var s struct {
+			Category  string `json:"category"`
+			Threshold string `json:"threshold"`
+		}
+		if err := json.Unmarshal(item, &s); err != nil {
+			continue
+		}
+		if s.Category == "" && s.Threshold == "" {
+			continue
+		}
+		pairs = append(pairs, s.Category+"="+s.Threshold)
+	}
+	if len(pairs) == 0 {
+		return ""
+	}
+	sort.Strings(pairs)
+	return "dropped safetySettings from gemini request: IR carries no safety-threshold dimension (" +
+		strings.Join(pairs, ", ") + ")"
 }
 
 // functionResponseText 从 functionResponse.response 提取文本与错误标志。
