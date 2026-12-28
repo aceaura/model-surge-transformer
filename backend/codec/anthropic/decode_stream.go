@@ -392,11 +392,16 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		var out []ir.Event
 		// 部分兼容上游省略 message_delta（或 delta.stop_reason 为空）就直接发
 		// message_stop：不能把空 stopReason 交给下游默认成 end_turn/stop，把工具
-		// 调用谎报为普通结束。有客户端工具块时推断 tool_use，否则 end_turn，
+		// 调用谎报为普通结束。有完整客户端工具块时推断 tool_use，否则 end_turn，
 		// 并在 message_stop 前补发带用量的 EvMessageDelta 供各出站编码器收尾。
 		if !d.sawStopReason {
 			sr := ir.StopEndTurn
-			if d.sawToolUse {
+			// 升格判据与 message_delta 路径（hasCompleteClientTool）及非流式
+			// DecodeResponseLossy 同源（R8-12）：只认原名非空、入参合法 JSON 的
+			// 完整客户端工具块。半截/非法入参或缺名的 tool_use 块不算完整调用，
+			// 不能据此把停因抬成 tool_use——否则下游 chat 出站给 finish_reason=
+			// tool_calls 配一段截断的非法 JSON 入参，客户端照单执行即报错。
+			if d.hasCompleteClientTool() {
 				sr = ir.StopToolUse
 			}
 			d.stopReason = sr
