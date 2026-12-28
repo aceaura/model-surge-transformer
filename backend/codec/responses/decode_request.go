@@ -125,10 +125,11 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 			continue
 		}
 		out.Tools = append(out.Tools, ir.Tool{
-			Name:        t.Name,
-			Description: t.Description,
-			Schema:      string(t.Parameters),
-			Strict:      t.Strict,
+			Name:         t.Name,
+			Description:  t.Description,
+			Schema:       string(t.Parameters),
+			Strict:       t.Strict,
+			DeferLoading: t.DeferLoading,
 		})
 	}
 	choice, err := decodeToolChoice(w.ToolChoice, &out.DecodeNotes)

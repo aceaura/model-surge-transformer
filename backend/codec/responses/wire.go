@@ -108,6 +108,9 @@ type wireTool struct {
 	Parameters  json.RawMessage `json:"parameters,omitempty"`
 	// Strict 严格 schema 校验开关（官方 FunctionTool.strict）。
 	Strict *bool `json:"strict,omitempty"`
+	// DeferLoading 工具按需经 tool search 加载（官方 FunctionToolParam.defer_loading）。
+	// 仅入站解码填充：出站 Responses 编码暂不携带（toolmodifiers 锁保持零泄漏）。
+	DeferLoading bool `json:"defer_loading,omitempty"`
 	// Tools 是 type == "namespace" 容器工具的嵌套子工具声明
 	// （OpenAI Responses / Codex 分组容器，如 multi_agent_v1）。
 	Tools []wireTool `json:"tools,omitempty"`
