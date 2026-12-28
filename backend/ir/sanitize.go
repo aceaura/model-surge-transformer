@@ -65,7 +65,13 @@ func mergeAdjacentRoles(r *Request) []string {
 		// 带音频引用的消息不参与合并：合并只拼 Content，AudioID 挂不到
 		// 一起——被并进来那条的引用会静默消失，而它是客户端上一轮音频
 		// 在多轮上下文里的唯一凭证。宁可留着一次非交替，交给外族诊断报出。
-		if last.Role == m.Role && last.AudioID == "" && m.AudioID == "" {
+		//
+		// 消息级发送者身份 Name 同理：合并只拼 Content，被并进来那条的
+		// Name 会静默消失。群聊/agent 编排里相邻两条 user 可能分属 alice
+		// 与 bob 两个实体，合并后 bob 的话被挂到 alice 名下、bob 的身份
+		// 彻底丢失，模型据此认错人。只有 Name 相同（含都为空）才合并；
+		// 不同名宁可留着一次非交替，交给外族诊断报出。
+		if last.Role == m.Role && last.AudioID == "" && m.AudioID == "" && last.Name == m.Name {
 			// 先拷再拼：直接 append 可能写进原切片的富余容量，
 			// 而那块内存属于调用方传进来的消息。
 			joined := make([]Block, 0, len(last.Content)+len(m.Content)+1)
