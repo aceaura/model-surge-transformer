@@ -929,10 +929,72 @@ type wireCitationSource struct {
 // wireGroundingMetadata 是检索接地元数据。取 groundingChunks 里带 URI 的
 // 来源（web / retrievedContext / maps），并用 groundingSupports 的 segment.text
 // 补 CitedText、groundingChunkIndices 过滤未被引用的 web 块（不把字节偏移
-// 写入 Start/End）；searchEntryPoint、webSearchQueries 等不在此保全。
+// 写入 Start/End）；searchEntryPoint、webSearchQueries 无 IR 槽位，不进引用，
+// 但探测真载荷后经 GroundingSearchDropNote 计数报出，不静默丢弃（见下）。
 type wireGroundingMetadata struct {
 	GroundingChunks   []wireGroundingChunk   `json:"groundingChunks,omitempty"`
 	GroundingSupports []wireGroundingSupport `json:"groundingSupports,omitempty"`
+	// SearchEntryPoint / WebSearchQueries 是 Google Search 接地的检索回执
+	// （官方 GroundingMetadata.searchEntryPoint / webSearchQueries，Output only）：
+	// 前者是上游渲染好的搜索入口 HTML（renderedContent/sdkBlob），后者是模型实际
+	// 跑过的检索查询串。二者都没有 IR 槽位（chat/responses/anthropic 的响应模型
+	// 装不下搜索查询列表与搜索 widget HTML），此前未建模→json.Unmarshal 静默吞掉，
+	// 与同结构里 groundingChunks/groundingSupports 都已采集、urlContextMetadata
+	// 已建模报出的纪律不一致。故只探测真载荷并计数经 GroundingSearchDropNote 报出
+	// （与 SafetyRatingsDropNote / LogProbsDropNote 同款「上游给了、IR 无槽位」处置）。
+	SearchEntryPoint *wireSearchEntryPoint `json:"searchEntryPoint,omitempty"`
+	WebSearchQueries []string              `json:"webSearchQueries,omitempty"`
+}
+
+// wireSearchEntryPoint 是官方 SearchEntryPoint：renderedContent 是可直接嵌入的
+// 搜索入口 HTML，sdkBlob 是供 SDK 渲染的不透明 blob。只用于探测存在性，内容不进 IR。
+type wireSearchEntryPoint struct {
+	RenderedContent string `json:"renderedContent,omitempty"`
+	SdkBlob         string `json:"sdkBlob,omitempty"`
+}
+
+// UnmarshalJSON 兼容 protojson 的 snake_case 键（search_entry_point /
+// web_search_queries），camelCase 优先；groundingChunks/groundingSupports 仍按
+// 既有 camel tag 解码（行为不变）。出站 Marshal 仍只写 camelCase。
+func (g *wireGroundingMetadata) UnmarshalJSON(data []byte) error {
+	type plain wireGroundingMetadata
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "searchEntryPoint", "search_entry_point", &p.SearchEntryPoint); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "webSearchQueries", "web_search_queries", &p.WebSearchQueries); err != nil {
+		return err
+	}
+	*g = wireGroundingMetadata(p)
+	return nil
+}
+
+// UnmarshalJSON 兼容 SearchEntryPoint 内层 snake_case 键（rendered_content / sdk_blob）。
+func (s *wireSearchEntryPoint) UnmarshalJSON(data []byte) error {
+	type plain wireSearchEntryPoint
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "renderedContent", "rendered_content", &p.RenderedContent); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "sdkBlob", "sdk_blob", &p.SdkBlob); err != nil {
+		return err
+	}
+	*s = wireSearchEntryPoint(p)
+	return nil
 }
 
 type wireGroundingSupport struct {

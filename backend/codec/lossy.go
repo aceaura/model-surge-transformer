@@ -1541,6 +1541,21 @@ func CitationLicenseDropNote(n int) string {
 		"dropped the license/attribution string from %d citation source(s): the internal citation model has no slot for a source license, so the client cannot see the license under which a cited source was provided", n)
 }
 
+// GroundingSearchDropNote gemini 上游 Google Search 接地的检索回执丢弃注记。
+// 官方 GroundingMetadata.webSearchQueries（模型实际跑过的检索查询串）与
+// searchEntryPoint（上游渲染好的搜索入口 HTML：renderedContent/sdkBlob）都是
+// Output only 的检索元数据：IR 响应模型没有承载搜索查询列表或搜索 widget HTML
+// 的槽位（chat/responses/anthropic 的响应都装不下），candidateCitations 只把带
+// URI 的接地来源映进 ir.Citation，这两段此前既无注释也无注记被静默吞掉。与
+// SafetyRatingsDropNote / LogProbsDropNote 同款「上游给了、IR 无槽位」处置：只
+// 探测真载荷并计数报出，不建模内容。n 是携带检索回执的候选数（流式按候选索引
+// 跨帧去重——groundingMetadata 常在多帧重复携带全量；非流式计承载候选）。流式
+// Notes() 与非流式 DecodeResponseLossy 共用本措辞，保证同损同报（规则 b）。
+func GroundingSearchDropNote(n int) string {
+	return fmt.Sprintf(
+		"dropped grounding search metadata from %d candidate(s): the internal response model has no slot for the upstream web-search queries or the rendered search entry point, so the client cannot see which queries the model ran or the search widget HTML", n)
+}
+
 // maxFinishDetail 是上游收尾原因原文的保留字节数。
 // 说明会落库进流水，而原文长度不受本服务控制。
 const maxFinishDetail = 200

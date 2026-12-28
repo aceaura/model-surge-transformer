@@ -117,6 +117,11 @@ type streamDecoder struct {
 	// CitationSource.license）：candidateCitations 只把 URI 映进 ir.Citation，license
 	// 无 IR 槽位被静默丢弃，故独立计数经 Notes() 报出（CitationLicenseDropNote）。
 	droppedCitationLicenses int
+	// droppedGroundingSearch 记携带 Google Search 检索回执（webSearchQueries /
+	// searchEntryPoint）的候选索引集合：二者无 IR 槽位，探测真载荷后按候选索引
+	// 跨帧去重计数经 Notes() 报出（GroundingSearchDropNote）。groundingMetadata 常
+	// 在多帧重复携带全量，按索引去重避免把同一候选的检索回执虚报成多路。
+	droppedGroundingSearch map[int]bool
 }
 
 type openBlock struct {
@@ -237,6 +242,10 @@ func (d *streamDecoder) Notes() []string {
 	if d.droppedCitationLicenses > 0 {
 		notes = append(notes, codec.CitationLicenseDropNote(d.droppedCitationLicenses))
 		d.droppedCitationLicenses = 0
+	}
+	if len(d.droppedGroundingSearch) > 0 {
+		notes = append(notes, codec.GroundingSearchDropNote(len(d.droppedGroundingSearch)))
+		d.droppedGroundingSearch = nil
 	}
 	return codec.DedupeNotes(notes)
 }
@@ -391,6 +400,14 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 		d.droppedSafetyRatings += len(cand.SafetyRatings)
 		// 引用来源的 license：ir.Citation 无槽位，探测计数报出（CitationLicenseDropNote）。
 		d.droppedCitationLicenses += countCitationLicenses(cand)
+		// Google Search 检索回执（webSearchQueries/searchEntryPoint）：IR 无槽位，
+		// 探测真载荷后按候选索引跨帧去重计数报出（GroundingSearchDropNote）。
+		if groundingSearchPayload(cand.GroundingMetadata) {
+			if d.droppedGroundingSearch == nil {
+				d.droppedGroundingSearch = map[int]bool{}
+			}
+			d.droppedGroundingSearch[cand.Index] = true
+		}
 		if cand.FinishReason != "" {
 			sr := convertFinishReason(cand.FinishReason)
 			if isGeminiMalformedFinishReason(cand.FinishReason) {
@@ -764,6 +781,28 @@ func countCitationLicenses(c wireCandidate) int {
 		}
 	}
 	return n
+}
+
+// groundingSearchPayload 判定候选的 groundingMetadata 是否真的带了 Google Search
+// 检索回执（webSearchQueries 非空查询串 / searchEntryPoint 非空 renderedContent
+// 或 sdkBlob）。空壳（查询数组空、searchEntryPoint 为 {}）不算载荷、不计数，避免
+// 朴素存在性判据的假阳性（与 hasGeminiLogProbsPayload 空壳不计数同规，规则 a）。
+// 流式与非流式共用同一判据（规则 b）。
+func groundingSearchPayload(gm *wireGroundingMetadata) bool {
+	if gm == nil {
+		return false
+	}
+	for _, q := range gm.WebSearchQueries {
+		if strings.TrimSpace(q) != "" {
+			return true
+		}
+	}
+	if sep := gm.SearchEntryPoint; sep != nil {
+		if sep.RenderedContent != "" || sep.SdkBlob != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // hasGeminiLogProbsPayload 判定候选的 logprobsResult 是否真的带了逐 token 概率载荷。
@@ -1278,6 +1317,7 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	var logprobs int
 	var safetyRatings int
 	var citationLicenses int
+	var groundingSearch int
 	for _, cand := range w.Candidates {
 		if cand.Index != targetIdx {
 			// r377oc：与 chat 非流式同口径——只有带 content 的被丢候选才计
@@ -1455,6 +1495,10 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		}
 		// 按类别内容安全评级：IR 无结构化槽位，探测计数报出（与流式同判据）。
 		safetyRatings += len(cand.SafetyRatings)
+		// Google Search 检索回执：IR 无槽位，探测真载荷计数报出（与流式同判据）。
+		if groundingSearchPayload(cand.GroundingMetadata) {
+			groundingSearch++
+		}
 	}
 	usableTool := hasUsableToolBlock(out.Content)
 	if malformedReason != "" && !usableTool {
@@ -1488,6 +1532,9 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	}
 	if citationLicenses > 0 {
 		notes = append(notes, codec.CitationLicenseDropNote(citationLicenses))
+	}
+	if groundingSearch > 0 {
+		notes = append(notes, codec.GroundingSearchDropNote(groundingSearch))
 	}
 	return out, codec.DedupeNotes(notes), nil
 }
