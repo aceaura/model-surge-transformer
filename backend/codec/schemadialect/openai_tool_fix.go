@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 )
 
 // OpenAIToolFixResult 是 SanitizeOpenAIToolSchema 的结果。
@@ -206,29 +207,107 @@ func foldBoolExclusive(obj map[string]any, exKey, baseKey string, st *openAITool
 
 // isOpenAIRejectedRegex 判定 Python re 或 OpenAI 严格文法拒收的 ECMA 正则特征：
 //   - \p{...} / \P{...} Unicode 属性转义（Python re 不支持；连续反斜杠转义已排除）；
-//   - lookaround  opener：(?= (?! (?<= (?<!;
-//   - JS 命名捕获组 (?<name>（Python re 只认 (?P<name>，把 (?<name> 判为非法扩展）。
+//   - JS 命名反向引用 \k<name> / \k（Python re 报 bad escape \k）；
+//   - lookaround opener：(?= (?! (?<= (?<!;
+//   - JS 命名捕获组 (?<name>（Python re 只认 (?P<name>，把 (?<name> 判为非法扩展）；
+//   - Python re.compile 直接报 re.error 的语法残缺：未闭合字符集（含 "[]"、"[^]"）、
+//     未配对圆括号、末尾孤立反斜杠、未闭合 (?# 注释；
+//   - 非作用域行内 flag 组的 Python 非法形态：模式中段全局 flag（如 a(?i)b）、
+//     带 - 或 L 或空 flag 的非冒号组（(?-i) / (?i-m) / (?-) / (?L)）。
 func isOpenAIRejectedRegex(s string) bool {
+	inClass := false
+	firstInClass := false
+	parenDepth := 0
+	atStart := true
 	for i := 0; i < len(s); i++ {
 		if s[i] == '\\' {
-			if i+1 < len(s) && (s[i+1] == 'p' || s[i+1] == 'P') {
+			if i+1 >= len(s) {
+				return true // 末尾孤立反斜杠：Python re "bad escape (end of pattern)"
+			}
+			if s[i+1] == 'p' || s[i+1] == 'P' || s[i+1] == 'k' {
 				return true
 			}
-			i++ // 跳过被转义的字节，保证 \\p{ 等字面反斜杠不误判。
+			if inClass {
+				firstInClass = false // 转义占掉了首字符位，如 [\\]] 后续 ] 是闭合括号
+			}
+			i++ // 跳过被转义的字节，保证 \\p{、\\[ 等字面反斜杠不误判。
 			continue
 		}
-		if s[i] == '(' && i+1 < len(s) && s[i+1] == '?' {
-			if i+2 >= len(s) {
+		if inClass {
+			if firstInClass && s[i] == '^' {
+				continue // [^ 的 ^ 不占首字符位，首位的 ] 仍是字面量
+			}
+			if s[i] == ']' {
+				if firstInClass {
+					// [] 或 [^] 中首位的 ] 是字面量，集合尚未闭合。
+					firstInClass = false
+					continue
+				}
+				inClass = false
 				continue
 			}
-			switch s[i+2] {
-			case '=', '!':
-				return true
-			case '<':
-				// (?<= / (?<! lookbehind，或 (?<name> JS 命名组，均拒。
+			firstInClass = false
+			continue
+		}
+		switch s[i] {
+		case '[':
+			inClass = true
+			firstInClass = true
+			atStart = false
+		case '(':
+			if i+1 < len(s) && s[i+1] == '?' {
+				if i+2 >= len(s) {
+					parenDepth++ // "(?" 本身就是未闭合组
+					atStart = false
+					continue
+				}
+				switch s[i+2] {
+				case '=', '!', '<':
+					// (?<= / (?<! lookbehind，(?<name> JS 命名组，lookahead (?= (?!，均拒。
+					return true
+				case '#':
+					// (?#...) 注释：内容里的括号/方括号不参与配对计数。
+					end := strings.IndexByte(s[i+3:], ')')
+					if end < 0 {
+						return true
+					}
+					i = i + 3 + end // 停在注释的 ')' 上
+					continue        // 注释不改变后续全局 flag 是否仍在模式开头
+				}
+				j := i + 2
+				hasLetter, hasL, hasMinus := false, false, false
+				for j < len(s) && strings.IndexByte("aiLmsux-", s[j]) >= 0 {
+					switch s[j] {
+					case '-':
+						hasMinus = true
+					case 'L':
+						hasL = true
+					default:
+						hasLetter = true
+					}
+					j++
+				}
+				if j < len(s) && s[j] == ')' && j > i+2 {
+					// 非冒号的纯 flag 组：Python 只允许出现在模式开头的 (?flags)，
+					// 且不含 -、L、空 flag（带 - 的非冒号写法在 Python 必报 missing :）。
+					if hasMinus || hasL || !hasLetter || !atStart {
+						return true
+					}
+					i = j // 跳过整组，atStart 保持 true（允许 (?a)(?i) 连续开头 flag 组）
+					continue
+				}
+			}
+			parenDepth++
+			atStart = false
+		case ')':
+			parenDepth--
+			if parenDepth < 0 {
 				return true
 			}
+			atStart = false
+		default:
+			atStart = false
 		}
 	}
-	return false
+	return inClass || parenDepth != 0
 }
