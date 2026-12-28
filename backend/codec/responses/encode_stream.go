@@ -980,18 +980,20 @@ func (e *streamEncoder) Finish() [][]byte {
 //
 // response 对象里不重复带已发出的 output items：客户端已经逐帧收到过它们，
 // 再来一份不增加信息，而为此在编码器里维护一份副本等于把聚合职责搬进来。
+// 但响应级回执（service_tier 计费档位、metadata 客户端关联键值、moderation、
+// prompt_cache_diagnostics、completed_at）与 completed/incomplete 终态帧同源，
+// 必须经 snapshot 一并带出：失败前上游已回显的档位决定这一轮怎么计费，
+// metadata 是客户端对账的关联键，另起裸对象把它们静默丢掉会让失败回合
+// 比成功回合少一维回执，且完全不可见。
 func (e *streamEncoder) failedFrames(err *ir.Error) [][]byte {
 	created, cErr := e.ensureCreated()
 	if cErr != nil {
 		created = nil
 	}
-	resp := &wireResponse{
-		ID:        e.messageID(),
-		Object:    "response",
-		Model:     e.model,
-		Status:    "failed",
-		CreatedAt: e.created,
-	}
+	resp := e.snapshot("failed")
+	// output items 刻意不重复带（见函数头注释）：snapshot 会把已开条目按
+	// completed 形态列进 Output，这里清空，只保留响应级回执。
+	resp.Output = nil
 	_, env := errorEnvelope(err)
 	// response.failed 内嵌的是 ResponseError 模型：code 是 21 值封闭 Literal，
 	// 绝不能填 IR Kind（如 "upstream"）；param 有槽位则保留。
