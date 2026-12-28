@@ -474,6 +474,15 @@ func (d *streamDecoder) decodeParts(parts []wirePart) ([]ir.Event, error) {
 			if p.ThoughtSignature != "" {
 				out = append(out, d.emitTextPartSig(p.ThoughtSignature)...)
 			}
+			// 同一 part 既带 text 又带媒体（inlineData/fileData）时，text 分支先
+			// 命中，下面的纯媒体分支不再执行——媒体仍按「响应方向不转发」丢弃，但
+			// 必须与纯媒体 part 同款报出 droppedResponseMediaNote。否则这次丢弃静默
+			// 无声：客户端只看到文字，分不清「模型没画」与「画了被我们丢了」，而漏报
+			// 与假阳性同样是缺口。图像生成模型（gemini-2.5-flash-image 等）的收尾
+			// part 可能文图同体，正是这条路径。
+			if p.InlineData != nil || p.FileData != nil {
+				d.notes = append(d.notes, droppedResponseMediaNote(p))
+			}
 
 		case p.InlineData != nil || p.FileData != nil:
 			// 模型返回的图片本服务不往下游转：IR 的图片块只用于请求方向，
