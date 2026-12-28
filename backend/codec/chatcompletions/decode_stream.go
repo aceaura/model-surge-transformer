@@ -61,9 +61,9 @@ type streamDecoder struct {
 	messageID string
 	// notes 记录改写说明，走响应侧诊断通道。
 	notes []string
-	// maxCandidate 是见过的最大候选索引。只记最大值而不逐帧记说明：
-	// 说明按字符串去重，逐帧生成会让同一个流报出好几条不同数字的说明。
-	maxCandidate int
+	// droppedCandIdx 记录见过的非零候选索引集合：按不同索引计丢掉的路数
+	//（稀疏 index 如只有 0 与 3 只丢 1 路），且仍只在 Notes() 汇总一条说明。
+	droppedCandIdx map[int]bool
 	// serviceTier 是上游回的执行档位，随每个 chunk 顶层给出。
 	serviceTier string
 	// fingerprint 后端配置指纹：与档位同样的到达规律（chunk 顶层，可能
@@ -265,9 +265,10 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		// 只处理第一路：IR 是单条响应，n>1 的其余路无处安放。
 		// 丢是结构决定的，但必须说出来——客户端为全部候选付了 token。
 		if choice.Index != 0 {
-			if choice.Index > d.maxCandidate {
-				d.maxCandidate = choice.Index
+			if d.droppedCandIdx == nil {
+				d.droppedCandIdx = map[int]bool{}
 			}
+			d.droppedCandIdx[choice.Index] = true
 			continue
 		}
 		// 音频分片在 finish_reason 收尾块闭合之后仍可能送来最后一帧 expires_at；
@@ -871,8 +872,8 @@ const mergedToolNote = "merged tool call fragments that arrived under different 
 // 逐帧 append 会让每帧一条、去重挡不住。
 func (d *streamDecoder) Notes() []string {
 	notes := d.notes
-	if d.maxCandidate > 0 {
-		notes = append(notes, codec.DroppedCandidatesNote(d.maxCandidate))
+	if len(d.droppedCandIdx) > 0 {
+		notes = append(notes, codec.DroppedCandidatesNote(len(d.droppedCandIdx)))
 	}
 	if d.droppedLogprobs > 0 {
 		notes = append(notes, codec.LogProbsDropNote(d.droppedLogprobs))
@@ -1047,15 +1048,28 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	if w.Usage != nil {
 		out.Usage = convertUsage(*w.Usage)
 	}
-	maxCandidate := 0
+	// 选定承载候选：优先 index 0，上游没给 0（如只回 2、5）时退到最小非空 index，
+	// 而不是把整份回答丢成空白。丢掉的候选按不同索引计路数，不按最大 index 虚报。
+	targetIdx := -1
+	for _, choice := range w.Choices {
+		if choice.Message == nil {
+			continue
+		}
+		if targetIdx == -1 || choice.Index == 0 || (targetIdx != 0 && choice.Index < targetIdx) {
+			targetIdx = choice.Index
+		}
+	}
+	droppedIdx := map[int]bool{}
+	for _, choice := range w.Choices {
+		if choice.Message != nil && choice.Index != targetIdx {
+			droppedIdx[choice.Index] = true
+		}
+	}
 	logprobs := 0
 	droppedCitations := 0
 	droppedReasoningAlt := 0
 	for _, choice := range w.Choices {
-		if choice.Index != 0 || choice.Message == nil {
-			if choice.Index > maxCandidate {
-				maxCandidate = choice.Index
-			}
+		if choice.Index != targetIdx || choice.Message == nil {
 			continue
 		}
 		// 逐 token 概率没有 IR 槽位：只探测计数、经注记报出。判据与流式相同
@@ -1141,8 +1155,8 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		out.StopReason = ir.StopToolUse
 	}
 	var notes []string
-	if maxCandidate > 0 {
-		notes = append(notes, codec.DroppedCandidatesNote(maxCandidate))
+	if len(droppedIdx) > 0 {
+		notes = append(notes, codec.DroppedCandidatesNote(len(droppedIdx)))
 	}
 	if logprobs > 0 {
 		notes = append(notes, codec.LogProbsDropNote(logprobs))
