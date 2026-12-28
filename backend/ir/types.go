@@ -950,6 +950,11 @@ type ResponseFormat struct {
 	// Strict 要求上游严格遵循 schema。三态指针：各家默认值不同，
 	// 客户端没表态时不替它选。
 	Strict *bool `json:"strict,omitempty"`
+	// MIMEType 是 Gemini 结构化输出的专属 responseMimeType 修饰（目前只记
+	// text/x.enum）。Gemini 枚举约束模式用 text/x.enum 让模型直出未加引号的
+	// 枚举词元，若改写为 application/json 上游会改出带引号的 JSON 字符串。
+	// 仅同族原样回带，跨族仍写目标自己的默认 MIME，不跨族投影。
+	MIMEType string `json:"mime_type,omitempty"`
 }
 
 // AudioOut 是 chat 音频输出配置。Format 取 wav/aac/mp3/flac/opus/pcm16；

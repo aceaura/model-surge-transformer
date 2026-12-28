@@ -451,8 +451,13 @@ func decodeInboundGenerationConfig(g *wireGenerateCfg, out *ir.Request) {
 		out.ResponseFormat = &ir.ResponseFormat{
 			Kind: ir.ResponseFormatSchema, Schema: string(g.ResponseJSONSchema),
 		}
-	} else if g.ResponseMimeType == "application/json" {
+	} else if g.ResponseMimeType == "application/json" || g.ResponseMimeType == "text/x.enum" {
 		out.ResponseFormat = &ir.ResponseFormat{Kind: ir.ResponseFormatJSON}
+	}
+	// text/x.enum 是 Gemini 枚举输出的原生 MIME：记下原值供同族出站回写，
+	// 避免出站一律折成 application/json 改变枚举词元形态。
+	if out.ResponseFormat != nil && g.ResponseMimeType == "text/x.enum" {
+		out.ResponseFormat.MIMEType = g.ResponseMimeType
 	}
 
 	// 输出模态与语音音色映射进 IR 既有的 chat 音频输出维度：大写枚举值

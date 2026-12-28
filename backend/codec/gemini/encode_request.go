@@ -545,7 +545,11 @@ func applyResponseFormat(cfg *wireGenerateCfg, rf *ir.ResponseFormat, model stri
 	if rf == nil {
 		return
 	}
-	cfg.ResponseMimeType = "application/json"
+	if rf.MIMEType != "" {
+		cfg.ResponseMimeType = rf.MIMEType
+	} else {
+		cfg.ResponseMimeType = "application/json"
+	}
 	if rf.Kind != ir.ResponseFormatSchema || rf.Schema == "" {
 		return
 	}
