@@ -377,7 +377,7 @@ func buildResponseBody(resp *ir.Response) ([]byte, responseBuildInfo, error) {
 				part.ThoughtSignature = b.Thinking.Signature
 			}
 			if part.Text == "" && part.ThoughtSignature != "" &&
-				mergeSigIntoPrevText(&parts, part.ThoughtSignature) {
+				mergeSigIntoPrevPart(&parts, part.ThoughtSignature) {
 				// 已并回紧邻文本 part 自身的 thoughtSignature，与原 part 形状一致。
 			} else if part.Text != "" || part.ThoughtSignature != "" {
 				parts = append(parts, part)

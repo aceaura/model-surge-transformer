@@ -221,6 +221,15 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 				applyGeminiPartMediaMeta(m, p)
 				m.Data, m.MediaType = normalizeGeminiInline(m.Data, m.MediaType)
 				blocks = append(blocks, ir.Block{Type: codec.MediaKindFor(m.MediaType), Media: m})
+				if p.ThoughtSignature != "" {
+					// 媒体 part 上的 thoughtSignature（Gemini 3 图像生成会把续话
+					// 凭据挂在 inlineData part 上）与非思考 text part 同款处置：
+					// 用紧随的仅签名思考块承载，跨族由统一签名门控剥离并报诊断。
+					// 此前这一维被整段静默丢弃，多轮图像推理链断裂且无注记。
+					blocks = append(blocks, ir.Block{Type: ir.BlockThinking, Thinking: &ir.Thinking{
+						Signature: p.ThoughtSignature, SignatureFrom: Name,
+					}})
+				}
 
 			case p.FileData != nil:
 				m := &ir.Media{
@@ -231,6 +240,12 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 				applyGeminiPartMediaMeta(m, p)
 				m = normalizeGeminiFile(m)
 				blocks = append(blocks, ir.Block{Type: codec.MediaKindFor(m.MediaType), Media: m})
+				if p.ThoughtSignature != "" {
+					// fileData part 上的 thoughtSignature 同款承载（见 inlineData 分支）。
+					blocks = append(blocks, ir.Block{Type: ir.BlockThinking, Thinking: &ir.Thinking{
+						Signature: p.ThoughtSignature, SignatureFrom: Name,
+					}})
+				}
 
 			case p.Text != "":
 				// 原样保留（含空白 prefill）：不 trim、不剥 NUL——语义对齐

@@ -336,13 +336,13 @@ func encodeMessage(m ir.Message, names *toolNameCursor, keepToolID bool) ([]wire
 			if part.Text == "" && part.ThoughtSignature == "" {
 				continue
 			}
-			// 仅签名思考块（Text=="" 且同族签名可写回）若紧跟在纯文本 part
-			// 之后，回填为该文本 part 自身的 thoughtSignature：入站解码对
-			// 「非思考 text part 带 thoughtSignature」产出的正是
-			// [BlockText, 仅签名 BlockThinking]，这样同族往返逐形还原，
+			// 仅签名思考块（Text=="" 且同族签名可写回）若紧跟在纯文本或媒体
+			// （inlineData/fileData）part 之后，回填为该 part 自身的 thoughtSignature：
+			// 入站解码对「非思考 text part / 媒体 part 带 thoughtSignature」产出的正是
+			// [BlockText|BlockMedia, 仅签名 BlockThinking]，这样同族往返逐形还原，
 			// 不把签名挪成独立的 thought:true part。
 			if part.Text == "" && part.ThoughtSignature != "" &&
-				mergeSigIntoPrevText(&parts, part.ThoughtSignature) {
+				mergeSigIntoPrevPart(&parts, part.ThoughtSignature) {
 				continue
 			}
 			parts = append(parts, part)
@@ -441,16 +441,23 @@ func encodeMessage(m ir.Message, names *toolNameCursor, keepToolID bool) ([]wire
 	return out, nil
 }
 
-// mergeSigIntoPrevText 把仅签名块的签名并回紧邻的上一个纯文本 part。
-// 只在紧邻前一个是尚未带签名的普通 text part 时合并，避免跨工具/媒体/思考块错位挂接。
-func mergeSigIntoPrevText(parts *[]wirePart, sig string) bool {
+// mergeSigIntoPrevPart 把仅签名块的签名并回紧邻的上一个可承接签名的 part
+// （纯文本 part 或 inlineData/fileData 媒体 part）。入站解码对「text/媒体 part
+// 带 thoughtSignature」产出的正是 [BlockText|BlockMedia, 仅签名 BlockThinking]，
+// 并回原 part 才能同族往返逐形还原。已带签名、思考 part、工具调用/结果与不透明
+// raw 一律不并，避免跨块错位挂接。
+func mergeSigIntoPrevPart(parts *[]wirePart, sig string) bool {
 	if sig == "" || len(*parts) == 0 {
 		return false
 	}
 	last := &(*parts)[len(*parts)-1]
-	if last.Thought || last.Text == "" || last.ThoughtSignature != "" ||
-		last.FunctionCall != nil || last.FunctionResponse != nil ||
-		last.InlineData != nil || last.FileData != nil || len(last.raw) > 0 {
+	if last.Thought || last.ThoughtSignature != "" ||
+		last.FunctionCall != nil || last.FunctionResponse != nil || len(last.raw) > 0 {
+		return false
+	}
+	isText := last.Text != ""
+	isMedia := last.InlineData != nil || last.FileData != nil
+	if !isText && !isMedia {
 		return false
 	}
 	last.ThoughtSignature = sig
