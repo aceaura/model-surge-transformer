@@ -679,7 +679,14 @@ func decodePart(raw json.RawMessage) (ir.Block, int, error) {
 			url, nested = p.ImageURL.URL, p.ImageURL.Detail
 		}
 		media := decodeImageURL(url)
-		media.FileID = p.FileID
+		// image_url 与 file_id 官方互斥（两者都传上游回 400：input_image cannot
+		// have both image_url and file_id）。此前无条件 media.FileID = p.FileID
+		// 会把两种载体同时留在 IR 里，同族编码再原样吐回双载体→上游 400。
+		// 与 input_file 的 file_data>file_url>file_id 同一口径：有 image_url
+		// 载荷（URL 或 data URI）时以它为准，file_id 仅在无载荷时兜底。
+		if media.Data == "" && media.URL == "" {
+			media.FileID = p.FileID
+		}
 		// detail 的规范位置是 part 顶层；chat 形态把它嵌在 image_url
 		// 对象里。两处都给了以顶层为准——那是本族自己的键位。
 		media.Detail = p.Detail

@@ -483,12 +483,14 @@ func encodeImagePart(img *ir.Media) (wirePart, bool) {
 	}
 	switch {
 	case img.URL != "":
+		// image_url 与 file_id 互斥：有 image_url 载荷时不再附带 file_id，
+		// 否则上游按「input_image cannot have both image_url and file_id」回 400。
 		return wirePart{Type: partInputImage, ImageURL: &wireImageRef{URL: img.URL},
-			Detail: img.Detail, FileID: img.FileID}, true
+			Detail: img.Detail}, true
 	case img.Data != "":
 		return wirePart{Type: partInputImage,
 			ImageURL: &wireImageRef{URL: renderImageURL(img)},
-			Detail:   img.Detail, FileID: img.FileID}, true
+			Detail:   img.Detail}, true
 	case img.FileID != "":
 		// file_id 是本族图片槽位的第二种合法载体，同族往返原样带回。
 		return wirePart{Type: partInputImage, Detail: img.Detail, FileID: img.FileID}, true
