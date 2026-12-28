@@ -78,9 +78,49 @@ func FallbackError(status int, body []byte) *ir.Error {
 			raw = string(body)
 		}
 	}
-	err := ir.NewError(KindForStatus(status, message), status, "", message)
+	code := ExtractCode(body)
+	err := ir.NewError(KindFor(status, code, message), status, code, message)
 	err.RawBody = raw
 	return err
+}
+
+// ExtractCode 从错误体里尽力提取错误码（error.code 优先，其次顶层 code）。
+// 兼容字符串码（"rate_limit_exceeded"）与数字码（OpenRouter 的 429、OpenAI 网关的
+// 数字 code）：数字按原样转为字符串交回 KindFor 归类。布尔/null/对象/数组不算 code。
+func ExtractCode(body []byte) string {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(body, &top) != nil || top == nil {
+		return ""
+	}
+	if raw, ok := top["error"]; ok && len(raw) > 0 && raw[0] == '{' {
+		var inner map[string]json.RawMessage
+		if json.Unmarshal(raw, &inner) == nil {
+			if code := rawCodeText(inner["code"]); code != "" {
+				return code
+			}
+		}
+	}
+	return rawCodeText(top["code"])
+}
+
+func rawCodeText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	if raw[0] == '"' {
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			return ""
+		}
+		return strings.TrimSpace(s)
+	}
+	if (raw[0] >= '0' && raw[0] <= '9') || raw[0] == '-' {
+		var n json.Number
+		if json.Unmarshal(raw, &n) == nil {
+			return n.String()
+		}
+	}
+	return ""
 }
 
 // SalvagedError 是消息解不出、但同一 error 对象的其余字段解出来了的出口。
@@ -91,8 +131,8 @@ func FallbackError(status int, body []byte) *ir.Error {
 // 丢掉：归因靠的是 code，回落原文只负责让失败可见，替代不了归因。
 //
 // 消息按 ExtractMessage → 状态码描述回落，与 FallbackError 同口径；
-// 分类走 KindFor，与各协议 convertError 同判据：status 非零时与
-// KindForStatus 等价，零时（流内帧）才按救回来的 code 归类。
+// 分类走 KindFor，与各协议 convertError 同判据：真实非 200 HTTP status 与
+// KindForStatus 等价，status 为 0/200（流内帧或无状态码网关）时按 code 归类。
 func SalvagedError(status int, body []byte, code string) *ir.Error {
 	message := ExtractMessage(body)
 	var raw string

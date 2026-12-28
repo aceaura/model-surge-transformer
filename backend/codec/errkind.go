@@ -221,13 +221,15 @@ func KindForCodeAndType(status int, code, typ, message string) (ir.ErrorKind, in
 	return ir.ErrUpstream, effStatus
 }
 
-// KindFor 归类一个上游错误：有 HTTP 状态码就以它为准，没有（流内错误帧）
-// 才退到体内的错误码/状态串。
+// KindFor 归类一个上游错误：有真实非 200 HTTP 状态码就以它为准；状态为 0 或
+// 200（流内错误帧 / 网关用 HTTP 200 包裹的错误体）时退到体内的错误码、数字
+// HTTP 状态码 code（如 OpenRouter 的 429）与消息文本。
 //
-// 缺了后半段，流内的限流会被 KindForStatus(0) 归成 upstream：调度层据此
-// 累计目标失败并冷却，而限流本该只是等一等再发。
+// 缺了后半段，流内或 HTTP 200 错误体里的限流会被 KindForStatus(0/200) 归成
+// upstream 或 invalid_request：调度层据此累计目标失败并冷却，或把 429 渲染成
+// 400 交给客户端。与 KindForCodeAndType 的 status 0/200 判据保持一致。
 func KindFor(status int, code, message string) ir.ErrorKind {
-	if status != 0 {
+	if status != 0 && status != http.StatusOK {
 		return KindForStatus(status, message)
 	}
 	if kind, ok := KindForCode(code); ok {
@@ -236,6 +238,9 @@ func KindFor(status int, code, message string) ir.ErrorKind {
 			return ir.ErrContextExceeded
 		}
 		return kind
+	}
+	if n, err := strconv.Atoi(strings.TrimSpace(code)); err == nil && n >= 400 && n <= 599 {
+		return KindForStatus(n, message)
 	}
 	if IsContextOverflow(message) {
 		return ir.ErrContextExceeded
