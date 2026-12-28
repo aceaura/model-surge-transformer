@@ -422,14 +422,22 @@ func decodeInboundGenerationConfig(g *wireGenerateCfg, out *ir.Request) {
 
 	tc := g.ThinkingConfig
 	if tc != nil {
+		// proto 枚举零值 THINKING_LEVEL_UNSPECIFIED（官方 google-genai SDK 传
+		// types.ThinkingLevel.THINKING_LEVEL_UNSPECIFIED 时会原样发出）只表示未指定
+		// 档位，不是有效档位名；归一为空串让 budget/includeThoughts 分支接手，
+		// 避免把小写枚举名当 effort 原样发给 Chat/Responses 被上游 400 拒收。
+		level := strings.ToLower(strings.TrimSpace(tc.ThinkingLevel))
+		if level == "thinking_level_unspecified" {
+			level = ""
+		}
 		switch {
 		case tc.ThinkingBudget != nil && *tc.ThinkingBudget == 0:
 			out.Thinking = &ir.ThinkingConfig{Enabled: ir.ThinkingOff()}
-		case tc.ThinkingLevel != "":
+		case level != "":
 			// Gemini 3 原生 thinkingLevel（兼容 protojson 大写枚举写法如 "HIGH"）：
 			// 折成 IR Effort 而非丢失，下游 Anthropic/Chat/Responses 可按各自档位或预算承接。
 			out.Thinking = &ir.ThinkingConfig{
-				Enabled: ir.ThinkingOn(), Effort: strings.ToLower(strings.TrimSpace(tc.ThinkingLevel)),
+				Enabled: ir.ThinkingOn(), Effort: level,
 			}
 		case tc.ThinkingBudget != nil && *tc.ThinkingBudget > 0:
 			out.Thinking = &ir.ThinkingConfig{
