@@ -173,6 +173,21 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	out.PromptCacheRetention = w.PromptCacheRetention
 	out.ParallelToolCalls = w.ParallelToolCalls
 	out.TopLogProbs = w.TopLogProbs
+	// include 里的 message.output_text.logprobs 是本协议表达「要逐 token
+	// 概率」的开关，语义等价于 chat 的 logprobs:true（本协议没有独立的
+	// logprobs 布尔键）。归一成 IR 的 LogProbs，跨族投影到 chat/gemini 时
+	// 才能保住概率意图——否则 include 整块被丢弃、目标明明支持 logprobs 却
+	// 拿不到开关。客户端只点名 include 而未给 top_logprobs 时同样算明确要
+	// 概率；同族回写时 include 原样保留，编码器按既有规则补最小档位。
+	if out.LogProbs == nil {
+		for _, inc := range w.Include {
+			if inc == "message.output_text.logprobs" {
+				on := true
+				out.LogProbs = &on
+				break
+			}
+		}
+	}
 	if w.Text != nil {
 		out.Verbosity = w.Text.Verbosity
 		textFormat, err := decodeTextFormat(w.Text.Format)
