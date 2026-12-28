@@ -1151,7 +1151,11 @@ func describeParamsLossy(req *ir.Request, name string, caps Capabilities, note, 
 		switch {
 		case !caps.SafetyIdentifier:
 			note("safety_identifier", "no abuse-tracking identifier parameter, the upstream safety system will not see it")
-		case name == ProtocolAnthropic && req.Metadata["user_id"] != "":
+		case name == ProtocolAnthropic && SanitizeAnthropicUserID(req.Metadata["user_id"]) != "":
+			// 只有真正能落到 wire 的 user_id 才算占槽：PII 形态（邮箱/电话）的
+			// user_id 会被编码器消毒省略，随后回退到 safety_identifier（见
+			// anthropic.EncodeRequest）——此时 safety_identifier 实际送达，若仍按
+			// 原始 user_id 非空判「占槽」就会谎报它被丢（诊断说丢而编码器发了）。
 			note("safety_identifier", "the request already carries a user id and the target keeps a single abuse-tracking slot, only the user id reaches the upstream")
 		}
 	}
