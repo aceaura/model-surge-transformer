@@ -83,13 +83,14 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 		shapeOpenAIUserFieldBound(req, c)
 		shapeOpenAIMetadataBound(req, c)
 	}
+	// 空白停止序列必须先于 shapeParams 的数量上限剔除：否则一条无意义的空白项会
+	// 挤占配额，把客户端真正关心的有效序列静默截掉。对所有目标生效——chat/gemini
+	// 有条数上限（空白挤配额），anthropic 无上限但同样拒收空白项。
+	shapeBlankStopSequences(req, c)
 	shapeParams(req, caps, c)
 	shapeSystem(req, caps, c)
 	if name == ProtocolChatCompletions {
 		shapeChatSystemBlockBoundary(req)
-	}
-	if name == ProtocolAnthropic {
-		shapeAnthropicBlankStopSequences(req, c)
 	}
 	budgetCache(req, caps, c)
 	// 排在最后：shapeTools 会改工具名、也会丢掉整个工具声明，
@@ -987,12 +988,16 @@ func shapeParams(req *ir.Request, caps Capabilities, c *noteCollector) {
 	}
 }
 
-// shapeAnthropicBlankStopSequences 剔除 Anthropic 拒收的空串或纯空格/制表符停止序列。
+// shapeBlankStopSequences 剔除空串或纯空格/制表符停止序列，对所有出站目标生效。
 // LiteLLM AnthropicConfig._map_stop_sequences 明确记录 Anthropic 不接受纯空白
-// stop sequence（drop_params=True 时过滤 isspace 项），省略空白项后不带空槽；
-// OpenAI stop 标量空串在 decodeStop 同样按未设置处理。保留含非空白字符的原串，
-// 仅剔除空串或纯空格/制表符串（保留 "\n\n" 等合法换行边界序列），全空时省略 stop_sequences。
-func shapeAnthropicBlankStopSequences(req *ir.Request, c *noteCollector) {
+// stop sequence（drop_params=True 时过滤 isspace 项）；OpenAI stop 标量空串在
+// decodeStop 同样按未设置处理，空串/纯空白项在上游要么被判参数不合法、要么不承载
+// 任何停止边界。保留含非空白字符的原串，仅剔除空串或纯空格/制表符串（保留 "\n\n"
+// 等合法换行边界序列），全空时省略停止序列字段。
+//
+// 本步排在 shapeParams 的数量上限之前：chat/gemini 有条数上限，若先截断再剔空白，
+// 一条无意义的空白项会挤占配额、把客户端真正关心的有效序列静默截掉。
+func shapeBlankStopSequences(req *ir.Request, c *noteCollector) {
 	if len(req.StopSequences) == 0 {
 		return
 	}
@@ -1009,7 +1014,7 @@ func shapeAnthropicBlankStopSequences(req *ir.Request, c *noteCollector) {
 		return
 	}
 	c.drop("stop_sequences", fmt.Sprintf(
-		"empty or space/tab-only stop sequences are rejected by the Messages API; removed %d blank stop sequence(s)", dropped))
+		"empty or space/tab-only stop sequences carry no stopping boundary; removed %d blank stop sequence(s) before applying the protocol's stop-sequence limit", dropped))
 	if len(kept) == 0 {
 		req.StopSequences = nil
 		return
