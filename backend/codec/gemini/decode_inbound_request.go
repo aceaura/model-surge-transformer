@@ -280,6 +280,7 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 
 // functionResponseText 从 functionResponse.response 提取文本与错误标志。
 // 约定优先：error 键表示失败，output 键（或兼容的 content 键）表示成功正文；
+// error 与 output/content 并存时两者都保留（官方 error 是「详情（如有）」）；
 // 两者都不在时把整个 response 对象原样保留，不丢结构。
 func functionResponseText(raw json.RawMessage) (string, bool) {
 	if len(bytes.TrimSpace(raw)) == 0 {
@@ -288,6 +289,17 @@ func functionResponseText(raw json.RawMessage) (string, bool) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err == nil && obj != nil {
 		if v, ok := obj["error"]; ok && string(v) != "null" {
+			// error 键表示失败。官方语义里 error 是「错误详情（如有）」，可与
+			// output/content 并存（部分成功 + 错误旁注，见 google-genai
+			// types.FunctionResponse.response 注解）。此前只取 error 值会把并存的
+			// output 正文整段静默丢掉——模型看不到工具已产出的部分结果。两者都在
+			// 时正文与错误详情都保留：正文在前、错误详情在后，失败标志照置。
+			if o, ok := obj["output"]; ok {
+				return jsonValueText(o) + "\n" + jsonValueText(v), true
+			}
+			if o, ok := obj["content"]; ok {
+				return jsonValueText(o) + "\n" + jsonValueText(v), true
+			}
 			return jsonValueText(v), true
 		}
 		if v, ok := obj["output"]; ok {
