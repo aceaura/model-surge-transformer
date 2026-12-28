@@ -1,6 +1,8 @@
 package codec
 
 import (
+	"strconv"
+
 	"github.com/aceaura/model-surge-transformer/backend/ir"
 )
 
@@ -38,7 +40,47 @@ func anthropicEmitsThinkingBlock(b ir.Block) bool {
 	return b.Thinking.Text != "" || sig != ""
 }
 
+// stripAnthropicThinkingForDisabled 在明确 thinking.type=disabled 时剥掉 assistant
+// 历史里的 thinking/redacted_thinking 块：上游 Anthropic 对 disabled 请求中任何带
+// thinking 块的 assistant 消息都会 400（"When thinking is disabled, an assistant
+// message ... cannot contain thinking"，LiteLLM #18926/#18929），即使该消息不在末尾。
+// 非思考块顺序原样保留；剥空的消息补一个文本占位，避免空 content 再次触发 400。
+// 注意模型能力改写（shapeAnthropicThinkingModelCaps）已先行把恒开思考模型上的
+// disabled 清成 Enabled=nil，这里不会误删那些模型仍然开启的思考块。
+func stripAnthropicThinkingForDisabled(req *ir.Request, c *noteCollector) {
+	removed := 0
+	for i := range req.Messages {
+		m := &req.Messages[i]
+		if m.Role != ir.RoleAssistant {
+			continue
+		}
+		var out []ir.Block
+		removedHere := false
+		for _, b := range m.Content {
+			if b.Type == ir.BlockThinking {
+				removed++
+				removedHere = true
+				continue
+			}
+			out = append(out, b)
+		}
+		if removedHere {
+			if len(out) == 0 {
+				out = append(out, ir.Block{Type: ir.BlockText, Text: ConversationPlaceholder})
+			}
+			m.Content = out
+		}
+	}
+	if removed > 0 {
+		c.drop("thinking blocks",
+			"thinking.type=disabled is set and Anthropic rejects assistant thinking/redacted_thinking blocks when thinking is disabled ('When thinking is disabled, an assistant message cannot contain thinking'); removed "+strconv.Itoa(removed)+" historical thinking block(s)")
+	}
+}
+
 func shapeAnthropicThinkingReplay(req *ir.Request, c *noteCollector) {
+	if req.Thinking != nil && req.Thinking.Off() {
+		stripAnthropicThinkingForDisabled(req, c)
+	}
 	if !AnthropicThinkingNeedsReplayedBlocks(req.Thinking) {
 		return
 	}
