@@ -1326,6 +1326,9 @@ func convertUsage(u wireUsage) ir.Usage {
 	if out.CacheWriteTokens == 0 {
 		out.CacheWriteTokens = u.CacheCreationTokens
 	}
+	if out.CacheWriteTokens == 0 {
+		out.CacheWriteTokens = u.CacheCreationInputTokens
+	}
 	// 本协议的 completion_tokens 已含推理，IR 同口径，故只记维度不做扣减。
 	if u.CompletionTokensDetails != nil {
 		out.ReasoningTokens = u.CompletionTokensDetails.ReasoningTokens
@@ -1377,6 +1380,9 @@ func (d *streamDecoder) mergeStreamUsage(u wireUsage, data string) {
 		if u.CacheWriteTokens != 0 {
 			w.CacheWriteTokens = u.CacheWriteTokens
 		}
+		if u.CacheCreationInputTokens != 0 {
+			w.CacheCreationInputTokens = u.CacheCreationInputTokens
+		}
 		if u.PromptTokensDetails != nil {
 			w.PromptTokensDetails = u.PromptTokensDetails
 		}
@@ -1413,6 +1419,9 @@ func (d *streamDecoder) mergeStreamUsage(u wireUsage, data string) {
 	if nonNullUsageField(m, "cache_creation_tokens") {
 		w.CacheCreationTokens = u.CacheCreationTokens
 	}
+	if nonNullUsageField(m, "cache_creation_input_tokens") {
+		w.CacheCreationInputTokens = u.CacheCreationInputTokens
+	}
 	if pdRaw := nonNullUsageRaw(m, "prompt_tokens_details"); pdRaw != nil && u.PromptTokensDetails != nil {
 		var pdMap map[string]json.RawMessage
 		if json.Unmarshal(pdRaw, &pdMap) == nil && pdMap != nil {
@@ -1434,6 +1443,7 @@ func (d *streamDecoder) mergeStreamUsage(u wireUsage, data string) {
 				w.PromptTokensDetails.CacheWriteTokens = pd.CacheWriteTokens
 				w.CacheWriteTokens = 0
 				w.CacheCreationTokens = 0
+				w.CacheCreationInputTokens = 0
 			}
 			if nonNullUsageField(pdMap, "image_tokens") {
 				w.PromptTokensDetails.ImageTokens = pd.ImageTokens

@@ -404,6 +404,11 @@ type wireUsage struct {
 	// 嵌套位，回落到别名；编码两处都写，兼容只认顶层别名的客户端。
 	CacheWriteTokens    int64 `json:"cache_write_tokens,omitempty"`
 	CacheCreationTokens int64 `json:"cache_creation_tokens,omitempty"`
+	// CacheCreationInputTokens 是照搬 Anthropic 命名的顶层缓存写入别名，
+	// 与上方 CacheReadInputTokens（cache_read_input_tokens）成对：LiteLLM 对
+	// Anthropic 系模型按 prompt_caching 文档在 OpenAI usage 顶层原样返回该键，
+	// Databricks 托管 Claude 的 OpenAI 兼容端点也返回顶层 cache_creation_input_tokens。
+	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens,omitempty"`
 	// CompletionTokensDetails 是本协议报推理消耗的位置。
 	CompletionTokensDetails *wireCompletionDetails `json:"completion_tokens_details,omitempty"`
 }

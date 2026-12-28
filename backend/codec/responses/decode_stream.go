@@ -1572,6 +1572,11 @@ func convertUsage(u wireUsage) ir.Usage {
 	if out.CacheWriteTokens == 0 && u.CacheCreationTokens != 0 {
 		out.CacheWriteTokens = u.CacheCreationTokens
 	}
+	// Anthropic 命名顶层别名 cache_creation_input_tokens：与上面已读的
+	// cache_read_input_tokens 成对（LiteLLM / Databricks OpenAI 兼容端点透传）。
+	if out.CacheWriteTokens == 0 && u.CacheCreationInputTokens != 0 {
+		out.CacheWriteTokens = u.CacheCreationInputTokens
+	}
 	// 本协议的 output_tokens 已含推理，IR 同口径，故只记维度不做扣减。
 	if u.OutputTokensDetails != nil {
 		out.ReasoningTokens = u.OutputTokensDetails.ReasoningTokens
