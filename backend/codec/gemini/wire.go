@@ -548,6 +548,13 @@ type wireGenerateCfg struct {
 	AudioTimestamp        *bool  `json:"audioTimestamp,omitempty"`
 	EnableAffectiveDialog *bool  `json:"enableAffectiveDialog,omitempty"`
 	MediaResolution       string `json:"mediaResolution,omitempty"`
+	// ImageConfig 是 generationConfig.imageConfig（官方 GenerateContentConfig.
+	// image_config → ImageConfig：aspectRatio/imageSize/personGeneration 等图像
+	// 生成调参）。只作入站解码探测：IR 没有图像生成维度，跨族（乃至同族）转发
+	// 都表达不了，故收下原文、不转发，按 键=值 报一条可去重丢弃注记（与
+	// safetySettings/cachedContent 同纪律）。出站编码器从不填，omitempty 保证
+	// 出站请求字节不变。json.RawMessage 保留 camel/snake 两种子键原样供探测。
+	ImageConfig json.RawMessage `json:"imageConfig,omitempty"`
 }
 
 // wireSpeechConfig 是 generationConfig.speechConfig 的入站子集。
@@ -598,6 +605,7 @@ func (c *wireGenerateCfg) UnmarshalJSON(data []byte) error {
 		AudioTimestampSnake        *bool             `json:"audio_timestamp"`
 		EnableAffectiveDialogSnake *bool             `json:"enable_affective_dialog"`
 		MediaResolutionSnake       string            `json:"media_resolution"`
+		ImageConfigSnake           json.RawMessage   `json:"image_config"`
 	}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
@@ -661,6 +669,9 @@ func (c *wireGenerateCfg) UnmarshalJSON(data []byte) error {
 	}
 	if c.MediaResolution == "" {
 		c.MediaResolution = aux.MediaResolutionSnake
+	}
+	if len(c.ImageConfig) == 0 {
+		c.ImageConfig = aux.ImageConfigSnake
 	}
 	return nil
 }

@@ -629,6 +629,63 @@ func decodeInboundGenerationConfig(g *wireGenerateCfg, out *ir.Request) {
 	if note := geminiNewGenerationKnobsDropNote(g); note != "" {
 		out.DecodeNotes = append(out.DecodeNotes, note)
 	}
+	if note := imageConfigDropNote(g.ImageConfig); note != "" {
+		out.DecodeNotes = append(out.DecodeNotes, note)
+	}
+}
+
+// imageConfigDropNote 把入站 generationConfig.imageConfig 压成一条丢弃注记。
+//
+// IR 没有图像生成维度（aspectRatio/imageSize/personGeneration 等调参在 chat/
+// responses/anthropic 乃至 gemini 出站都无槽位），跨族转发必然落空；但「客户端
+// 显式要求某宽高比/尺寸/人物生成策略」与「没提要求」是两种意图，静默吞掉会让
+// 调用方以为图像调参生效了。与 safetySettings/cachedContent 同纪律：收下、不
+// 转发、按 键=值 报出。子键 aspectRatio/imageSize/personGeneration 各收 camel 与
+// proto snake 别名（camelCase 优先）；键排序保证同一组调参产生同一措辞（可被
+// DedupeNotes 去重）。null/缺席/空壳对象（无任何子键）不算丢弃、不报注记，避免
+// 朴素存在性判据的假阳性（与 logprobsResult 空壳不计数同规）。
+func imageConfigDropNote(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return ""
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &m); err != nil || len(m) == 0 {
+		return ""
+	}
+	pairs := make([]string, 0, 3)
+	for _, f := range []struct{ camel, snake string }{
+		{"aspectRatio", "aspect_ratio"},
+		{"imageSize", "image_size"},
+		{"personGeneration", "person_generation"},
+	} {
+		v, ok := m[f.camel]
+		if !ok {
+			v, ok = m[f.snake]
+		}
+		if !ok {
+			continue
+		}
+		var s string
+		if err := json.Unmarshal(v, &s); err != nil || s == "" {
+			continue
+		}
+		pairs = append(pairs, f.camel+"="+s)
+	}
+	if len(pairs) == 0 {
+		// 非空对象但只带未点名的子键（如 vertex 专属 outputMimeType 等）：
+		// 仍报出存在性并列出键名，绝不静默丢弃。
+		keys := make([]string, 0, len(m))
+		for k := range m {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		return "dropped imageConfig from gemini request: IR carries no image-generation dimension (" +
+			strings.Join(keys, ", ") + ")"
+	}
+	sort.Strings(pairs)
+	return "dropped imageConfig from gemini request: IR carries no image-generation dimension (" +
+		strings.Join(pairs, ", ") + ")"
 }
 
 // geminiNewGenerationKnobsDropNote 把入站 generationConfig 里较新的三个生成旋钮
