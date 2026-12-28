@@ -84,6 +84,9 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 	}
 	shapeParams(req, caps, c)
 	shapeSystem(req, caps, c)
+	if name == ProtocolAnthropic {
+		shapeAnthropicBlankStopSequences(req, c)
+	}
 	budgetCache(req, caps, c)
 	// 排在最后：shapeTools 会改工具名、也会丢掉整个工具声明，
 	// 而改名会同步改历史里的调用。放在它之前就是对着一批即将变形或
@@ -951,6 +954,36 @@ func shapeParams(req *ir.Request, caps Capabilities, c *noteCollector) {
 		c.drop("stop_sequences", fmt.Sprintf("at most %d stop sequences", caps.MaxStopSequences))
 		req.StopSequences = req.StopSequences[:caps.MaxStopSequences]
 	}
+}
+
+// shapeAnthropicBlankStopSequences 剔除 Anthropic 拒收的空串或纯空格/制表符停止序列。
+// LiteLLM AnthropicConfig._map_stop_sequences 明确记录 Anthropic 不接受纯空白
+// stop sequence（drop_params=True 时过滤 isspace 项），省略空白项后不带空槽；
+// OpenAI stop 标量空串在 decodeStop 同样按未设置处理。保留含非空白字符的原串，
+// 仅剔除空串或纯空格/制表符串（保留 "\n\n" 等合法换行边界序列），全空时省略 stop_sequences。
+func shapeAnthropicBlankStopSequences(req *ir.Request, c *noteCollector) {
+	if len(req.StopSequences) == 0 {
+		return
+	}
+	kept := make([]string, 0, len(req.StopSequences))
+	dropped := 0
+	for _, s := range req.StopSequences {
+		if s == "" || strings.Trim(s, " \t") == "" {
+			dropped++
+			continue
+		}
+		kept = append(kept, s)
+	}
+	if dropped == 0 {
+		return
+	}
+	c.drop("stop_sequences", fmt.Sprintf(
+		"empty or space/tab-only stop sequences are rejected by the Messages API; removed %d blank stop sequence(s)", dropped))
+	if len(kept) == 0 {
+		req.StopSequences = nil
+		return
+	}
+	req.StopSequences = kept
 }
 
 // shapeSystem 把系统提示折成本协议能承载的形态。
