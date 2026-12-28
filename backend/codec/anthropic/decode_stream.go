@@ -22,12 +22,17 @@ type streamDecoder struct {
 	sawBusinessStop bool
 	sawToolUse      bool
 	sawStopReason   bool
-	sentDelta       bool
-	stopReason      ir.StopReason
-	usage           *ir.Usage
-	terminalUsage   *ir.Usage
-	deltaPromptMask uint8
-	terminal        ir.TerminalInfo
+	// clientToolNameOK / clientToolArgs 记录客户端 tool_use 块补兜底名之前的
+	// 原名非空标记与累计入参原文，供 end_turn 升格判据与非流式对齐（仅客户端
+	// tool_use 入表，server_tool_use 不入表）。
+	clientToolNameOK map[int]bool
+	clientToolArgs   map[int]string
+	sentDelta        bool
+	stopReason       ir.StopReason
+	usage            *ir.Usage
+	terminalUsage    *ir.Usage
+	deltaPromptMask  uint8
+	terminal         ir.TerminalInfo
 	// notes 记录改写说明，走响应侧诊断通道。
 	notes []string
 	// droppedUnknown 不认识的事件型/delta 型计数：静默丢弃会让官方新增的
@@ -195,6 +200,7 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 				block.ServerToolUse.Input = ""
 			}
 		}
+		origToolNameOK := block.ToolUse != nil && block.ToolUse.Name != ""
 		if block.ToolUse != nil {
 			d.sawToolUse = true
 			// 非规范上游可能漏发 tool_use 的 name/id：响应解码侧补兜底名与合成 ID，
@@ -228,6 +234,14 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		}
 		irIdx := d.nextIR
 		d.nextIR++
+		if block.ToolUse != nil {
+			if d.clientToolNameOK == nil {
+				d.clientToolNameOK = map[int]bool{}
+				d.clientToolArgs = map[int]string{}
+			}
+			d.clientToolNameOK[irIdx] = origToolNameOK
+			d.clientToolArgs[irIdx] = block.ToolUse.Input
+		}
 		d.wireToIR[ev.Index] = irIdx
 		delete(d.closedWire, ev.Index)
 		out := []ir.Event{{Type: ir.EvBlockStart, Index: irIdx, Block: &block}}
@@ -264,6 +278,9 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 			// 空文本事件不发，避免下游误判已收到参数而跳过 "{}" 兜底或误报 IncompleteTools。
 			if ev.Delta.PartialJSON == "" {
 				return nil, nil
+			}
+			if _, tracked := d.clientToolArgs[irIdx]; tracked {
+				d.clientToolArgs[irIdx] += ev.Delta.PartialJSON
 			}
 			return []ir.Event{{Type: ir.EvToolInput, Index: irIdx, Text: ev.Delta.PartialJSON}}, nil
 		case deltaThinking:
@@ -345,6 +362,12 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		}
 		out := ir.Event{Type: ir.EvMessageDelta}
 		out.StopReason = convertStopReason(ev.Delta.StopReason)
+		// 与非流式 DecodeResponseLossy 同源：上游中转给 end_turn 却带完整客户端
+		// tool_use 块时升格 tool_use，避免客户端看到 finish_reason=stop 配
+		// tool_calls（或 tool_use 块配 end_turn）而不执行工具。
+		if out.StopReason == ir.StopEndTurn && d.hasCompleteClientTool() {
+			out.StopReason = ir.StopToolUse
+		}
 		out.StopSequence = adoptStopSequence(out.StopReason, ev.Delta.StopSequence)
 		out.Container = decodeContainer(ev.Delta.Container)
 		out.StopDetails = decodeStopDetails(ev.Delta.StopDetails)
@@ -787,6 +810,21 @@ func normalizeDiagnostics(raw json.RawMessage) json.RawMessage {
 		return nil
 	}
 	return raw
+}
+
+// hasCompleteClientTool 判流里是否收齐过至少一个原名非空、入参合法的客户端
+// tool_use 块；判据与非流式 DecodeResponseLossy 的升格循环一致。
+func (d *streamDecoder) hasCompleteClientTool() bool {
+	for idx, nameOK := range d.clientToolNameOK {
+		if !nameOK {
+			continue
+		}
+		raw := d.clientToolArgs[idx]
+		if raw == "" || json.Valid([]byte(raw)) {
+			return true
+		}
+	}
+	return false
 }
 
 // adoptStopSequence 只在终止原因确实是停止序列时采纳上游给的那条序列。
