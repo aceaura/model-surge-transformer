@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 
@@ -563,7 +564,18 @@ func lowercaseSchemaTypes(raw json.RawMessage) string {
 		return ""
 	}
 	var v any
-	if err := json.Unmarshal(raw, &v); err != nil {
+	// UseNumber 保住 enum/const/default/minimum/maximum 里 64 位整数的原始十进制
+	// 字面量：float64 会把 9007199254740993 (2^53+1) 静默舍入成 9007199254740992、
+	// 9223372036854775807 (2^63-1) 舍入成 9223372036854776000，工具参数的合法取值
+	// 集合就被悄悄改坏（与 schemadialect.Normalize 的 F-06a 精度保护同规）。
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&v); err != nil {
+		return string(raw)
+	}
+	// 与 json.Unmarshal 一致：拒绝尾随的第二份 JSON 或垃圾字节。
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
 		return string(raw)
 	}
 	m, ok := v.(map[string]any)
