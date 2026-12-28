@@ -622,11 +622,32 @@ func describeBlocksLossy(blocks []ir.Block, name string, caps Capabilities, syst
 			if anthropicNonHTTPURLOnly {
 				note(string(b.Type)+" blocks", "the part is only a non-HTTP(S) URL and Anthropic url sources only fetch http(s) URLs, downgraded to a text placeholder")
 			}
+			// OpenAI 系（chat image_url / responses input_image）图片槽位只拉取
+			// http(s) 远程 URL 与内联 data: URI。URL-only 且 scheme 取不到（gs:// /
+			// ftp:// / file:// 等）会被编码器降级为文本占位（判据同源）；AcceptsMedia
+			// 门控使其与「类型不支持」分支互斥，只报一条准确的降级原因。
+			openaiNonFetchableURLOnly := (name == ProtocolChatCompletions || name == ProtocolResponses) &&
+				b.Type == ir.BlockImage && b.Media != nil &&
+				b.Media.Data == "" && b.Media.URL != "" && !OpenAIImageURLFetchable(b.Media.URL) &&
+				caps.AcceptsMedia(SniffMediaType(b.Media))
+			if openaiNonFetchableURLOnly {
+				note(string(b.Type)+" blocks", "the part is only a non-HTTP(S) URL and this target's image slot only fetches http(s) URLs or inline data URIs, downgraded to a text placeholder")
+			}
+			// Gemini fileData.fileUri 只拉取 http(s) 与 gs://。URL-only 且 scheme
+			// 取不到（ftp:// / file:// 等）会被编码器降级为文本占位（判据同源）；
+			// AcceptsMedia 门控使其与「类型不支持」分支互斥。gemini 能凭 URL 投递
+			// 非图片（NonImageMediaURL 为真），故不与下方非图片 URL-only 注记叠报。
+			geminiNonFetchableURLOnly := name == ProtocolGemini && b.Media != nil &&
+				b.Media.Data == "" && b.Media.URL != "" && !GeminiFileURIFetchable(b.Media.URL) &&
+				caps.AcceptsMedia(SniffMediaType(b.Media))
+			if geminiNonFetchableURLOnly {
+				note(string(b.Type)+" blocks", "the part is only a URL whose scheme Gemini fileData cannot fetch (only http(s) and gs:// are supported), downgraded to a text placeholder")
+			}
 			geminiFilesURINoMIMEOK := name == ProtocolGemini && b.Media != nil &&
 				b.Media.URL != "" && b.Media.Data == "" &&
 				strings.HasPrefix(b.Media.URL, "https://generativelanguage.googleapis.com/") &&
 				strings.Contains(b.Media.URL, "/files/") && SniffMediaType(b.Media) == ""
-			if (b.Media == nil || b.Media.HasPayload()) && !anthropicNonHTTPURLOnly && !anthropicURLContainerOK && !geminiFilesURINoMIMEOK && !caps.AcceptsMedia(SniffMediaType(b.Media)) {
+			if (b.Media == nil || b.Media.HasPayload()) && !anthropicNonHTTPURLOnly && !anthropicURLContainerOK && !geminiFilesURINoMIMEOK && !openaiNonFetchableURLOnly && !geminiNonFetchableURLOnly && !caps.AcceptsMedia(SniffMediaType(b.Media)) {
 				note(string(b.Type)+" blocks", "unsupported media type, downgraded to text")
 			}
 			// 类型在白名单里（上面那条因此不报），但只带远程 URL、没有内联字节，

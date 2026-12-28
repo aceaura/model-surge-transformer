@@ -295,11 +295,18 @@ func encodeMessage(m ir.Message, names *toolNameCursor, keepToolID bool) ([]wire
 				parts = append(parts, wirePart{Text: codec.DowngradeMedia(b).Text})
 				continue
 			}
-			if b.Media.URL != "" {
+			if b.Media.URL != "" && codec.GeminiFileURIFetchable(b.Media.URL) {
 				part := wirePart{FileData: &wireFileData{
 					MimeType: media, FileURI: b.Media.URL, DisplayName: b.Media.Name}}
 				attachGeminiPartMediaMeta(&part, b.Media)
 				parts = append(parts, part)
+				continue
+			}
+			// URL 的 scheme 不在 fileData 可拉取集（ftp:// / file:// 等）：
+			// 有内联字节时回落 inlineData（下方），不让必败的引用压过在手字节；
+			// URL-only 则降级为携带原引用的文本占位，损耗由有损诊断报出。
+			if b.Media.URL != "" && b.Media.Data == "" {
+				parts = append(parts, wirePart{Text: codec.DowngradeMedia(b).Text})
 				continue
 			}
 			part := wirePart{InlineData: &wireBlob{

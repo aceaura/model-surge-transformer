@@ -236,6 +236,23 @@ func HTTPSourceURL(raw string) bool {
 	return u.Scheme == "http" || u.Scheme == "https"
 }
 
+// OpenAIImageURLFetchable 判断图片引用是否能被 OpenAI 系（chat_completions
+// image_url / responses input_image）上游拉取器投递：只认 http(s) 远程 URL
+// 与内联 data: URI。gs:// / ftp:// / file:// 等私有 scheme 取不到，直传会被
+// 上游按 invalid_image_url 拒整轮。
+func OpenAIImageURLFetchable(raw string) bool {
+	s := strings.TrimSpace(raw)
+	return HTTPSourceURL(s) || strings.HasPrefix(s, "data:")
+}
+
+// GeminiFileURIFetchable 判断媒体引用是否能写进 Gemini fileData.fileUri：
+// 只认 http(s) 与 gs://（Vertex/Gemini 原生对象存储）。ftp:// / file:// 等
+// 私有 scheme 取不到，直传会被上游拒整轮。
+func GeminiFileURIFetchable(raw string) bool {
+	s := strings.TrimSpace(raw)
+	return HTTPSourceURL(s) || strings.HasPrefix(s, "gs://")
+}
+
 // MediaKindFor 给出 media type 所属的 IR 块类型，供解码侧把
 // 协议自带的宽泛容器（如 responses 的 input_file）归到正确的类型。
 func MediaKindFor(mediaType string) ir.BlockType {

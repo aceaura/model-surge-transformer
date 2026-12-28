@@ -205,6 +205,19 @@ func encodeMessage(m ir.Message) ([]wireItem, error) {
 				return nil, fmt.Errorf("%s block without payload", b.Type)
 			}
 			if b.Type == ir.BlockImage {
+				// URL-only 且 scheme 上游拉取器取不到（gs:// / ftp:// / file:// 等）：
+				// 直传 input_image 会被按 invalid_image_url 拒整轮。降级为携带
+				// 原引用的文本占位（而非静默跳过），损耗由有损诊断报出。
+				if b.Media.URL != "" && b.Media.Data == "" && b.Media.FileID == "" &&
+					!codec.OpenAIImageURLFetchable(b.Media.URL) {
+					tp := textPartType(m.Role)
+					pt := wirePart{Type: tp, Text: codec.DowngradeMedia(b).Text}
+					if tp != partOutputText {
+						pt.PromptCacheBreakpoint = promptCacheBreakpointRaw(b.PromptCacheBreakpoint)
+					}
+					parts = append(parts, pt)
+					continue
+				}
 				// 图片有独立的编码判据（含 file_id 载体与空壳跳过），
 				// 不走按媒体类型分流的通用路径。
 				part, ok := encodeImagePart(b.Media)
@@ -485,7 +498,13 @@ func encodeImagePart(img *ir.Media) (wirePart, bool) {
 	case img.URL != "":
 		// image_url 与 file_id 互斥：有 image_url 载荷时不再附带 file_id，
 		// 否则上游按「input_image cannot have both image_url and file_id」回 400。
-		return wirePart{Type: partInputImage, ImageURL: &wireImageRef{URL: img.URL},
+		// 私有 scheme 的 URL 上游取不到：有内联字节时回落 data URI，
+		// 不让必败的引用压过在手字节。
+		url := img.URL
+		if !codec.OpenAIImageURLFetchable(url) && img.Data != "" {
+			url = renderImageURL(img)
+		}
+		return wirePart{Type: partInputImage, ImageURL: &wireImageRef{URL: url},
 			Detail: img.Detail}, true
 	case img.Data != "":
 		return wirePart{Type: partInputImage,
@@ -512,7 +531,8 @@ func audioFormat(media string) string {
 
 // renderImageURL 把 IR 的分离字段拼回本协议的单一字符串。
 func renderImageURL(img *ir.Media) string {
-	if img.URL != "" {
+	// 私有 scheme 的 URL 上游取不到：有内联字节时回落 data URI。
+	if img.URL != "" && codec.OpenAIImageURLFetchable(img.URL) {
 		return img.URL
 	}
 	// 类型嗅不出时不编造一个：谎报的类型会让上游拒收整个请求。

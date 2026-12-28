@@ -406,6 +406,11 @@ func encodeMediaPart(b ir.Block) (wirePart, bool) {
 	}
 	switch {
 	case strings.HasPrefix(media, "image/"):
+		// URL-only 且 scheme 上游拉取器取不到（gs:// / ftp:// / file:// 等）：
+		// 直传会被按 invalid_image_url 拒整轮，降级为文本占位（调用方处置）。
+		if b.Media.URL != "" && b.Media.Data == "" && !codec.OpenAIImageURLFetchable(b.Media.URL) {
+			return wirePart{}, false
+		}
 		return wirePart{Type: partImageURL, ImageURL: &wireImageURL{
 			URL: renderImageURL(b.Media), Detail: b.Media.Detail,
 		}}, true
@@ -446,7 +451,9 @@ func audioFormat(media string) string {
 
 // renderImageURL 把 IR 的分离字段拼回本协议的单一 url 字段。
 func renderImageURL(img *ir.Media) string {
-	if img.URL != "" {
+	// 私有 scheme 的 URL 上游取不到：有内联字节时回落 data URI，
+	// 不让必败的引用压过在手字节。
+	if img.URL != "" && codec.OpenAIImageURLFetchable(img.URL) {
 		return img.URL
 	}
 	// 类型嗅不出时不编造一个：谎报的类型会让上游拒收整个请求，
