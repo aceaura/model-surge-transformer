@@ -144,6 +144,10 @@ type wireMessage struct {
 	// 单条 thinking 签名，供 IR 还原 redacted_thinking / thinking.signature。
 	reasoningEncrypted []string
 	reasoningSignature string
+	// reasoningResponsesEncrypted 仅由入站 UnmarshalJSON 设置：reasoning_details
+	// 中 gAAAA 前缀的 OpenAI Responses 加密推理密文，按 responses 族签名还原，
+	// 供 responses 出站回放 encrypted_content（异族出站剥离留注记）。
+	reasoningResponsesEncrypted []string
 	// reasoningSignedDetails 在 reasoning_details 含 >=2 段各自带合法 Anthropic 签名的
 	// 思考正文、且这些正文与最终合并思考正文完全一致时，按原顺序保留每段正文与签名，
 	// 避免合并成单个思考块后只能挂一段签名而丢掉其余签名。

@@ -37,7 +37,7 @@ func (m *wireMessage) UnmarshalJSON(data []byte) error {
 	text, altDropped := mergeChatReasoning(aux.RC, aux.R, aux.RD)
 	m.ReasoningContent = text
 	m.reasoningAltDropped = altDropped
-	m.reasoningEncrypted, m.reasoningSignature = reasoningArtifactsFromRD(aux.RD, m.ReasoningContent)
+	m.reasoningEncrypted, m.reasoningSignature, m.reasoningResponsesEncrypted = reasoningArtifactsFromRD(aux.RD, m.ReasoningContent)
 	m.reasoningSignedDetails = signedReasoningDetailsFromRD(aux.RD, m.ReasoningContent)
 	return nil
 }
@@ -126,17 +126,20 @@ func reasoningTextFromRaw(raw json.RawMessage) string {
 	}
 }
 
-// reasoningArtifactsFromRD 从 reasoning_details 数组旁路提取 Anthropic 形态的推理凭据，
+// reasoningArtifactsFromRD 从 reasoning_details 数组旁路提取推理凭据，
 // 不进合并正文（保持 R62 文本优先级与 joinThinking 结果不变）。
-// gAAAA 前缀是 OpenAI Responses 密文，绝不冒标为 Anthropic redacted_thinking / signature。
-func reasoningArtifactsFromRD(rdRaw json.RawMessage, mergedText string) (encrypted []string, matchedSig string) {
+// Anthropic 形态的 encrypted data 进 encrypted；gAAAA 前缀是 OpenAI Responses
+// 密文，绝不冒标为 Anthropic redacted_thinking / signature，而是单独进
+// responsesEncrypted，按 responses 族签名还原（同族出站回放 encrypted_content，
+// 异族出站由 ForeignSignature 剥离并留注记），此前被静默丢弃。
+func reasoningArtifactsFromRD(rdRaw json.RawMessage, mergedText string) (encrypted []string, matchedSig string, responsesEncrypted []string) {
 	trimmed := bytes.TrimSpace(rdRaw)
 	if len(trimmed) == 0 || trimmed[0] != '[' {
-		return nil, ""
+		return nil, "", nil
 	}
 	var items []json.RawMessage
 	if err := json.Unmarshal(trimmed, &items); err != nil {
-		return nil, ""
+		return nil, "", nil
 	}
 	type sigEntry struct{ text, sig string }
 	var sigs []sigEntry
@@ -159,7 +162,9 @@ func reasoningArtifactsFromRD(rdRaw json.RawMessage, mergedText string) (encrypt
 			_ = json.Unmarshal(r, &sig)
 		}
 		if strings.Contains(strings.ToLower(typ), "encrypted") && data != "" {
-			if !strings.HasPrefix(data, "gAAAA") {
+			if strings.HasPrefix(data, "gAAAA") {
+				responsesEncrypted = append(responsesEncrypted, data)
+			} else {
 				encrypted = append(encrypted, data)
 			}
 			continue
@@ -175,7 +180,7 @@ func reasoningArtifactsFromRD(rdRaw json.RawMessage, mergedText string) (encrypt
 			matchedSig = sigs[0].sig
 		}
 	}
-	return encrypted, matchedSig
+	return encrypted, matchedSig, responsesEncrypted
 }
 
 func isAnthropicThinkingSignature(sig string) bool {
@@ -240,12 +245,22 @@ func signedReasoningDetailsFromRD(rdRaw json.RawMessage, mergedText string) []si
 }
 
 // chatThinkingBlocks 把消息的思考凭据与合并思考正文转成 IR 思考块序列：
-// redacted_thinking 在前，签名/正文思考块紧随其后，调用方统一放在正文与工具块之前。
+// redacted_thinking 在前，responses 族加密推理凭据（gAAAA）紧随其后，
+// 签名/正文思考块最后，调用方统一放在正文与工具块之前。
 func chatThinkingBlocks(m *wireMessage) []ir.Block {
 	var out []ir.Block
 	for _, data := range m.reasoningEncrypted {
 		out = append(out, ir.Block{Type: ir.BlockThinking, Thinking: &ir.Thinking{
 			Redacted: true, RedactedData: data, SignatureFrom: codec.ProtocolAnthropic,
+		}})
+	}
+	// OpenAI Responses 密文（gAAAA）按 responses 族签名还原成纯签名思考块：
+	// responses 出站同族回放 encrypted_content（summary 空占位），anthropic /
+	// gemini / chat 出站由 ForeignSignature / sigDropReason 剥离并留注记，
+	// 绝不冒标为 Anthropic redacted_thinking。此前整段静默蒸发，多轮推理链断裂。
+	for _, data := range m.reasoningResponsesEncrypted {
+		out = append(out, ir.Block{Type: ir.BlockThinking, Thinking: &ir.Thinking{
+			Signature: data, SignatureFrom: codec.ProtocolResponses,
 		}})
 	}
 	if len(m.reasoningSignedDetails) >= 2 {

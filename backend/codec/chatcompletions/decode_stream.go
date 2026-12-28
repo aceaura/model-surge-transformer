@@ -431,6 +431,31 @@ func (d *streamDecoder) decodeDelta(delta wireMessage) ([]ir.Event, error) {
 			ir.Event{Type: ir.EvBlockStop, Index: idx},
 		)
 	}
+	// gAAAA 前缀的 OpenAI Responses 加密推理密文：与非流式 chatThinkingBlocks 对齐，
+	// 按 responses 族签名下发纯签名思考块（同族出站回放 encrypted_content，异族
+	// 出站剥离留注记），绝不冒标为 Anthropic redacted_thinking。此前静默丢弃。
+	for _, data := range delta.reasoningResponsesEncrypted {
+		if d.hasOpenSlot {
+			out = append(out, ir.Event{Type: ir.EvBlockStop, Index: d.openSlotIdx})
+			if d.closedIdx == nil {
+				d.closedIdx = map[int]bool{}
+			}
+			d.closedIdx[d.openSlotIdx] = true
+			d.hasOpenSlot = false
+			d.openSlotKey = ""
+		}
+		idx := d.allocIndex()
+		if d.closedIdx == nil {
+			d.closedIdx = map[int]bool{}
+		}
+		d.closedIdx[idx] = true
+		out = append(out,
+			ir.Event{Type: ir.EvBlockStart, Index: idx, Block: &ir.Block{Type: ir.BlockThinking, Thinking: &ir.Thinking{
+				Signature: data, SignatureFrom: codec.ProtocolResponses,
+			}}},
+			ir.Event{Type: ir.EvBlockStop, Index: idx},
+		)
+	}
 	if delta.ReasoningContent != "" {
 		idx, opened := d.slot("reasoning", ir.BlockThinking)
 		out = append(out, opened...)
