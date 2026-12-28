@@ -49,7 +49,13 @@ type streamEncoder struct {
 	nextOutput int
 
 	stopReason ir.StopReason
-	usage      ir.Usage
+	// sawRefusalBlock 记本轮输出是否含 BlockRefusal。Chat 上游拒答常配
+	// finish_reason="stop"（解码成 IR.StopReason=end_turn）却带拒绝正文块，
+	// 收尾时据此把 end_turn/空 升成 content_filter，与 anthropic 出站
+	// sawRefusalBlock 补偿同口径——否则 status 报 completed，客户端把拒答
+	// 当正常作答。不随 Notes() 抽干清零。
+	sawRefusalBlock bool
+	usage           ir.Usage
 	// serviceTier 是已映射待回显的执行档位（codec.MapServiceTierEcho），
 	// 随 snapshot 一并写进 response 对象——created 帧与终止帧都补得上。
 	serviceTier string
@@ -665,6 +671,11 @@ func (e *streamEncoder) openBlockItems(index int, kind ir.BlockType, block *ir.B
 	e.nextOutput++
 	e.items[index] = item
 	e.order = append(e.order, index)
+	// 拒绝块开启即记账：真流式（EvBlockStart 骨架 Type=BlockRefusal）与
+	// ensureOpen 补开两条路径都经此 funnel，收尾 finish 据此补偿停因。
+	if kind == ir.BlockRefusal {
+		e.sawRefusalBlock = true
+	}
 
 	if block != nil && block.ToolUse != nil {
 		item.callID = block.ToolUse.ID
@@ -951,6 +962,13 @@ func (e *streamEncoder) finish() ([][]byte, error) {
 		out = append(out, frames...)
 	}
 
+	// Chat 上游拒答常配 finish_reason="stop"（IR.StopReason=end_turn）却带
+	// BlockRefusal：本族 status 须随拒答投影成 incomplete/content_filter，
+	// 与 anthropic 出站 messageDelta 的 sawRefusalBlock 补偿同口径。更强的
+	// 停因（max_tokens 等）不被覆盖——截断/预算语义优先于拒答标记。
+	if e.sawRefusalBlock && (e.stopReason == "" || e.stopReason == ir.StopEndTurn) {
+		e.stopReason = ir.StopContentFilter
+	}
 	status, incomplete := renderStatus(e.stopReason)
 	resp := e.snapshot(status)
 	resp.IncompleteDetails = incomplete
@@ -1157,7 +1175,21 @@ func EncodeResponse(resp *ir.Response) ([]byte, error) {
 	if resp == nil {
 		return nil, nil
 	}
-	status, incomplete := renderStatus(resp.StopReason)
+	// 拒绝正文块在 IR 里独立成型，但 Chat 上游拒答常配 finish_reason="stop"
+	// （StopReason=end_turn）。本族无独立终止原因字段，拒答须随 status 投影成
+	// incomplete/content_filter（outputHasRefusal 入站裁定的出站镜像），否则
+	// status=completed 让客户端把拒答当正常作答。与 anthropic 出站 EncodeResponse
+	// 的 refusal→content_filter 补偿同口径；更强停因（max_tokens 等）不被覆盖。
+	sr := resp.StopReason
+	for _, b := range resp.Content {
+		if b.Type == ir.BlockRefusal {
+			if sr == "" || sr == ir.StopEndTurn {
+				sr = ir.StopContentFilter
+			}
+			break
+		}
+	}
+	status, incomplete := renderStatus(sr)
 	u := renderUsage(resp.Usage)
 	// 上游给过创建时间就原值回写；没给才回退本地钟（同 chat 侧口径）。
 	created := resp.Created
