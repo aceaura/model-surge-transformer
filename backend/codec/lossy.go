@@ -1136,7 +1136,18 @@ func describeParamsLossy(req *ir.Request, name string, caps Capabilities, note, 
 		if !caps.ServiceTier {
 			_, geminiTierOK := MapGeminiServiceTierRequest(req.ServiceTier)
 			if name != ProtocolGemini || !geminiTierOK {
-				note("service_tier", "no service tier parameter, scheduling falls back to the upstream default")
+				if name == ProtocolGemini {
+					// Gemini 有请求级 serviceTier 槽位（google-genai
+					// GenerateContentConfig.service_tier，枚举
+					// unspecified/flex/standard/priority），只是该档位不在其值集
+					// 内。误报「无 service tier 参数」会让读者以为 gemini 根本不
+					// 支持服务档位；照实报「值集无等价」并回显档位值，与有槽位
+					// 协议越集同一口径。
+					note(fmt.Sprintf("service_tier %q", req.ServiceTier),
+						"the target protocol's tier set has no equivalent, scheduling falls back to the upstream default")
+				} else {
+					note("service_tier", "no service tier parameter, scheduling falls back to the upstream default")
+				}
 			}
 		} else if _, ok := MapServiceTier(req.ServiceTier, name); !ok {
 			// 有槽位不代表装得下：三家值集不同，provably 无等价的档位
