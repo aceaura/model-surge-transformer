@@ -117,6 +117,11 @@ type streamDecoder struct {
 	// CitationSource.license）：candidateCitations 只把 URI 映进 ir.Citation，license
 	// 无 IR 槽位被静默丢弃，故独立计数经 Notes() 报出（CitationLicenseDropNote）。
 	droppedCitationLicenses int
+	// droppedCitationPublicationDates 计引用来源携带的 publicationDate 字段条数
+	//（官方 CitationSource.publicationDate，GoogleTypeDate）：与 license 同维，
+	// ir.Citation 无出版日期槽位，此前未建模被静默吞掉，故独立计数经 Notes() 报出
+	//（CitationPublicationDateDropNote）。空壳 {} 不算载荷（见 countCitationPublicationDates）。
+	droppedCitationPublicationDates int
 	// droppedGroundingSearch 记携带 Google Search 检索回执（webSearchQueries /
 	// searchEntryPoint）的候选索引集合：二者无 IR 槽位，探测真载荷后按候选索引
 	// 跨帧去重计数经 Notes() 报出（GroundingSearchDropNote）。groundingMetadata 常
@@ -247,6 +252,10 @@ func (d *streamDecoder) Notes() []string {
 	if d.droppedCitationLicenses > 0 {
 		notes = append(notes, codec.CitationLicenseDropNote(d.droppedCitationLicenses))
 		d.droppedCitationLicenses = 0
+	}
+	if d.droppedCitationPublicationDates > 0 {
+		notes = append(notes, codec.CitationPublicationDateDropNote(d.droppedCitationPublicationDates))
+		d.droppedCitationPublicationDates = 0
 	}
 	if len(d.droppedGroundingSearch) > 0 {
 		notes = append(notes, codec.GroundingSearchDropNote(len(d.droppedGroundingSearch)))
@@ -409,6 +418,9 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 		d.droppedSafetyRatings += len(cand.SafetyRatings)
 		// 引用来源的 license：ir.Citation 无槽位，探测计数报出（CitationLicenseDropNote）。
 		d.droppedCitationLicenses += countCitationLicenses(cand)
+		// 引用来源的 publicationDate：与 license 同维，ir.Citation 无槽位，探测真载荷
+		// 计数报出（CitationPublicationDateDropNote）。空壳 {} 不计。
+		d.droppedCitationPublicationDates += countCitationPublicationDates(cand)
 		// Google Search 检索回执（webSearchQueries/searchEntryPoint）：IR 无槽位，
 		// 探测真载荷后按候选索引跨帧去重计数报出（GroundingSearchDropNote）。
 		if groundingSearchPayload(cand.GroundingMetadata) {
@@ -793,6 +805,24 @@ func countCitationLicenses(c wireCandidate) int {
 	if c.CitationMetadata != nil {
 		for _, s := range c.CitationMetadata.CitationSources {
 			if s.License != "" {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// countCitationPublicationDates 数候选的引用来源里携带非空 publicationDate 的条数。
+// 官方 CitationSource.publicationDate（GoogleTypeDate {year,month,day}）无 ir.Citation
+// 槽位，candidateCitations 只映 URI，故这里单独探测计数、经 CitationPublicationDateDropNote
+// 报出。与 license 同维异形：publicationDate 是对象，空壳 {}（分量全零）不算载荷，
+// 任一分量非零（含 year-only 部分日期）即真载荷（规则 a，与 groundingSearchPayload
+// 空壳不计数同规）。只看 citationMetadata.citationSources，流式与非流式共用同一判据（规则 b）。
+func countCitationPublicationDates(c wireCandidate) int {
+	var n int
+	if c.CitationMetadata != nil {
+		for _, s := range c.CitationMetadata.CitationSources {
+			if pd := s.PublicationDate; pd != nil && (pd.Year != 0 || pd.Month != 0 || pd.Day != 0) {
 				n++
 			}
 		}
@@ -1346,6 +1376,7 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	var logprobs int
 	var safetyRatings int
 	var citationLicenses int
+	var citationPublicationDates int
 	var groundingSearch int
 	var groundingRetrieval int
 	for _, cand := range w.Candidates {
@@ -1384,6 +1415,8 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		// 引用来源的 license：与流式同判据。在 Content==nil 提前 continue 之前先计，
 		// 否则无正文块的候选携带的 license 会漏计。
 		citationLicenses += countCitationLicenses(cand)
+		// 引用来源的 publicationDate：与 license 同维同判据，同样在 continue 之前先计。
+		citationPublicationDates += countCitationPublicationDates(cand)
 		if cand.Content == nil {
 			droppedCitations += len(cits)
 			continue
@@ -1566,6 +1599,9 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	}
 	if citationLicenses > 0 {
 		notes = append(notes, codec.CitationLicenseDropNote(citationLicenses))
+	}
+	if citationPublicationDates > 0 {
+		notes = append(notes, codec.CitationPublicationDateDropNote(citationPublicationDates))
 	}
 	if groundingSearch > 0 {
 		notes = append(notes, codec.GroundingSearchDropNote(groundingSearch))

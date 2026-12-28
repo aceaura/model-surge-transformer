@@ -971,16 +971,32 @@ type wireCitationMetadata struct {
 }
 
 // wireCitationSource 单条引用来源（官方 CitationSource：uri/startIndex/endIndex/
-// license）。只 URI 进 IR；startIndex/endIndex 是相对候选全文的**字节**偏移，
+// license/publicationDate）。只 URI 进 IR；startIndex/endIndex 是相对候选全文的**字节**偏移，
 // 与 IR 的 rune 口径不符，换算不可靠，故不携带（见 candidateCitations）。license
 // 是来源的版权/许可标识，ir.Citation 无对应槽位、gemini 入站与出站双向支持（license 等维度仍未映射），
 // 故探测计数经 CitationLicenseDropNote 报出（countCitationLicenses），不静默丢弃。
+// publicationDate 是来源的出版日期（官方 GoogleTypeDate {year,month,day}，Output only），
+// 与 license 同维：ir.Citation 没有承载出版日期的槽位，此前未建模→json.Unmarshal
+// 静默吞掉、流式与非流式都不报，故探测真载荷计数经 CitationPublicationDateDropNote
+// 报出（countCitationPublicationDates）；空壳 {} 不算载荷（与 license 空串不计同规）。
 type wireCitationSource struct {
 	URI        string `json:"uri,omitempty"`
 	Title      string `json:"title,omitempty"`
 	StartIndex int    `json:"startIndex,omitempty"`
 	EndIndex   int    `json:"endIndex,omitempty"`
 	License    string `json:"license,omitempty"`
+	// PublicationDate 指针区分「没给」（nil）与「给了空壳 {}」（非 nil 全零）：
+	// 后者不算真载荷，避免朴素存在性判据的假阳性（规则 a）。
+	PublicationDate *wirePublicationDate `json:"publicationDate,omitempty"`
+}
+
+// wirePublicationDate 是引用来源的出版日期（官方 GoogleTypeDate：year/month/day，
+// 皆可选）。任一分量非零即真载荷（year-only 的部分日期也算）；全零（空壳 {}）
+// 或缺席不算。
+type wirePublicationDate struct {
+	Year  int `json:"year,omitempty"`
+	Month int `json:"month,omitempty"`
+	Day   int `json:"day,omitempty"`
 }
 
 // wireGroundingMetadata 是检索接地元数据。取 groundingChunks 里带 URI 的

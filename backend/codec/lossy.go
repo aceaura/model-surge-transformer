@@ -1567,6 +1567,18 @@ func CitationLicenseDropNote(n int) string {
 		"dropped the license/attribution string from %d citation source(s): the internal citation model has no slot for a source license, so the client cannot see the license under which a cited source was provided", n)
 }
 
+// CitationPublicationDateDropNote gemini 上游引用来源的 publicationDate 字段丢弃注记。
+// 官方 CitationSource.publicationDate（Output only，GoogleTypeDate {year,month,day}）是
+// 引用来源的出版日期：与 license 同维，ir.Citation 没有承载出版日期的槽位（URL/Title/
+// CitedText/Start/End/EncryptedIndex/WireType/Raw 都不是它），此前未建模→json.Unmarshal
+// 静默吞掉，流式与非流式都不报。现探测真载荷（任一分量非零，空壳 {} 不算）计数报出，
+// 与 CitationLicenseDropNote 同款「上游给了、IR 无槽位」处置。流式 Notes() 与非流式
+// DecodeResponseLossy 共用本措辞，保证同损同报（规则 b）。
+func CitationPublicationDateDropNote(n int) string {
+	return fmt.Sprintf(
+		"dropped the publication date from %d citation source(s): the internal citation model has no slot for a source publication date, so the client cannot see when a cited source was published", n)
+}
+
 // GroundingSearchDropNote gemini 上游 Google Search 接地的检索回执丢弃注记。
 // 官方 GroundingMetadata.webSearchQueries（模型实际跑过的检索查询串）与
 // searchEntryPoint（上游渲染好的搜索入口 HTML：renderedContent/sdkBlob）都是
