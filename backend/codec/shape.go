@@ -925,6 +925,33 @@ func shapeParams(req *ir.Request, caps Capabilities, c *noteCollector) {
 		}
 	}
 
+	// top_p（核采样概率阈值）在四个协议里同为闭区间 [0, 1]：它是「累计概率质量」
+	// 的截断点，语义上不可能超过 1，负值同样无意义。Anthropic 上游 400 原文
+	// top_p: range: 0..1（与 temperature 同源）；OpenAI Chat/Responses 与 Gemini
+	// 同样拒收 top_p>1（Bedrock Anthropic 文档 top_p min 0 max 1、LibreChat
+	// model_specs 标明 nucleus sampling 0-1）。与 temperature 不同：temperature
+	// 上限各家不一（OpenAI/Gemini 到 2），故按 caps.MaxTemperature 分协议；top_p
+	// 上限四家恒为 1，无需能力位，统一夹紧。客户端按某些兼容端点习惯发 top_p 1.5
+	// 是合法入站，被调度到任一族都会换不可重试的 400——夹紧到边界保住请求，随机性
+	// 变化由有损注记报出。显式 0 合法（贪婪核采样），与缺席（nil）语义不同，只在
+	// 超界时改写指针值，不动 0 与区间内取值。
+	if req.TopP != nil {
+		switch {
+		case *req.TopP > 1.0:
+			was := *req.TopP
+			v := 1.0
+			req.TopP = &v
+			c.rewrite("top_p", fmt.Sprintf(
+				"%g exceeds the nucleus-sampling maximum 1, clamped", was))
+		case *req.TopP < 0:
+			was := *req.TopP
+			v := 0.0
+			req.TopP = &v
+			c.rewrite("top_p", fmt.Sprintf(
+				"%g is below the nucleus-sampling minimum 0, clamped", was))
+		}
+	}
+
 	// presence_penalty / frequency_penalty 的官方合法闭区间在 OpenAI 与 Gemini
 	// 上同为 [-2.0, 2.0]（OpenAI completion_create_params.py「Number between
 	// -2.0 and 2.0」，google-genai types.py「Valid values can range from [-2.0,
