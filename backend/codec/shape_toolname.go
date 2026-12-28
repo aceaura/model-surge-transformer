@@ -157,7 +157,7 @@ func shapeToolNameCharset(req *ir.Request, caps Capabilities, c *noteCollector) 
 			t.Name = to
 		}
 	}
-	applyToolNameRenames(req, renames)
+	applyToolNameRenames(req, renames, c.name != ProtocolResponses)
 	origs := make([]string, 0, len(renames))
 	for from := range renames {
 		origs = append(origs, from)
@@ -286,7 +286,9 @@ func joinQuotedToolNames(origs []string, renames map[string]string, values bool)
 }
 
 // applyToolNameRenames 同步改写指名选择、白名单与消息历史里的工具名。
-func applyToolNameRenames(req *ir.Request, renames map[string]string) {
+// crossNamespace 为真（非 Responses 目标）时，带 ResponsesNamespace 的历史调用
+// 出站会经 CrossFamilyToolUseName 拼成限定名，须按限定名查改写表。
+func applyToolNameRenames(req *ir.Request, renames map[string]string, crossNamespace bool) {
 	if len(renames) == 0 {
 		return
 	}
@@ -344,6 +346,16 @@ func applyToolNameRenames(req *ir.Request, renames map[string]string) {
 			b := &req.Messages[mi].Content[bi]
 			if b.Type != ir.BlockToolUse || b.ToolUse == nil {
 				continue
+			}
+			if crossNamespace && b.ToolUse.Kind != ir.ToolCustom && b.ToolUse.ResponsesNamespace != "" {
+				// 声明侧已按 <ns>__<child> 展开名清洗改名，历史侧若只按裸子名查表会漏改，
+				// 把旧的带点名发给上游、与已改名声明错位。命中后写回扁平改写名并清空
+				// 命名空间，避免 CrossFamilyToolUseName 二次拼接（Responses 同族不进来）。
+				if to, ok := renames[CrossFamilyToolUseName(b.ToolUse)]; ok {
+					b.ToolUse.Name = to
+					b.ToolUse.ResponsesNamespace = ""
+					continue
+				}
 			}
 			if to, ok := renames[b.ToolUse.Name]; ok {
 				b.ToolUse.Name = to
