@@ -320,10 +320,19 @@ func demoteOrphans(r *Request, uses map[string]useSite) []string {
 }
 
 // demoteToText 把工具结果块改写成文本块，保留内容并标注它原本属于哪次调用。
+//
+// 合成文本以空行边界包裹：降级块是合成块而非客户端写的相邻文本，常与同一条
+// 消息里客户端的文本块紧邻。Chat Completions 的全文本收敛把相邻文本块直接拼成
+// 一个字符串，无边界时「result-text」会与后一条「follow」粘成「result-textfollow」
+// （前接客户端文本同理粘成「before[tool result…」）。这与 mergeAdjacentRoles
+// 在合成合并边界插空行分隔块是同一纪律——合成的分界须分隔，客户端自己写的相邻
+// 文本不加料。空行边界与 needsTextSeparator「已以空白结尾/开头则不再插」的判据
+// 自然复合，跨消息合并时不会双重分隔；anthropic 的空白块守卫只丢纯空白块，本块
+// 含标注正文不受影响。
 func demoteToText(b Block) Block {
 	var text string
 	if b.ToolResult != nil {
-		text = fmt.Sprintf("[tool result for %s]: %s",
+		text = fmt.Sprintf("\n\n[tool result for %s]: %s\n\n",
 			b.ToolResult.ToolUseID, joinBlockText(b.ToolResult.Content))
 	}
 	return Block{Type: BlockText, Text: text, CacheCtl: b.CacheCtl}
