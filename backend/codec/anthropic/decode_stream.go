@@ -336,6 +336,12 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 			} else {
 				ir.MergeUsage(d.usage, u)
 			}
+			// MergeUsage 只在非零时覆盖 OutputTokens：delta 显式上报 output_tokens（含 0）
+			// 是上游累计值表态，与下方 d.terminalUsage 的 hasOut 分支同口径直接覆盖，
+			// 否则终止帧 EvMessageDelta.Usage（d.usage）会残留中段进度值。
+			if hasOut {
+				d.usage.OutputTokens = u.OutputTokens
+			}
 			applyDeltaPromptOverwrite(d.usage, u, mask)
 			if d.terminalUsage == nil {
 				tu := u
@@ -504,7 +510,11 @@ func deltaPromptPresence(data string) (mask uint8, hasOut bool) {
 	if present("cache_creation_input_tokens") {
 		mask |= ir.PromptDeltaCacheWrite
 	}
-	return mask, present("output_tokens")
+	hasOut = present("output_tokens")
+	if hasOut {
+		mask |= ir.PromptDeltaOutputTokens
+	}
+	return mask, hasOut
 }
 
 func applyDeltaPromptOverwrite(dst *ir.Usage, src ir.Usage, mask uint8) {

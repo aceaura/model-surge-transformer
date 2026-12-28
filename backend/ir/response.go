@@ -182,8 +182,9 @@ func MergeUsage(into *Usage, u Usage) {
 }
 
 // MergeDeltaPromptUsage 把上游 Anthropic message_delta 显式携带（非 null）的
-// 提示侧计数按官方聚合器语义直接覆盖到 dst：出现即覆盖（含 0），未出现（mask=0）
-// 保持 MergeUsage 的非零/max 合并结果。官方 SDK 与 Bifrost 均以 presence 为准，
+// 提示侧计数（及带 PromptDeltaOutputTokens 位的 output_tokens）按官方聚合器语义
+// 直接覆盖到 dst：出现即覆盖（含 0），未出现（mask 对应位为 0）保持 MergeUsage 的
+// 非零/max 合并结果。官方 SDK 与 Bifrost 均以 presence 为准，
 // 因此只应作用于带 DeltaPromptUsageMask 的合并之后。
 func MergeDeltaPromptUsage(dst *Usage, u Usage, mask uint8) {
 	if dst == nil {
@@ -197,6 +198,9 @@ func MergeDeltaPromptUsage(dst *Usage, u Usage, mask uint8) {
 	}
 	if mask&PromptDeltaCacheWrite != 0 {
 		dst.CacheWriteTokens = u.CacheWriteTokens
+	}
+	if mask&PromptDeltaOutputTokens != 0 {
+		dst.OutputTokens = u.OutputTokens
 	}
 }
 

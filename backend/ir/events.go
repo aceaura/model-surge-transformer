@@ -37,6 +37,9 @@ const (
 	PromptDeltaInputTokens uint8 = 1 << iota
 	PromptDeltaCacheRead
 	PromptDeltaCacheWrite
+	// PromptDeltaOutputTokens 标记 message_delta.usage 显式出现 output_tokens（含 0）：
+	// 累计值允许回落到 0，同样不能被 MergeUsage 的「非零才覆盖」吞掉。
+	PromptDeltaOutputTokens
 )
 
 type Event struct {
