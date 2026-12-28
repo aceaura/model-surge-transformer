@@ -259,10 +259,21 @@ func misfitWalk(node any, depth int) bool {
 		return false
 	}
 	for k, v := range m {
-		if k == "additionalProperties" || k == "$schema" {
-			// new-api schema.go:334 豁免：OpenAI strict schema 几乎必带 additionalProperties，
-			// 不应仅因此把所有工具从清洗轨道切走。
+		if k == "$schema" {
 			continue
+		}
+		if k == "additionalProperties" {
+			// new-api schema.go:334 豁免布尔 additionalProperties（OpenAI strict 几乎必带
+			// additionalProperties:false），不应仅因此把所有工具从清洗轨道切走；布尔 true 与
+			// OpenAPI 默认允许额外属性的语义一致，剥掉也无损。
+			if _, isBool := v.(bool); isBool {
+				continue
+			}
+			// 但 additionalProperties 为子 schema（如 {"type":"string"}）时，OpenAPI 白名单
+			// 不含该键，Normalize 会把整个约束连同值类型静默剥成只剩 type:OBJECT，丢掉
+			// 动态键的值约束。支持原生轨的模型切到 parametersJsonSchema / responseJsonSchema
+			// 原样保留（Google 官方 response_json_schema 支持列表明确含 additionalProperties）。
+			return true
 		}
 		if !geminiOpenAPIAllowedKeys[k] {
 			return true
