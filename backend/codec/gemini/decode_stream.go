@@ -686,6 +686,9 @@ func candidateCitationsWithParts(c wireCandidate) ([]ir.Citation, []int) {
 					if ch.Web != nil && ch.Web.URI != "" {
 						add(ch.Web.URI, ch.Web.Title, cited, partHint)
 					}
+					if ch.Maps != nil && ch.Maps.URI != "" {
+						add(ch.Maps.URI, ch.Maps.Title, cited, partHint)
+					}
 				}
 			}
 			for _, ch := range gm.GroundingChunks {
@@ -697,6 +700,9 @@ func candidateCitationsWithParts(c wireCandidate) ([]ir.Citation, []int) {
 			for _, ch := range gm.GroundingChunks {
 				if ch.Web != nil {
 					add(ch.Web.URI, ch.Web.Title, "", -1)
+				}
+				if ch.Maps != nil {
+					add(ch.Maps.URI, ch.Maps.Title, "", -1)
 				}
 				if ch.RetrievedContext != nil {
 					add(ch.RetrievedContext.URI, ch.RetrievedContext.Title, ch.RetrievedContext.Text, -1)

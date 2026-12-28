@@ -871,7 +871,7 @@ type wireCitationSource struct {
 }
 
 // wireGroundingMetadata 是检索接地元数据。取 groundingChunks 里带 URI 的
-// 来源（web / retrievedContext），并用 groundingSupports 的 segment.text
+// 来源（web / retrievedContext / maps），并用 groundingSupports 的 segment.text
 // 补 CitedText、groundingChunkIndices 过滤未被引用的 web 块（不把字节偏移
 // 写入 Start/End）；searchEntryPoint、webSearchQueries 等不在此保全。
 type wireGroundingMetadata struct {
@@ -910,13 +910,24 @@ func (s *wireGroundingSegment) UnmarshalJSON(data []byte) error {
 }
 
 // wireGroundingChunk 一个接地来源块。web 是网页检索结果，retrievedContext 是
-// 文件检索工具的结果，二者都带 URI（+标题）。
+// 文件检索工具的结果，maps 是 Google Maps 接地（grounding with Google Maps）
+// 的地点结果，三者都带 URI（+标题）。maps 此前未建模→json.Unmarshal 静默吞掉，
+// 地点来源的 URI/标题整段蒸发，与 web/retrievedContext 都已采集的纪律不一致。
 type wireGroundingChunk struct {
 	Web              *wireWebSource    `json:"web,omitempty"`
 	RetrievedContext *wireRetrievedCtx `json:"retrievedContext,omitempty"`
+	Maps             *wireMapsSource   `json:"maps,omitempty"`
 }
 
 type wireWebSource struct {
+	URI   string `json:"uri,omitempty"`
+	Title string `json:"title,omitempty"`
+}
+
+// wireMapsSource 是 Google Maps 接地的地点来源（官方 GroundingChunk.maps：
+// uri/title/place_id/text/...）。只 URI+标题进 ir.Citation（来源身份），
+// place_id 等地点专属维 IR 无槽位、外族也表达不了，不携带。
+type wireMapsSource struct {
 	URI   string `json:"uri,omitempty"`
 	Title string `json:"title,omitempty"`
 }
