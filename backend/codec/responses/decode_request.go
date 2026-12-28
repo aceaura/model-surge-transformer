@@ -41,7 +41,10 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	if err != nil {
 		return nil, badRequest(fmt.Sprintf("input: %v", err))
 	}
-	callItemIDs := map[string]string{}
+	// 按原始（退化/空）call_id 收集调用条目 id 的 FIFO 队列：退化 id 每个响应
+	// 重新计数，多轮历史里同一 call_0 跨回合重复出现，须按出现顺序逐个配对，
+	// 不能首写覆盖（否则后续回合的结果错绑到首个调用）。见 resolveToolOutputCallID。
+	callItemIDs := map[string][]string{}
 	for _, raw := range items {
 		var probe wireItem
 		if err := json.Unmarshal(raw, &probe); err != nil {
@@ -49,9 +52,7 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 		}
 		if (probe.Type == itemFunctionCall || probe.Type == itemCustomToolCall) &&
 			probe.ID != "" && (probe.CallID == "" || isDegenerateCallID(probe.CallID)) {
-			if _, ok := callItemIDs[probe.CallID]; !ok {
-				callItemIDs[probe.CallID] = probe.ID
-			}
+			callItemIDs[probe.CallID] = append(callItemIDs[probe.CallID], probe.ID)
 		}
 	}
 	rewroteCallID := false

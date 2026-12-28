@@ -26,11 +26,19 @@ func resolveToolCallID(callID, itemID string) string {
 // resolveToolOutputCallID 为工具结果选配对 id：优先沿用调用侧解析结果。
 // 结果条目自身的 id 是 output 条目 id（fc_… 或自定义 id），不能优先于
 // 调用解析出的 call_id，否则 OpenAI 官方回的 fc_… 条目 id 会把配对拆散。
-func resolveToolOutputCallID(callID, itemID string, callItemIDs map[string]string) string {
+//
+// callItemIDs 按原始（退化/空）call_id 维护 FIFO 队列而非单值：退化 id
+// （call_0/call_1……）每个响应重新计数，多轮历史回传里同一个 call_0 会出现在
+// 多个回合。单值首写命中会让第二回合的结果错绑到第一回合的调用上——调用侧
+// 已按各自条目 id 区分开，结果侧却仍指向首个调用，参数与结果就此对错位。
+// 调用与结果按出现顺序一一对应，故按 FIFO 逐个弹出配对。
+func resolveToolOutputCallID(callID, itemID string, callItemIDs map[string][]string) string {
 	if callID != "" && !isDegenerateCallID(callID) {
 		return callID
 	}
-	if id := callItemIDs[callID]; id != "" {
+	if q := callItemIDs[callID]; len(q) > 0 {
+		id := q[0]
+		callItemIDs[callID] = q[1:]
 		return id
 	}
 	if itemID != "" {
