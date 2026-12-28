@@ -64,6 +64,13 @@ func (inboundCodec) EncodeResponseLossy(resp *ir.Response) ([]byte, []string, er
 	if n := codec.CountResponseNonPortableCitations(resp); n > 0 {
 		notes = append(notes, codec.CitationDropNote(n))
 	}
+	// 被引原文 cited_text 在本协议 url_citation 没有槽位：能在正文里唯一定位时
+	// 客户端按偏移量切片可还原（无损失）；定位不到时（托管搜索引的是外部网页
+	// 原文，模型常改写而非逐字引用）偏移量留零值，被引原文这一维彻底蒸发，报出
+	// 损耗。与流式编码器同源同措辞（规则 b）。
+	if n := countResponseUnrecoverableCitedText(resp); n > 0 {
+		notes = append(notes, codec.ResponseCitationCitedTextDropNote(n))
+	}
 	// 畸形工具参数：arguments 是字符串槽位，原文透传，报出不可安全执行。
 	notes = append(notes, codec.DescribeResponseToolArgsLoss(resp, false)...)
 	// 代码执行容器回显是 anthropic 专属：本协议响应没有 container 槽位。

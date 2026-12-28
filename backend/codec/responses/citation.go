@@ -75,3 +75,37 @@ func encodeAnnotations(text string, cs []ir.Citation) []annotation {
 	}
 	return out
 }
+
+// countUnrecoverableCitedText 数出投影到本协议 url_citation 后「被引原文
+// cited_text 真正丢失」的引用条数：可移植（带 URL）、自带 cited_text，但该
+// 片段无法在输出正文里唯一定位——偏移量只能留零值，客户端无从按范围切片还原
+// 被引原文。能在正文里唯一定位的不计：客户端按 start/end 切片即可还原，不算
+// 丢失（计了就是假阳性）。没有 URL 的文档类引用整条装不下，已由
+// CountResponseNonPortableCitations / CitationDropNote 分账，这里跳过不重复计。
+// 判据与 encodeAnnotations 的 ResolveRange 分支逐字同源：编码时定位不到的，
+// 正是这里计为丢失的，诊断与实际编码不漂移。
+func countUnrecoverableCitedText(text string, cs []ir.Citation) int {
+	n := 0
+	for _, c := range cs {
+		if !c.Portable() || c.CitedText == "" {
+			continue
+		}
+		if _, _, ok := ir.ResolveRange(text, c); !ok {
+			n++
+		}
+	}
+	return n
+}
+
+// countResponseUnrecoverableCitedText 扫非流式响应全部文本块，汇总不可还原的
+// 被引原文条数。与流式编码器共用 countUnrecoverableCitedText 判据（规则 b）。
+func countResponseUnrecoverableCitedText(resp *ir.Response) int {
+	if resp == nil {
+		return 0
+	}
+	n := 0
+	for _, b := range resp.Content {
+		n += countUnrecoverableCitedText(b.Text, b.Citations)
+	}
+	return n
+}

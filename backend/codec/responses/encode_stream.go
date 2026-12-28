@@ -93,6 +93,11 @@ type streamEncoder struct {
 	// droppedCites 带不出本族的引用条数（Anthropic 的文档类引用没有 URL，
 	// 而本族的标注槽位以 URL 为来源身份），同上。
 	droppedCites int
+	// citeTextUnrecoverable 可移植引用里被引原文 cited_text 无法在已下发正文
+	// 中唯一定位的条数：url_citation 没有 cited_text 槽位，定位不到时偏移量留
+	// 零值，客户端无从还原被引原文。与非流式 countResponseUnrecoverableCitedText
+	// 同源同措辞（规则 b），Notes() 收尾报出。
+	citeTextUnrecoverable int
 	// droppedContainer 容器回显（anthropic 专属维度）被丢标记：本协议响应
 	// 没有 container 槽位。首帧或收尾帧任一带到即置位，Notes() 报一次。
 	droppedContainer bool
@@ -168,6 +173,9 @@ func (e *streamEncoder) Notes() []string {
 	}
 	if e.droppedCites > 0 {
 		notes = append(notes, codec.CitationDropNote(e.droppedCites))
+	}
+	if e.citeTextUnrecoverable > 0 {
+		notes = append(notes, codec.ResponseCitationCitedTextDropNote(e.citeTextUnrecoverable))
 	}
 	if e.badToolArgs > 0 {
 		notes = append(notes, ir.RawArgsPassNote(e.badToolArgs))
@@ -483,6 +491,7 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 		// 没有 URL 的（Anthropic 文档类引用）装不进 url_citation，
 		// 计数后由 Notes() 报出。
 		e.droppedCites += codec.CountNonPortableCitations(ev.Citations)
+		e.citeTextUnrecoverable += countUnrecoverableCitedText(item.text, ev.Citations)
 		as := encodeAnnotations(item.text, ev.Citations)
 		if len(as) == 0 {
 			return nil, nil

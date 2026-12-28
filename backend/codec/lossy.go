@@ -2426,6 +2426,24 @@ func CitationCitedTextDropNote(n int) string {
 		"dropped the cited passage (cited_text) from %d citation(s): gemini citationSources carries only the source uri and title, so the client cannot see which text each source supports", n)
 }
 
+// ResponseCitationCitedTextDropNote responses 出站引用「被引原文 cited_text」
+// 不可还原丢失注记：anthropic 的 web_search_result_location / search_result_location
+// 与 chat 的 url_citation 都带 cited_text，responses 入站也从标注解出它。但
+// responses 出站把可移植引用投影成 output_text.annotations 的 url_citation——
+// 只有 url/title/start_index/end_index，没有 cited_text 槽位。被引原文能在输出
+// 正文里唯一定位时，客户端按偏移量切片即可还原，不算丢失；定位不到时（托管搜索
+// 引的是外部网页原文，模型常改写而非逐字引用）偏移量留零值，被引原文这一维彻底
+// 蒸发，客户端拿到 url/title 却无从知道每个来源支撑哪一段，属不可恢复的信息损失。
+// 与 gemini 的 CitationCitedTextDropNote 同维（被引原文丢失），但分账措辞：gemini
+// 是 citationSources 根本无范围可反推，responses 是有偏移量槽位却定位不到。只数
+// 带 cited_text 且不可还原的可移植引用（可还原的与无 cited_text 的不计，避免假
+// 阳性；文档类整条装不下的由 CitationDropNote 分账）。非流式 EncodeResponseLossy
+// 与流式编码器共用同一措辞（规则 b/c）。
+func ResponseCitationCitedTextDropNote(n int) string {
+	return fmt.Sprintf(
+		"dropped the cited passage (cited_text) from %d citation(s): responses url_citation carries only the source url, title and text offsets, and the cited passage could not be uniquely located in the output text, so the client cannot see which text each source supports", n)
+}
+
 // ResponseSchemaDowngradeNote 响应 schema 整体退成「只要求是 JSON」的注记：
 // 归一失败（schema 不是合法 JSON）或无可约束的 properties 时，本协议只发
 // responseMimeType 而不发 responseSchema。客户端会直接 JSON.parse 响应，
