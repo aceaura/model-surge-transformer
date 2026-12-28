@@ -1256,6 +1256,15 @@ func describeParamsLossy(req *ir.Request, name string, caps Capabilities, note, 
 					note("response_format.name", "the target protocol's structured-output slot has no name key, the schema's identifier will not reach the model")
 				}
 			}
+			// MIMEType 是 gemini 专属的 responseMimeType 修饰（目前只记
+			// text/x.enum）：枚举模式让模型直出未加引号的枚举词元。其余三族
+			// 的结构化输出槽位没有 MIME 维度，跨族只能写目标自己的默认 JSON
+			// 形态——输出从裸枚举词变成 JSON 编码（如带引号的 JSON 字符串），
+			// 按原 MIME 解析的客户端会拿到形状不符的载荷。与 description/
+			// strict/name 同类跨族丢维，必须报出；同族 gemini 原样回写不报。
+			if rf.MIMEType != "" && name != ProtocolGemini {
+				note("response_format.mime_type", "the gemini-specific responseMimeType modifier "+rf.MIMEType+" has no slot in the target protocol's structured-output envelope; the output will be JSON-encoded (e.g. a quoted JSON string for enum schemas) instead of the bare tokens the requested MIME produces")
+			}
 		}
 	}
 	if req.Verbosity != "" && !caps.Verbosity {
