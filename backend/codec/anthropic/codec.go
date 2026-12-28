@@ -281,6 +281,13 @@ func (outboundCodec) DeclarationHeadersForRequest(d codec.Declarations, req *ir.
 		if len(req.Diagnostics) > 0 && string(req.Diagnostics) != "null" {
 			addBeta("cache-diagnosis-2026-04-07", "cache-diagnosis-")
 		}
+		// speed 同为 beta 请求参数（官方 beta MessageCreateParams.speed，令牌
+		// fast-mode-2026-02-01）：出站把 speed 写进请求体，就必须与 mcp_servers/
+		// context_management/diagnostics 同款补齐对应 beta 令牌，否则上游不放行
+		// 该参数，客户端显式选定的推理速度档被静默降级成默认。
+		if req.Speed != "" {
+			addBeta("fast-mode-2026-02-01", "fast-mode-")
+		}
 	}
 	if len(betas) > 0 {
 		h["anthropic-beta"] = strings.Join(betas, ",")
