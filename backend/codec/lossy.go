@@ -2710,6 +2710,18 @@ func UsageDropDims(u *ir.Usage, protoName string) []string {
 			dims = append(dims, "completion text tokens")
 		}
 	}
+	// 缓存写入总量只有 anthropic / chat / responses 有槽位（cache_creation_input_tokens /
+	// prompt_tokens_details.cache_write_tokens / input_tokens_details.cache_write_tokens）。
+	// gemini 的 usageMetadata 只有 cachedContentTokenCount（缓存命中），没有缓存写入位：
+	// encodeUsageMetadata 把写入量并进 promptTokenCount 保住聚合总量，但「这批 token 是
+	// 缓存写入而非新鲜输入」的归因细分蒸发——与音频/预测/模态明细同档，跨族丢要报出。
+	// 此前仅 CacheWriteDetailsKnown 触发 TTL 明细注记，异族上游（明细未知）带缓存写入
+	// 投到 gemini 时这一维静默丢失。
+	if protoName != ProtocolAnthropic && protoName != ProtocolChatCompletions && protoName != ProtocolResponses {
+		if u.CacheWriteTokens > 0 {
+			dims = append(dims, "cache write tokens")
+		}
+	}
 	return dims
 }
 
