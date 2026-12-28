@@ -2302,6 +2302,22 @@ func CitationResolveDropNote(n int) string {
 		"dropped %d citation(s): a cross-protocol citation carried no raw form to pass through and its cited_text could not be resolved against the block text, and web_search_result_location requires cited_text, so the annotation was skipped rather than sent empty", n)
 }
 
+// CitationCitedTextDropNote gemini 出站引用「被引原文 cited_text」丢失注记：
+// chat/responses 的 url_citation 与 anthropic 的 web_search_result_location 都带
+// cited_text，gemini 入站也从 groundingSupports.segment.text 解出它（见
+// candidateCitations）。但 gemini 出站把可移植引用投影成 citationMetadata.
+// citationSources——只有 uri/title 两维——cited_text 无处安放被静默丢弃，连
+// gemini→gemini 同族往返也保不住被引原文。客户端拿到 uri/title 却无从知道每个
+// 来源支撑正文里哪一段，且无范围可反推，属不可恢复的信息损失。与 CitationDropNote
+// （文档下标形态整条装不下）、CitationLicenseDropNote（license 维）分账：这里是
+// 「uri/title 装得下、但被引原文这一维装不下」。只数带 cited_text 的可移植引用
+// （无 cited_text 的引用投影到 uri/title 无损失，不计，避免假阳性）。非流式
+// buildResponseBody 与流式编码器共用同一措辞（规则 b/c）。
+func CitationCitedTextDropNote(n int) string {
+	return fmt.Sprintf(
+		"dropped the cited passage (cited_text) from %d citation(s): gemini citationSources carries only the source uri and title, so the client cannot see which text each source supports", n)
+}
+
 // ResponseSchemaDowngradeNote 响应 schema 整体退成「只要求是 JSON」的注记：
 // 归一失败（schema 不是合法 JSON）或无可约束的 properties 时，本协议只发
 // responseMimeType 而不发 responseSchema。客户端会直接 JSON.parse 响应，

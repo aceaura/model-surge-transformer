@@ -231,6 +231,9 @@ func (inboundCodec) EncodeResponseLossy(resp *ir.Response) ([]byte, []string, er
 	if n := codec.CountResponseNonPortableCitations(resp) + extraNotes.citationsDropped; n > 0 {
 		notes = append(notes, codec.CitationDropNote(n))
 	}
+	if extraNotes.citeTextDropped > 0 {
+		notes = append(notes, codec.CitationCitedTextDropNote(extraNotes.citeTextDropped))
+	}
 	notes = append(notes, codec.DescribeResponseToolArgsLoss(resp, true)...)
 	if resp != nil {
 		if resp.Container != nil {
@@ -266,6 +269,7 @@ func (inboundCodec) EncodeResponseLossy(resp *ir.Response) ([]byte, []string, er
 
 type responseBuildInfo struct {
 	citationsDropped int
+	citeTextDropped  int
 }
 
 // encodeFinishReason 把 IR 停因映射到 Gemini finishReason。
@@ -355,6 +359,7 @@ func buildResponseBody(resp *ir.Response) ([]byte, responseBuildInfo, error) {
 	var parts []wirePart
 	var cites []wireCitationSource
 	seenURI := map[string]bool{}
+	citeTextByURL := map[string]bool{}
 	var unattachedCites int
 
 	for _, b := range resp.Content {
@@ -410,6 +415,9 @@ func buildResponseBody(resp *ir.Response) ([]byte, responseBuildInfo, error) {
 			if !c.Portable() {
 				continue
 			}
+			if c.CitedText != "" {
+				citeTextByURL[c.URL] = true
+			}
 			if !seenURI[c.URL] {
 				seenURI[c.URL] = true
 				cites = append(cites, wireCitationSource{URI: c.URL, Title: c.Title})
@@ -432,6 +440,14 @@ func buildResponseBody(resp *ir.Response) ([]byte, responseBuildInfo, error) {
 		if hasText && cand.Content != nil {
 			// 非流式解码器要求候选带正文块（textBlockIdx >= 0）才能把引用挂上。
 			cand.CitationMetadata = &wireCitationMetadata{CitationSources: cites}
+			// 引用以 uri/title 两维落地，被引原文 cited_text 无处安放而丢失；
+			// 只数真正挂上且原本带 cited_text 的来源（整条丢的由 citationsDropped
+			// 统一报，避免重复计数）。
+			for _, cs := range cites {
+				if citeTextByURL[cs.URI] {
+					info.citeTextDropped++
+				}
+			}
 		} else {
 			unattachedCites = len(cites)
 		}

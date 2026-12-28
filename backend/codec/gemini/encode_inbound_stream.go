@@ -44,10 +44,11 @@ type inboundStreamEncoder struct {
 	thoughts     map[int]*thoughtStreamBuf
 	thoughtOrder []int
 
-	sawText      bool
-	cites        []wireCitationSource
-	seenCiteURI  map[string]bool
-	droppedCites int
+	sawText       bool
+	cites         []wireCitationSource
+	seenCiteURI   map[string]bool
+	citeTextByURL map[string]bool
+	droppedCites  int
 
 	notes []string
 
@@ -88,12 +89,13 @@ type streamToolBuf struct {
 
 func newInboundStreamEncoder() *inboundStreamEncoder {
 	return &inboundStreamEncoder{
-		blockKind:   map[int]ir.BlockType{},
-		skipIdx:     map[int]bool{},
-		tools:       map[int]*streamToolBuf{},
-		toolClosed:  map[int]bool{},
-		thoughts:    map[int]*thoughtStreamBuf{},
-		seenCiteURI: map[string]bool{},
+		blockKind:     map[int]ir.BlockType{},
+		skipIdx:       map[int]bool{},
+		tools:         map[int]*streamToolBuf{},
+		toolClosed:    map[int]bool{},
+		thoughts:      map[int]*thoughtStreamBuf{},
+		seenCiteURI:   map[string]bool{},
+		citeTextByURL: map[string]bool{},
 	}
 }
 
@@ -251,6 +253,9 @@ func (e *inboundStreamEncoder) encodeEvent(ev ir.Event) ([][]byte, error) {
 			if !c.Portable() {
 				e.droppedCites++
 				continue
+			}
+			if c.CitedText != "" {
+				e.citeTextByURL[c.URL] = true
 			}
 			if !e.seenCiteURI[c.URL] {
 				e.seenCiteURI[c.URL] = true
@@ -586,6 +591,17 @@ func (e *inboundStreamEncoder) Notes() []string {
 	}
 	if droppedCites > 0 {
 		notes = append(notes, codec.CitationDropNote(droppedCites))
+	}
+	if e.sawText {
+		citeTextDropped := 0
+		for _, cs := range e.cites {
+			if e.citeTextByURL[cs.URI] {
+				citeTextDropped++
+			}
+		}
+		if citeTextDropped > 0 {
+			notes = append(notes, codec.CitationCitedTextDropNote(citeTextDropped))
+		}
 	}
 	if e.badToolArgs > 0 {
 		notes = append(notes, ir.RewrapNote(e.badToolArgs))
