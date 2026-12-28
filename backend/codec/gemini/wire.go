@@ -3,6 +3,7 @@ package gemini
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"math"
 	"sort"
 	"strconv"
@@ -644,6 +645,11 @@ func (c *wireGenerateCfg) UnmarshalJSON(data []byte) error {
 
 // parseGeminiIntLike 解析 proto int32 值：接受整数（40）或等值浮点（40.0），
 // 非数值 JSON 返回错误由入站解码统一包成 400。
+// 带小数部分的值（40.5）与超出 int32 值域的值（1e30）同样返回错误：
+// protojson 对 int32 字段拒收这两类，上游回 400 INVALID_ARGUMENT。
+// 此前用 math.Round 静默取整会把客户端的采样参数悄悄改写（40.5→41、
+// 0.4→0），随机性变化完全不可见；超界值再经 int() 溢出成负数
+// （1e30→-9223372036854775808），把合法形状的错误变成损坏的值。
 func parseGeminiIntLike(raw json.RawMessage) (*int, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || string(trimmed) == "null" {
@@ -653,7 +659,13 @@ func parseGeminiIntLike(raw json.RawMessage) (*int, error) {
 	if err := json.Unmarshal(trimmed, &f); err != nil {
 		return nil, err
 	}
-	n := int(math.Round(f))
+	if f != math.Trunc(f) {
+		return nil, fmt.Errorf("invalid value for int32 field topK: %s", trimmed)
+	}
+	if f < math.MinInt32 || f > math.MaxInt32 {
+		return nil, fmt.Errorf("value out of range for int32 field topK: %s", trimmed)
+	}
+	n := int(f)
 	return &n, nil
 }
 
