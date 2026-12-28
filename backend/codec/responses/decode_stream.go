@@ -767,7 +767,15 @@ func (d *streamDecoder) complete(ev wireStreamEvent) []ir.Event {
 	// 无 reason 的既定口径（StopMaxTokens）；保留流中拒答优先级，已明确的 content_filter/
 	// StopMaxMessages/StopSteered/StopIncomplete 等不动。
 	if ev.Type == evIncomplete {
-		if d.refused && (d.stopReason == "" || d.stopReason == ir.StopEndTurn) {
+		// 与 stopReasonFor 同口径：拒答优先于「无显式 reason 的 incomplete」兜底。
+		// 流里见过拒答（d.refused）但收尾快照 output 为空（条目已逐帧下发）时，
+		// stopReasonFor 会跌回 max_tokens；只要 incomplete_details 没给显式 reason，
+		// 就改判 content_filter。显式 reason（如 max_output_tokens）仍是上游更明确
+		// 的表态，不动。
+		bareIncomplete := ev.Response == nil || ev.Response.IncompleteDetails == nil ||
+			ev.Response.IncompleteDetails.Reason == ""
+		if d.refused && (d.stopReason == "" || d.stopReason == ir.StopEndTurn ||
+			(bareIncomplete && d.stopReason == ir.StopMaxTokens)) {
 			d.stopReason = ir.StopContentFilter
 		} else if d.stopReason == "" || d.stopReason == ir.StopEndTurn || d.stopReason == ir.StopToolUse {
 			d.stopReason = ir.StopMaxTokens
@@ -1683,20 +1691,25 @@ func stopReasonFor(r *wireResponse) ir.StopReason {
 			return ir.StopIncomplete
 		}
 	}
+	// 拒答的判定排在工具调用之前：两者同时出现时拒答是更重要的那一维。
+	// 判成 tool_use 会让客户端去执行工具，而模型其实是拒绝了。
+	//
+	// 排在显式 incomplete_details.reason 之后：那是上游对「为什么没完成」的
+	// 明确表态，比我方从 part 类型推断出的更可靠。但排在「无 reason 的
+	// status:incomplete」兜底之前：输出里明确有拒答 part 时，主导语义是内容
+	// 拦截而非预算截断——判成 max_tokens 会指引客户端「抬输出预算重试」（对
+	// 拒答徒劳），且与 anthropic 的 refusal→content_filter、本族 completed+拒答
+	// →content_filter 分叉（outputHasRefusal 注释明确要求跨族一致）。content_filter
+	// 与 max_tokens 同样不驱动工具执行，不破坏未完成响应的工具截断保护。
+	if outputHasRefusal(r) {
+		return ir.StopContentFilter
+	}
 	if r.Status == "incomplete" {
 		// status 已明言响应未完成（incomplete_details 可空、不带 reason）：
 		// 未完成响应里的 function_call 不能驱动客户端执行工具（可能参数截断），
 		// 与 LiteLLM response_is_incomplete 无条件覆盖 tool_calls 一致，
 		// 也消除终态快照带不带 output 时停因在 max_tokens/tool_use 间漂移。
 		return ir.StopMaxTokens
-	}
-	// 拒答的判定排在工具调用之前：两者同时出现时拒答是更重要的那一维。
-	// 判成 tool_use 会让客户端去执行工具，而模型其实是拒绝了。
-	//
-	// 排在 incomplete_details 之后：那是上游对「为什么没完成」的明确
-	// 表态，比我方从 part 类型推断出的更可靠。
-	if outputHasRefusal(r) {
-		return ir.StopContentFilter
 	}
 	for _, item := range r.Output {
 		// custom_tool_call 同样是一次待执行的调用：漏判会让客户端
