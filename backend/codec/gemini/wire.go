@@ -94,6 +94,15 @@ type wirePartVideoMetadata struct {
 	FPS         *float64        `json:"fps,omitempty"`
 	EndOffset   json.RawMessage `json:"endOffset,omitempty"`
 	StartOffset json.RawMessage `json:"startOffset,omitempty"`
+	// ContentLayers 是官方 VideoMetadata.content_layers（list[VideoMetadataContentLayer]，
+	// 取值 FRAMES / AUDIO / TRANSCRIPT / CONTENT_LAYER_UNSPECIFIED）：客户端指定
+	// 从视频里抽取哪些内容层回喂模型，缺席/空表按官方默认 [FRAMES, AUDIO]。此前
+	// 本结构只建模 fps/startOffset/endOffset，content_layers 入站解完即凭空消失，
+	// 同族 gemini 往返只剩 fps、模型按默认层处理而非客户端指定的 TRANSCRIPT 等，
+	// 且无任何注记（跨族 videoMetadata 维度注记只在 name!=gemini 触发）。收下并
+	// 随 IR.Media.VideoMetadata 规范化 JSON 透传，同族往返保全；omitempty 让空表
+	// 与缺席同归（官方语义等价），跨族仍由既有 videoMetadata/mediaResolution 维度注记报损。
+	ContentLayers []string `json:"contentLayers,omitempty"`
 }
 
 // UnmarshalJSON 兼容内层 start_offset / end_offset 蛇形别名，camelCase 优先。
@@ -107,8 +116,9 @@ func (v *wirePartVideoMetadata) UnmarshalJSON(data []byte) error {
 	type plain wirePartVideoMetadata
 	var aux struct {
 		plain
-		StartOffsetSnake json.RawMessage `json:"start_offset"`
-		EndOffsetSnake   json.RawMessage `json:"end_offset"`
+		StartOffsetSnake   json.RawMessage `json:"start_offset"`
+		EndOffsetSnake     json.RawMessage `json:"end_offset"`
+		ContentLayersSnake []string        `json:"content_layers"`
 	}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
@@ -119,6 +129,11 @@ func (v *wirePartVideoMetadata) UnmarshalJSON(data []byte) error {
 	}
 	if len(v.EndOffset) == 0 {
 		v.EndOffset = aux.EndOffsetSnake
+	}
+	// content_layers 蛇形别名同口径兼容（camelCase contentLayers 优先）：官方
+	// SDK 内层按 model_dump 发蛇形 content_layers，protojson 客户端发 camelCase。
+	if v.ContentLayers == nil {
+		v.ContentLayers = aux.ContentLayersSnake
 	}
 	return nil
 }
