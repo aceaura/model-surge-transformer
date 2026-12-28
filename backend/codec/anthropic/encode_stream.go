@@ -122,6 +122,14 @@ type streamEncoder struct {
 	// 起始帧没兜住时报出，真流式不误报。
 	startDeliveredCacheDetails bool
 	startDeliveredGeo          bool
+	// startDeliveredReasoning 记「推理分解 output_tokens_details.thinking_tokens
+	// 是否已随 message_start 的完整 usage 下发」。与 TTL 明细/地理不同：官方
+	// MessageDeltaUsage 也带 output_tokens_details 键，renderDeltaUsage 照写，
+	// 但官方 anthropic SDK 的 accumulate_event 只从 message_start 读取
+	// output_tokens_details，message_delta 里的分解不会累加进 get_final_message()。
+	// 整份响应投影把推理分解压在收尾帧、起始帧不带用量时，SDK 消费者的最终消息
+	// 就拿不到推理分解。Notes() 据此只在起始帧没兜住时报出，真流式不误报。
+	startDeliveredReasoning bool
 	// stopReason 记下本流交付过的 IR 终止原因（首个非空者为准，避免收尾兜底
 	// 合成的 end_turn 覆盖真值）。只服务 Notes() 的跨族折叠判据：responses 的
 	// max_messages / steered 本协议无对应值，renderStopReason 塌进 max_tokens，
@@ -193,6 +201,14 @@ func (e *streamEncoder) Notes() []string {
 		// 抽干：报出即清，Notes() 二次调用不重复。
 		e.usage.CacheWriteDetailsKnown = false
 		e.usage.InferenceGeo = ""
+	}
+	// 推理分解 output_tokens_details.thinking_tokens：收尾帧虽照写（官方
+	// MessageDeltaUsage 有该键），但官方 SDK 只从 message_start 累加它，整份
+	// 响应投影起始帧不带用量时 SDK 消费者拿不到——单独按 SDK 累加语义报出，
+	// 不与「schema 无槽位」的 TTL/地理混用同一措辞。报出即抽干避免二次重复。
+	if e.usage.ReasoningTokens > 0 && !e.startDeliveredReasoning {
+		notes = append(notes, codec.StreamReasoningBreakdownFrameNote())
+		e.usage.ReasoningTokens = 0
 	}
 	// 跨族终止原因折叠：responses 的 max_messages / steered 本协议无对应值，
 	// renderStopReason 塌进 max_tokens，成因与补救方向丢失。判据与非流式
@@ -712,6 +728,11 @@ func (e *streamEncoder) encodeStart(ev ir.Event) ([][]byte, error) {
 		}
 		if ev.Usage.InferenceGeo != "" {
 			e.startDeliveredGeo = true
+		}
+		// 推理分解随起始帧落地：renderUsage 在 ReasoningTokens>0 时写
+		// output_tokens_details，SDK 从 message_start 读得到，记下不报。
+		if ev.Usage.ReasoningTokens > 0 {
+			e.startDeliveredReasoning = true
 		}
 	}
 	// usage 就位后再写档位回显（renderUsage 会整体覆盖 msg.Usage）。

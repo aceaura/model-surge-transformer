@@ -2571,6 +2571,18 @@ func StreamUsageDetailFrameNote(dims []string) string {
 		"): they arrived on the stream's closing usage frame, but this protocol carries them only on the opening frame, which the whole-response replay left empty; the non-streaming path delivers them, and aggregate token totals remain preserved here"
 }
 
+// StreamReasoningBreakdownFrameNote 报一类流式专有的推理分解损耗，与
+// StreamUsageDetailFrameNote 的「schema 无槽位」不同：output_tokens_details.
+// thinking_tokens 官方 MessageDeltaUsage 也带该键，收尾帧照写（renderDeltaUsage），
+// 但官方 anthropic SDK 的 accumulate_event 只从 message_start 的完整 usage 读取
+// output_tokens_details，message_delta 里的分解不会累加进 get_final_message()。
+// 整份响应投影（ir.ResponseEvents）把推理分解压在收尾帧、起始帧不带用量时，
+// SDK 消费者的最终消息就拿不到推理分解——与非流式（renderUsage 照写、SDK 读得到）
+// 分叉。聚合 output_tokens 总量（含推理）不受影响。
+func StreamReasoningBreakdownFrameNote() string {
+	return "dropped usage detail (reasoning token breakdown output_tokens_details.thinking_tokens): it was written on the closing message_delta usage frame, but the official anthropic SDK accumulator reads output_tokens_details only from message_start, which the whole-response replay left empty; the non-streaming path delivers it, and the aggregate output_tokens total (reasoning included) remains preserved here"
+}
+
 // DescribeResponseCacheDetailsLoss 非流式 EncodeResponseLossy 报缓存写入
 // TTL 明细损耗：5m/1h 细分只有 anthropic 的响应有槽位，其余协议收到
 // 明细已知的用量只能丢掉细分（合计不受影响）。流式路径由各编码器在
