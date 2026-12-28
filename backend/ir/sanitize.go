@@ -131,6 +131,12 @@ type useSite struct {
 // 避免后续 insertGroups 在两条相邻调用之间插入 user 结果消息、把并行调用拆成串行因果。
 // 刻意不产 note：本步只是提前完成 mergeAdjacentRoles 对工具回合的部分合并；
 // 纯文本/混合其余相邻同角色合并仍由 Sanitize 末尾（pruneEmpty 之后）的 mergeAdjacentRoles 报数。
+//
+// 发送者身份 Name 与 AudioID 同款守卫（与 mergeAdjacentRoles 的 bf8b979 同口径）：
+// 合并只拼 Content，被并进来那条的 Name 会静默消失。群聊/agent 编排里相邻两条
+// assistant 调用回合可能分属 alice 与 bob 两个实体，合并后 bob 的工具调用被挂到
+// alice 名下、模型据此认错发起方。只有 Name 相同（含都为空）才合并；不同名宁可
+// 留着一次非交替，交给外族诊断报出。
 func mergeAdjacentToolCallAssistants(r *Request) {
 	if len(r.Messages) < 2 {
 		return
@@ -148,7 +154,7 @@ func mergeAdjacentToolCallAssistants(r *Request) {
 		if n := len(merged); n > 0 {
 			last := &merged[n-1]
 			if last.Role == RoleAssistant && m.Role == RoleAssistant &&
-				last.AudioID == "" && m.AudioID == "" &&
+				last.AudioID == "" && m.AudioID == "" && last.Name == m.Name &&
 				hasUse(*last) && hasUse(m) {
 				joined := make([]Block, 0, len(last.Content)+len(m.Content)+1)
 				joined = append(joined, last.Content...)
