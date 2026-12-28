@@ -102,6 +102,8 @@ func ClampGemini25ThinkingBudget(model string, budget int) int {
 
 // shapeGemini25ThinkingBudgetClamp 与 gemini/encode_request.go 的正预算夹紧同谓词，
 // 保证改写线上 thinkingBudget 时给出有损注记（动态预算 -1 与非 2.5 不报）。
+// 另在型号下限把预算抬到 >= 客户端输出上限时关掉 thinking：Gemini 思考 token
+// 与正文共享 maxOutputTokens 额度，预算吃光额度正文就是 0 token 的空回答。
 func shapeGemini25ThinkingBudgetClamp(req *ir.Request, c *noteCollector) {
 	t := req.Thinking
 	if t == nil || !t.On() || t.BudgetTokens <= 0 || !GeminiSupportsThinkingBudget(req.Model) {
@@ -111,6 +113,25 @@ func shapeGemini25ThinkingBudgetClamp(req *ir.Request, c *noteCollector) {
 		return
 	}
 	clamped := ClampGemini25ThinkingBudget(req.Model, t.BudgetTokens)
+	// Gemini 思考 token 与正文共享 maxOutputTokens 额度（官方 thinking 文档）。
+	// 型号下限夹紧（如 flash-lite 512、pro 128）可能把预算抬到 >= 客户端输出
+	// 上限：思考一旦用满预算，正文拿到 0 token 的空回答，全程 200 无从查证。
+	// 此时「预算低于上限」与「预算不低于型号下限」两个约束无解（上限-1 < 下限），
+	// 与 shapeParams 的 MinThinkingBudget 处置同款：关掉 thinking 保住这一轮，
+	// 而不是发一个注定空答的请求。gemini 无默认/强制 max_tokens，客户端给了
+	// req.MaxTokens 才是有效上限（MaxTokensFor 同口径）。
+	//
+	// 只在型号下限「抬高」了预算（clamped > 原值）时才介入：原样放行或上限
+	// 夹紧的预算（含未识别模型）随后由 shapeParams 的 effMax-1 夹紧处理，
+	// 这里提前关掉会误伤那些本能被 shape 救回的请求。
+	if req.MaxTokens > 0 && clamped > t.BudgetTokens && clamped >= req.MaxTokens {
+		lo, _, _ := gemini25BudgetRange(req.Model)
+		c.drop("thinking", fmt.Sprintf(
+			"model %s requires thinkingBudget >= %d but max_tokens %d leaves no room for both the minimum reasoning budget and a non-empty answer (thinking shares the output quota); disabled thinking for this turn",
+			req.Model, lo, req.MaxTokens))
+		req.Thinking = nil
+		return
+	}
 	if clamped == t.BudgetTokens {
 		return
 	}
