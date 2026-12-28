@@ -85,6 +85,9 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 	}
 	shapeParams(req, caps, c)
 	shapeSystem(req, caps, c)
+	if name == ProtocolChatCompletions {
+		shapeChatSystemBlockBoundary(req)
+	}
 	if name == ProtocolAnthropic {
 		shapeAnthropicBlankStopSequences(req, c)
 	}
@@ -1043,6 +1046,27 @@ func shapeSystem(req *ir.Request, caps Capabilities, c *noteCollector) {
 		Text:     strings.Join(parts, "\n\n"),
 		CacheCtl: cacheCtl,
 		CacheTTL: cacheTTL,
+	}}
+}
+
+// shapeChatSystemBlockBoundary 防止 Chat Completions 多段纯文本系统提示被
+// encodeContent 无分隔拼成一句：仅当全部为无 OpenAI 显式缓存断点的纯文本块时，
+// 以空行合并为单块，与上面 shapeSystem 对 SystemAsText 协议的 "\n\n" 分隔口径一致。
+// 含图片或显式断点的多块在出站本就展开为独立 part，不合并以免丢块结构与断点。
+func shapeChatSystemBlockBoundary(req *ir.Request) {
+	if req == nil || len(req.System) < 2 {
+		return
+	}
+	parts := make([]string, len(req.System))
+	for i, b := range req.System {
+		if b.Type != ir.BlockText || b.PromptCacheBreakpoint != "" {
+			return
+		}
+		parts[i] = b.Text
+	}
+	req.System = []ir.Block{{
+		Type: ir.BlockText,
+		Text: strings.Join(parts, "\n\n"),
 	}}
 }
 
