@@ -696,7 +696,7 @@ func decodeToolChoice(raw json.RawMessage, notes *[]string) (*ir.ToolChoice, err
 		// 「只允许这零个工具」退化成「允许全部已声明工具」，方向完全反了。
 		// Responses 的缺省宽容形态由 responses/allowedtools_test.go 锁定，
 		// 这里只收紧 Chat 的必填信封校验；tools 里全是 MCP 等非函数选择子
-		// 时仍按既有契约解码留注记（tools 数组本身非空），不在此拒。
+		// 时不在此拒，但落 none 禁调并留注记（见下方零函数名回退）。
 		if obj.AllowedTools == nil {
 			return nil, fmt.Errorf("allowed_tools.allowed_tools object is required")
 		}
@@ -719,6 +719,17 @@ func decodeToolChoice(raw json.RawMessage, notes *[]string) (*ir.ToolChoice, err
 			*notes = append(*notes, fmt.Sprintf(
 				"dropped %d non-function selector(s) in allowed_tools: only function names can narrow the function allowlist, server_label was not treated as a function name",
 				dropped))
+		}
+		if len(out.AllowedTools) == 0 && len(obj.AllowedTools.Tools) > 0 {
+			// 白名单非空但没有任何可映射为函数名的条目（全是 MCP 等非函数选择子）：
+			// 若留成 auto/required 且 AllowedTools 为空，AllowlistApplies 为假会跳过
+			// 收窄，出站把全量函数工具连同 auto/required 发给上游，把「只允许这些
+			// 非函数工具」反转成「可以/必须调被排除的函数工具」。与姊妹 responses
+			// 解码器同款处理：落 none 禁调，参照 R6-R4 零匹配落 none。
+			out.Mode = ir.ToolChoiceNone
+			if notes != nil {
+				*notes = append(*notes, "allowed_tools contained only non-function selectors; fell back to tool_choice none so excluded function tools are not called")
+			}
 		}
 		return out, nil
 	case "custom":
@@ -791,12 +802,20 @@ func decodeAllowedToolNames(list []json.RawMessage) ([]string, int) {
 			continue
 		}
 		var obj struct {
+			Type     string `json:"type"`
 			Name     string `json:"name"`
 			Function struct {
 				Name string `json:"name"`
 			} `json:"function"`
 		}
 		if err := json.Unmarshal(item, &obj); err != nil {
+			dropped++
+			continue
+		}
+		if obj.Type != "" && obj.Type != "function" {
+			// MCP 等带 name 的非函数选择子指向的是服务端工具，不是同名函数工具
+			// （与姊妹 responses 解码器同口径，r296 锁定）：混进函数白名单会把
+			// 被排除的同名函数收窄成唯一可调用工具并强制调用，方向完全反了。
 			dropped++
 			continue
 		}
