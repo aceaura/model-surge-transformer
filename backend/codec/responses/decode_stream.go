@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/aceaura/model-surge-transformer/backend/codec"
@@ -1123,11 +1125,48 @@ func DecodeResponse(body []byte) (*ir.Response, error) {
 	return resp, err
 }
 
+// normalizeResponseFloatTimestamps 把顶层 created_at / completed_at 的浮点秒字面量
+// （如官方 openai Python SDK model_dump_json() 产出的 "created_at":1700000000.0）归一成
+// 整秒 JSON 数字。官方 SDK 将两字段声明为 float，经 FastAPI/LiteLLM 等 Python 中转回传时
+// 整数秒也会带 ".0"，而 wireResponse 与 IR 的时间槽位是 int64 Unix 秒，不能因此拒解整条响应。
+// 非浮点字面量（整数、null、非数字或非法 JSON）原样返回，保持原有严格校验与报错不变。
+func normalizeResponseFloatTimestamps(body []byte) []byte {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(body, &obj); err != nil || obj == nil {
+		return body
+	}
+	changed := false
+	for _, key := range []string{"created_at", "completed_at"} {
+		raw, ok := obj[key]
+		if !ok {
+			continue
+		}
+		s := strings.TrimSpace(string(raw))
+		if !strings.ContainsAny(s, ".eE") || strings.HasPrefix(s, `"`) {
+			continue
+		}
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || math.Abs(f) >= 1e15 {
+			continue
+		}
+		obj[key] = json.RawMessage(strconv.FormatInt(int64(math.Round(f)), 10))
+		changed = true
+	}
+	if !changed {
+		return body
+	}
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return body
+	}
+	return out
+}
+
 // DecodeResponseLossy 实现 codec.LossyResponseDecoder：除响应外交出解码
 // 损耗说明（当前只有一类——没有映射的托管输出项）。
 func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	var w wireResponse
-	if err := json.Unmarshal(body, &w); err != nil {
+	if err := json.Unmarshal(normalizeResponseFloatTimestamps(body), &w); err != nil {
 		return nil, nil, ir.NewError(ir.ErrUpstream, 0, "",
 			fmt.Sprintf("undecodable response: %v", err))
 	}
