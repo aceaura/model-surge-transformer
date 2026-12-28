@@ -1001,6 +1001,24 @@ type wireGroundingMetadata struct {
 	// （与 SafetyRatingsDropNote / LogProbsDropNote 同款「上游给了、IR 无槽位」处置）。
 	SearchEntryPoint *wireSearchEntryPoint `json:"searchEntryPoint,omitempty"`
 	WebSearchQueries []string              `json:"webSearchQueries,omitempty"`
+	// RetrievalMetadata 是检索接地源的元数据（官方 google-genai
+	// GroundingMetadata.retrieval_metadata，Output only）：其
+	// googleSearchDynamicRetrievalScore 是「一次 Google Search 查询能否帮助回答」
+	// 的动态检索置信分（[0,1]，仅在开启 Google Search grounding + dynamic retrieval
+	// 时填充，用来决定是否触发搜索）。IR 响应模型没有承载检索置信分的槽位
+	// （chat/responses/anthropic 的响应都装不下），此前未建模→json.Unmarshal 静默
+	// 吞掉，与同结构里 searchEntryPoint/webSearchQueries 都已探测报出的纪律不一致。
+	// 故只探测真载荷并计数经 GroundingRetrievalDropNote 报出（与 GroundingSearchDropNote
+	// 同款「上游给了、IR 无槽位」处置）；与那条分账：查询串/搜索入口 HTML 与动态检索
+	// 置信分可独立到达，只给分值不带查询串时也要报。
+	RetrievalMetadata *wireRetrievalMetadata `json:"retrievalMetadata,omitempty"`
+}
+
+// wireRetrievalMetadata 是官方 RetrievalMetadata：googleSearchDynamicRetrievalScore
+// 是动态检索置信分（[0,1]）。指针：0 是合法分值（「搜索无帮助」），omitempty 区分
+// 不了「没给」与「给了 0」，非 nil 即真载荷。只用于探测存在性，内容不进 IR。
+type wireRetrievalMetadata struct {
+	GoogleSearchDynamicRetrievalScore *float64 `json:"googleSearchDynamicRetrievalScore,omitempty"`
 }
 
 // wireSearchEntryPoint 是官方 SearchEntryPoint：renderedContent 是可直接嵌入的
@@ -1029,6 +1047,9 @@ func (g *wireGroundingMetadata) UnmarshalJSON(data []byte) error {
 	if err := applyProtoJSONKey(raw, "webSearchQueries", "web_search_queries", &p.WebSearchQueries); err != nil {
 		return err
 	}
+	if err := applyProtoJSONKey(raw, "retrievalMetadata", "retrieval_metadata", &p.RetrievalMetadata); err != nil {
+		return err
+	}
 	*g = wireGroundingMetadata(p)
 	return nil
 }
@@ -1051,6 +1072,25 @@ func (s *wireSearchEntryPoint) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*s = wireSearchEntryPoint(p)
+	return nil
+}
+
+// UnmarshalJSON 兼容 RetrievalMetadata 内层 snake_case 键
+// （google_search_dynamic_retrieval_score），camelCase 优先。
+func (r *wireRetrievalMetadata) UnmarshalJSON(data []byte) error {
+	type plain wireRetrievalMetadata
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "googleSearchDynamicRetrievalScore", "google_search_dynamic_retrieval_score", &p.GoogleSearchDynamicRetrievalScore); err != nil {
+		return err
+	}
+	*r = wireRetrievalMetadata(p)
 	return nil
 }
 

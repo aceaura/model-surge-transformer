@@ -122,6 +122,11 @@ type streamDecoder struct {
 	// 跨帧去重计数经 Notes() 报出（GroundingSearchDropNote）。groundingMetadata 常
 	// 在多帧重复携带全量，按索引去重避免把同一候选的检索回执虚报成多路。
 	droppedGroundingSearch map[int]bool
+	// droppedGroundingRetrieval 记携带动态检索置信分（retrievalMetadata.
+	// googleSearchDynamicRetrievalScore）的候选索引集合：IR 无槽位，与
+	// droppedGroundingSearch 同款按候选索引跨帧去重计数经 Notes() 报出
+	// （GroundingRetrievalDropNote）。与检索回执分账：二者可独立到达。
+	droppedGroundingRetrieval map[int]bool
 }
 
 type openBlock struct {
@@ -246,6 +251,10 @@ func (d *streamDecoder) Notes() []string {
 	if len(d.droppedGroundingSearch) > 0 {
 		notes = append(notes, codec.GroundingSearchDropNote(len(d.droppedGroundingSearch)))
 		d.droppedGroundingSearch = nil
+	}
+	if len(d.droppedGroundingRetrieval) > 0 {
+		notes = append(notes, codec.GroundingRetrievalDropNote(len(d.droppedGroundingRetrieval)))
+		d.droppedGroundingRetrieval = nil
 	}
 	return codec.DedupeNotes(notes)
 }
@@ -407,6 +416,14 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 				d.droppedGroundingSearch = map[int]bool{}
 			}
 			d.droppedGroundingSearch[cand.Index] = true
+		}
+		// 动态检索置信分（retrievalMetadata.googleSearchDynamicRetrievalScore）：
+		// IR 无槽位，探测真载荷后按候选索引跨帧去重计数报出（GroundingRetrievalDropNote）。
+		if groundingRetrievalPayload(cand.GroundingMetadata) {
+			if d.droppedGroundingRetrieval == nil {
+				d.droppedGroundingRetrieval = map[int]bool{}
+			}
+			d.droppedGroundingRetrieval[cand.Index] = true
 		}
 		if cand.FinishReason != "" {
 			sr := convertFinishReason(cand.FinishReason)
@@ -803,6 +820,18 @@ func groundingSearchPayload(gm *wireGroundingMetadata) bool {
 		}
 	}
 	return false
+}
+
+// groundingRetrievalPayload 判定候选的 groundingMetadata 是否真的带了动态检索置信分
+// （retrievalMetadata.googleSearchDynamicRetrievalScore 非 nil）。空壳（retrievalMetadata
+// 为 {}、分值缺席）不算载荷、不计数，避免朴素存在性判据的假阳性（与
+// groundingSearchPayload 空壳不计数同规，规则 a）。0 是合法分值（「搜索无帮助」），
+// 指针非 nil 即真载荷。流式与非流式共用同一判据（规则 b）。
+func groundingRetrievalPayload(gm *wireGroundingMetadata) bool {
+	if gm == nil || gm.RetrievalMetadata == nil {
+		return false
+	}
+	return gm.RetrievalMetadata.GoogleSearchDynamicRetrievalScore != nil
 }
 
 // hasGeminiLogProbsPayload 判定候选的 logprobsResult 是否真的带了逐 token 概率载荷。
@@ -1318,6 +1347,7 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	var safetyRatings int
 	var citationLicenses int
 	var groundingSearch int
+	var groundingRetrieval int
 	for _, cand := range w.Candidates {
 		if cand.Index != targetIdx {
 			// r377oc：与 chat 非流式同口径——只有带 content 的被丢候选才计
@@ -1499,6 +1529,10 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		if groundingSearchPayload(cand.GroundingMetadata) {
 			groundingSearch++
 		}
+		// 动态检索置信分：IR 无槽位，探测真载荷计数报出（与流式同判据）。
+		if groundingRetrievalPayload(cand.GroundingMetadata) {
+			groundingRetrieval++
+		}
 	}
 	usableTool := hasUsableToolBlock(out.Content)
 	if malformedReason != "" && !usableTool {
@@ -1535,6 +1569,9 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	}
 	if groundingSearch > 0 {
 		notes = append(notes, codec.GroundingSearchDropNote(groundingSearch))
+	}
+	if groundingRetrieval > 0 {
+		notes = append(notes, codec.GroundingRetrievalDropNote(groundingRetrieval))
 	}
 	return out, codec.DedupeNotes(notes), nil
 }

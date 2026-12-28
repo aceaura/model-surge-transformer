@@ -1556,6 +1556,22 @@ func GroundingSearchDropNote(n int) string {
 		"dropped grounding search metadata from %d candidate(s): the internal response model has no slot for the upstream web-search queries or the rendered search entry point, so the client cannot see which queries the model ran or the search widget HTML", n)
 }
 
+// GroundingRetrievalDropNote gemini 上游动态检索置信分丢弃注记。官方
+// GroundingMetadata.retrievalMetadata.googleSearchDynamicRetrievalScore（Output only）
+// 是「一次 Google Search 查询能否帮助回答」的动态检索置信分（[0,1]，仅在开启
+// Google Search grounding + dynamic retrieval 时填充，用来决定是否触发搜索）：
+// IR 响应模型没有承载检索置信分的槽位（chat/responses/anthropic 的响应都装不下），
+// 此前未建模被静默吞掉。与 GroundingSearchDropNote / SafetyRatingsDropNote 同款
+// 「上游给了、IR 无槽位」处置：只探测真载荷并计数报出，不建模内容。n 是携带置信分
+// 的候选数（流式按候选索引跨帧去重——groundingMetadata 常在多帧重复携带全量；
+// 非流式计承载候选）。流式 Notes() 与非流式 DecodeResponseLossy 共用本措辞（规则 b）。
+// 与 GroundingSearchDropNote 分账：那条报检索查询串/搜索入口 HTML，这条报动态检索
+// 置信分，二者可独立到达（只给分值不带查询串时也要报），故独立计数独立措辞。
+func GroundingRetrievalDropNote(n int) string {
+	return fmt.Sprintf(
+		"dropped grounding retrieval metadata from %d candidate(s): the internal response model has no slot for the upstream dynamic-retrieval confidence score, so the client cannot see how likely a Google Search query was judged to help answer the prompt", n)
+}
+
 // maxFinishDetail 是上游收尾原因原文的保留字节数。
 // 说明会落库进流水，而原文长度不受本服务控制。
 const maxFinishDetail = 200
