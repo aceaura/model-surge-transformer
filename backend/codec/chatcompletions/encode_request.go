@@ -111,7 +111,7 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 		w.ParallelToolCalls = req.ParallelToolCalls
 	}
 	w.Verbosity = req.Verbosity
-	w.SafetyIdentifier = req.SafetyIdentifier
+	w.SafetyIdentifier = codec.SanitizeOpenAISafetyIdentifier(req.SafetyIdentifier)
 	w.Moderation = req.Moderation
 	w.PromptCacheOptions, _ = filterChatPromptCacheOptions(req.PromptCacheOptions)
 	w.PromptCacheRetention = req.PromptCacheRetention

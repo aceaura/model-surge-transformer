@@ -84,7 +84,7 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 		w.ServiceTier = tier
 	}
 	w.PromptCacheKey = req.PromptCacheKey
-	w.SafetyIdentifier = req.SafetyIdentifier
+	w.SafetyIdentifier = codec.SanitizeOpenAISafetyIdentifier(req.SafetyIdentifier)
 	w.Moderation = req.Moderation
 	w.PromptCacheOptions = req.PromptCacheOptions
 	w.PromptCacheRetention = req.PromptCacheRetention

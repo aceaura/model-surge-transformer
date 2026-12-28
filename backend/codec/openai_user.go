@@ -12,6 +12,12 @@ import (
 // 64 的 user 字段（400），Bifrost SanitizeUserField 超限直接置 nil 省略。
 const OpenAIMaxUserFieldLength = 64
 
+// OpenAIMaxSafetyIdentifierLength 是 OpenAI 官方 safety_identifier 的长度上限
+// （openai Python SDK chat/completion_create_params.py 与 responses/response_create_params.py
+// docstring 均为 maximum length of 128 characters，超限上游返回 400）。与 user 同款
+// 按字节长度保守判定，不截断改写用户标识。
+const OpenAIMaxSafetyIdentifierLength = 128
+
 // OpenAI Chat Completions 与 Responses 的 metadata 官方上限：至多 16 对，
 // 键长 1..64、值长不超过 512（OpenAI Python SDK chat/completion_create_params.go
 // 与 responses/response_create_params.go metadata docstring）。超限上游返回 400。
@@ -70,11 +76,24 @@ func SanitizeOpenAIUserField(s string) string {
 	return s
 }
 
-// shapeOpenAIUserFieldBound 在整形阶段对超长 user 字段报丢弃注记；不删改
-// req.Metadata["user_id"] 原值，编码器直接调用 SanitizeOpenAIUserField 保证
-// EncodeRequest 与 EncodeRequestLossy 出站字节一致。
+// SanitizeOpenAISafetyIdentifier 与 SanitizeOpenAIUserField 同口径：超过 128 字节返回
+// 空串（出站 omitempty 省略）而不是截断成另一个端用户的前缀身份，也不回显标识值。
+func SanitizeOpenAISafetyIdentifier(s string) string {
+	if len(s) > OpenAIMaxSafetyIdentifierLength {
+		return ""
+	}
+	return s
+}
+
+// shapeOpenAIUserFieldBound 在整形阶段对超长 user / safety_identifier 字段报丢弃注记；
+// 不删改 req.Metadata["user_id"] 与 req.SafetyIdentifier 原值，编码器直接调用
+// SanitizeOpenAIUserField / SanitizeOpenAISafetyIdentifier 保证 EncodeRequest 与
+// EncodeRequestLossy 出站字节一致。注记只提长度上限，不回显标识值。
 func shapeOpenAIUserFieldBound(req *ir.Request, c *noteCollector) {
 	if id := req.Metadata["user_id"]; len(id) > OpenAIMaxUserFieldLength {
 		c.drop("user", fmt.Sprintf("OpenAI rejects a user identifier longer than %d, omitted the oversized user field instead of failing with 400", OpenAIMaxUserFieldLength))
+	}
+	if len(req.SafetyIdentifier) > OpenAIMaxSafetyIdentifierLength {
+		c.drop("safety_identifier", fmt.Sprintf("OpenAI rejects a safety_identifier longer than %d characters, omitted the oversized safety_identifier instead of failing with 400", OpenAIMaxSafetyIdentifierLength))
 	}
 }
