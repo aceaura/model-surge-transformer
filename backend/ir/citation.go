@@ -52,18 +52,23 @@ func ResolveRange(text string, c Citation) (start, end int, ok bool) {
 // 能不能跨协议表达由 Portable 判，丢弃是各族编码器的职责，不是去重的职责。
 // 带 Raw 的按原文比：文档类引用的 URL 与范围都可能全空，只靠投影字段区分
 // 会把「同一段文字引自两个不同文档」误判成重复。
+// CitedText 也入键：同一来源（URL）可支撑正文里多个不同片段，gemini 的
+// groundingSupports 与 chat 的 url_citation 都会下发同 URL、不同被引原文、
+// 无范围（Start/End 全零）的多条引用。只按 (Raw,URL,范围) 判等会把后几段
+// 当成首段的重复吞掉——聚合器据此累块时，非流式客户端就比上游少了几处出处。
+// 这与 gemini 解码侧跨帧去重键 (URL,CitedText) 同口径，保住多段引用不被折叠。
 func DedupeCitations(cs []Citation) []Citation {
 	if len(cs) == 0 {
 		return nil
 	}
 	type key struct {
-		raw, url   string
-		start, end int
+		raw, url, cited string
+		start, end      int
 	}
 	seen := make(map[key]struct{}, len(cs))
 	out := make([]Citation, 0, len(cs))
 	for _, c := range cs {
-		k := key{string(c.Raw), c.URL, c.Start, c.End}
+		k := key{string(c.Raw), c.URL, c.CitedText, c.Start, c.End}
 		if _, dup := seen[k]; dup {
 			continue
 		}
