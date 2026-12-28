@@ -755,7 +755,7 @@ func decodePart(raw json.RawMessage) (ir.Block, int, error) {
 			// 上游拿一个 id 去当链接抓。
 			media.FileID = p.FileID
 		}
-		return ir.Block{Type: codec.MediaKindFor(codec.SniffMediaType(media)), Media: media, PromptCacheBreakpoint: pcb}, 0, nil
+		return ir.Block{Type: codec.FilePartBlockKind(media), Media: media, PromptCacheBreakpoint: pcb}, 0, nil
 	case partSummaryText:
 		return ir.Block{
 			Type:     ir.BlockThinking,

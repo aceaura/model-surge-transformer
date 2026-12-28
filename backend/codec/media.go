@@ -253,6 +253,24 @@ func GeminiFileURIFetchable(raw string) bool {
 	return HTTPSourceURL(s) || strings.HasPrefix(s, "gs://")
 }
 
+// FilePartBlockKind 给出通用文件槽位（chat 的 file part / responses 的
+// input_file）里一块媒体应归的 IR 块类型。
+//
+// 纯 file_id 引用（base64 与 URL 两载体全空、只剩文件引用）一律落 BlockFile：
+// 客户端选的是通用文件槽位，filename 只是描述性元数据，不是内容类型声明。
+// 没有字节时按文件名后缀嗅成 image/audio 会把引用误投进图片/音频的专用编码
+// 路径——chat 出站对 file_id-only 图片整块跳过（本可经 file part 原样投递的
+// 引用凭空消失）、responses 同族往返把 input_file 改写成 input_image /
+// input_audio（wire 形状损坏），且诊断谎称「图片槽位不认 file_id」（客户端
+// 用的根本不是图片槽位）。有载荷（base64/URL）时仍按嗅探类型分流，保住
+// 「这是图片还是文档」的语义（与 MediaKindFor 同口径）。
+func FilePartBlockKind(m *ir.Media) ir.BlockType {
+	if m != nil && m.Data == "" && m.URL == "" && m.FileID != "" {
+		return ir.BlockFile
+	}
+	return MediaKindFor(SniffMediaType(m))
+}
+
 // MediaKindFor 给出 media type 所属的 IR 块类型，供解码侧把
 // 协议自带的宽泛容器（如 responses 的 input_file）归到正确的类型。
 func MediaKindFor(mediaType string) ir.BlockType {

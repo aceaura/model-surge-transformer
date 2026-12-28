@@ -508,7 +508,7 @@ func decodePartMode(raw json.RawMessage, allowRefusal bool) (ir.Block, error) {
 			// 上游拿一个 id 去当链接抓。
 			media.FileID = p.File.FileID
 		}
-		return ir.Block{Type: codec.MediaKindFor(codec.SniffMediaType(media)), Media: media, PromptCacheBreakpoint: pcb}, nil
+		return ir.Block{Type: codec.FilePartBlockKind(media), Media: media, PromptCacheBreakpoint: pcb}, nil
 	default:
 		// 未知 part 型原样留成不透明块，不降级成文本也不报错：降级会把别家载荷
 		// 拼进正文，而 OpenAI 两系的客户端确实会发来本仓没建模的 part 型。同族
