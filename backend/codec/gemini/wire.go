@@ -84,6 +84,7 @@ var knownPartKeys = map[string]bool{
 	"inline_data": true, "file_data": true, "function_call": true,
 	"function_response": true, "thought_signature": true,
 	"videoMetadata": true, "mediaResolution": true, "media_resolution": true,
+	"video_metadata": true,
 }
 
 // wirePartVideoMetadata 对应官方 Part.videoMetadata（VideoMetadata）。
@@ -93,6 +94,33 @@ type wirePartVideoMetadata struct {
 	FPS         *float64        `json:"fps,omitempty"`
 	EndOffset   json.RawMessage `json:"endOffset,omitempty"`
 	StartOffset json.RawMessage `json:"startOffset,omitempty"`
+}
+
+// UnmarshalJSON 兼容内层 start_offset / end_offset 蛇形别名，camelCase 优先。
+// 官方 google-genai Python SDK（3.12.0 MockTransport 真实抓包）顶层外键发
+// camelCase 的 videoMetadata，但内层 Duration 按 model_dump 原样发
+// {"fps":2.0,"start_offset":"5s","end_offset":"10s"}。只认 startOffset/endOffset
+// 会让裁剪区间整段静默丢失——同族往返只剩 fps，模型看到整段视频而非客户端
+// 指定的片段。与 wirePartMediaResolution 的 num_tokens 双名兼容同口径；只影响
+// 反序列化，出站 marshal 仍按 camelCase 归一。
+func (v *wirePartVideoMetadata) UnmarshalJSON(data []byte) error {
+	type plain wirePartVideoMetadata
+	var aux struct {
+		plain
+		StartOffsetSnake json.RawMessage `json:"start_offset"`
+		EndOffsetSnake   json.RawMessage `json:"end_offset"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*v = wirePartVideoMetadata(aux.plain)
+	if len(v.StartOffset) == 0 {
+		v.StartOffset = aux.StartOffsetSnake
+	}
+	if len(v.EndOffset) == 0 {
+		v.EndOffset = aux.EndOffsetSnake
+	}
+	return nil
 }
 
 // wirePartMediaResolution 对应官方 Part.mediaResolution（PartMediaResolution）。
@@ -133,6 +161,7 @@ func (p *wirePart) UnmarshalJSON(data []byte) error {
 		FunctionResponseSnake *wireFunctionResp        `json:"function_response"`
 		ThoughtSigSnake       string                   `json:"thought_signature"`
 		MediaResSnake         *wirePartMediaResolution `json:"media_resolution"`
+		VideoMetaSnake        *wirePartVideoMetadata   `json:"video_metadata"`
 	}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
@@ -155,6 +184,9 @@ func (p *wirePart) UnmarshalJSON(data []byte) error {
 	}
 	if pl.MediaResolution == nil {
 		pl.MediaResolution = aux.MediaResSnake
+	}
+	if pl.VideoMetadata == nil {
+		pl.VideoMetadata = aux.VideoMetaSnake
 	}
 	*p = wirePart(pl)
 	var raw map[string]json.RawMessage
