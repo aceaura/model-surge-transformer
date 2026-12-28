@@ -340,7 +340,7 @@ type Capabilities struct {
 // 映射规则：
 //   - auto 三家都有，恒通；
 //   - standard_only（anthropic 方言）与 default（OpenAI 方言）互译，
-//     语义同为「只用标准容量，不占优先级」；
+//     standard（gemini 请求枚举）也归一到 default，三者语义同为标准容量；
 //   - ultrafast 是 responses 专属，chat 与 anthropic 的值集 provably 没有它；
 //   - 其余 OpenAI 方言值（flex/scale/priority/fast）去 anthropic 无等价；
 //   - 目标族内不认识的值原样透传——可能是核对 SDK 之后官方新增的档位，
@@ -351,6 +351,11 @@ type Capabilities struct {
 func MapServiceTier(tier, protoName string) (string, bool) {
 	if tier == "" || tier == "auto" {
 		return tier, true
+	}
+	// gemini 请求枚举 standard 与 OpenAI default 同为标准容量：不归一会把
+	// "standard" 原样透传成 OpenAI 不认识的 service_tier，或去 anthropic 误报无等价。
+	if tier == "standard" {
+		tier = "default"
 	}
 	switch protoName {
 	case ProtocolAnthropic:
