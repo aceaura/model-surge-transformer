@@ -13,7 +13,9 @@ import (
 // 依据 Bifrost core/providers/openai/chat.go stripUnsupportedSamplingParams 与
 // responses.go samplingParamUnsupported：
 //   - OpenAI 推理模型（o1/o3/o4 系、gpt-5/gpt-6 系）在推理开启时拒收 temperature、
-//     top_p、logprobs、top_logprobs（上游 400，而非忽略）。
+//     top_p、logprobs、top_logprobs（上游 400，而非忽略）；Chat Completions 目标
+//     还拒收 presence_penalty、frequency_penalty、seed、n>1、stop（Responses
+//     目标无这些槽位，不在此列）。
 //   - 显式 effort="none"（或出站省略 effort 且模型默认档位就是 none：gpt-5.1~5.4
 //     非 -pro 变体）时，gpt-5.x 非 -pro 模型恢复接受上述参数。
 //   - "-pro" 变体恒推理，永远拒收。
@@ -48,6 +50,36 @@ func shapeOpenAIReasoningSampling(req *ir.Request, name string, c *noteCollector
 	if req.TopLogProbs != nil {
 		req.TopLogProbs = nil
 		c.drop("top_logprobs", why)
+	}
+	// Chat Completions 目标：推理模型在推理开启时同样拒收 presence_penalty、
+	// frequency_penalty、seed、n>1 与 stop（上游 400 Unsupported parameter，
+	// 而非忽略）。依据 Azure OpenAI reasoning 文档的 unsupported 列表
+	// （presence_penalty/frequency_penalty 等）与 REST 参考「stop 不支持 o3/
+	// o4-mini」，以及 TrueFoundry AI Gateway 对 OpenAI 推理请求的同款丢弃清单
+	// （n(>1)/frequency_penalty/presence_penalty/stop/seed；n:1 为惰性值不丢）。
+	// Responses 目标没有这些参数的线格式槽位（编码器本就不写、DescribeLossy
+	// 已报不支持），不在此重复剥离。effort=none 的放开由上方早退统一覆盖。
+	if name == ProtocolChatCompletions {
+		if req.PresencePenalty != nil {
+			req.PresencePenalty = nil
+			c.drop("presence_penalty", why)
+		}
+		if req.FrequencyPenalty != nil {
+			req.FrequencyPenalty = nil
+			c.drop("frequency_penalty", why)
+		}
+		if req.Seed != nil {
+			req.Seed = nil
+			c.drop("seed", why)
+		}
+		if req.Candidates != nil && *req.Candidates > 1 {
+			req.Candidates = nil
+			c.drop("n", why)
+		}
+		if len(req.StopSequences) > 0 {
+			req.StopSequences = nil
+			c.drop("stop", why)
+		}
 	}
 	// Responses 的 include:["message.output_text.logprobs"] 是逐 token 概率的
 	// 等价开关，与 top_logprobs 受同一采样拒收契约约束（Bifrost responses.go 同条件
