@@ -779,6 +779,13 @@ func (e *streamEncoder) encodeDelta(ev ir.Event, delta *streamDelta) ([][]byte, 
 		}
 		out = append(out, opened...)
 	}
+	// 块既已真正开启，暂缓条目即失效：上面按原骨架补开的递归 Encode 会因异族签名
+	// 再次暂缓（saved 仍带 SignatureFrom），若不清理，EvBlockStop 会误判该块为纯壳
+	// 而吞掉 content_block_stop，导致块重叠、stop 乱序。纯壳路径不经 encodeDelta
+	// （异族 signature_delta 先被丢弃），故此处清理不影响整块丢弃语义。
+	if e.openBlocks[ev.Index] {
+		delete(e.deferredThinking, ev.Index)
+	}
 	ci, mapped := e.clientIndex(ev.Index)
 	if !mapped {
 		// 自动开块因空壳等原因被跳过时，不能发指向不存在客户端块的 delta。
