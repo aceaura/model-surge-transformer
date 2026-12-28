@@ -231,7 +231,7 @@ func budgetForEffort(effort string, maxTokens int) int {
 	switch effort {
 	case "low", "minimal":
 		ratio = 0.2
-	case "high", "max":
+	case "high", "max", "xhigh":
 		ratio = 0.8
 	}
 	budget := int(float64(maxTokens) * ratio)

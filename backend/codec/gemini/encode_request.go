@@ -182,7 +182,7 @@ func budgetForEffort(effort string, maxTokens int) int {
 	switch effort {
 	case "low", "minimal":
 		budget = 2048
-	case "high", "max":
+	case "high", "max", "xhigh":
 		budget = 24576
 	}
 	if maxTokens > 0 && budget > maxTokens/2 {
