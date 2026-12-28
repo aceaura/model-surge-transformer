@@ -175,8 +175,10 @@ type urlCitation struct {
 }
 
 type wirePart struct {
-	Type     string        `json:"type"`
-	Text     string        `json:"text,omitempty"`
+	Type string `json:"type"`
+	Text string `json:"text,omitempty"`
+	// Refusal 是官方 type=refusal 内容部件的拒绝正文键（助手消息 content 数组专属）。
+	Refusal  string        `json:"refusal,omitempty"`
 	ImageURL *wireImageURL `json:"image_url,omitempty"`
 	// InputAudio 的 format 是裸格式名（"wav"、"mp3"）而非完整 media type。
 	InputAudio *wireInputAudio `json:"input_audio,omitempty"`
@@ -458,6 +460,7 @@ const (
 
 const (
 	partText       = "text"
+	partRefusal    = "refusal"
 	partImageURL   = "image_url"
 	partInputAudio = "input_audio"
 	partFile       = "file"

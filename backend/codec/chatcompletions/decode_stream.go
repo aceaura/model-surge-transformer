@@ -1079,7 +1079,7 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		if m.reasoningAltDropped {
 			droppedReasoningAlt++
 		}
-		blocks, err := decodeContent(m.Content)
+		blocks, err := decodeAssistantContent(m.Content)
 		if err != nil {
 			return nil, nil, ir.NewError(ir.ErrUpstream, 0, "",
 				fmt.Sprintf("undecodable response content: %v", err))

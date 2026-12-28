@@ -294,7 +294,7 @@ func appendMessage(out *ir.Request, m wireMessage, seenConversation *bool) error
 		return nil
 
 	case roleAssistant:
-		blocks, err := decodeContent(m.Content)
+		blocks, err := decodeAssistantContent(m.Content)
 		if err != nil {
 			return err
 		}
@@ -400,6 +400,17 @@ func toolUseFromCall(tc wireToolCall) *ir.ToolUse {
 
 // decodeContent 认字符串、parts 数组与 null 三种形态。
 func decodeContent(raw json.RawMessage) ([]ir.Block, error) {
+	return decodeContentParts(raw, false)
+}
+
+// decodeAssistantContent 解码助手消息 content：官方助手 content 联合里另有
+// type=refusal 部件（ChatCompletionContentPartRefusalParam），须解回 BlockRefusal
+// 而非当成未知 part 落 BlockOpaque（跨族会被当不透明块报错或丢掉拒绝语义）。
+func decodeAssistantContent(raw json.RawMessage) ([]ir.Block, error) {
+	return decodeContentParts(raw, true)
+}
+
+func decodeContentParts(raw json.RawMessage, allowRefusal bool) ([]ir.Block, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil, nil
 	}
@@ -419,7 +430,7 @@ func decodeContent(raw json.RawMessage) ([]ir.Block, error) {
 	}
 	out := make([]ir.Block, 0, len(raws))
 	for _, r := range raws {
-		block, err := decodePart(r)
+		block, err := decodePartMode(r, allowRefusal)
 		if err != nil {
 			return nil, err
 		}
@@ -432,6 +443,10 @@ func decodeContent(raw json.RawMessage) ([]ir.Block, error) {
 // 回吐、跨族由编码器报错）；part 内字段形状冲突时同样归不透明块；连判别值都读
 // 不出来才算真畸形，报错。
 func decodePart(raw json.RawMessage) (ir.Block, error) {
+	return decodePartMode(raw, false)
+}
+
+func decodePartMode(raw json.RawMessage, allowRefusal bool) (ir.Block, error) {
 	var p wirePart
 	if err := json.Unmarshal(raw, &p); err != nil {
 		if wt := partTypeOf(raw); wt != "" {
@@ -447,6 +462,12 @@ func decodePart(raw json.RawMessage) (ir.Block, error) {
 	switch p.Type {
 	case partText, "":
 		return ir.Block{Type: ir.BlockText, Text: p.Text, PromptCacheBreakpoint: pcb}, nil
+	case partRefusal:
+		if allowRefusal {
+			return ir.Block{Type: ir.BlockRefusal, Text: p.Refusal}, nil
+		}
+		return ir.Block{Type: ir.BlockOpaque,
+			Opaque: &ir.Opaque{WireType: p.Type, Body: raw, From: Name}}, nil
 	case partImageURL:
 		if p.ImageURL == nil {
 			return ir.Block{}, fmt.Errorf("image_url part needs a url")
