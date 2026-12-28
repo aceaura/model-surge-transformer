@@ -246,9 +246,9 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 		}
 	}
 
-	describeBlocksLossy(req.System, name, caps, note)
+	describeBlocksLossy(req.System, name, caps, true, note)
 	for _, m := range req.Messages {
-		describeBlocksLossy(m.Content, name, caps, note)
+		describeBlocksLossy(m.Content, name, caps, false, note)
 	}
 
 	// 历史里的拒绝正文在目标协议没有 refusal 槽位时被并进普通文本发出。
@@ -510,9 +510,15 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 	return out
 }
 
-func describeBlocksLossy(blocks []ir.Block, name string, caps Capabilities, note func(field, why string)) {
+// systemContext 标记这批块来自 req.System（而非消息正文/工具结果）。
+// responses 把 System 折成 instructions 纯字符串（encode_request.go 的
+// joinText(req.System)），没有逐块 prompt_cache_breakpoint 槽位——系统块上的
+// 断点在此被静默丢掉，须报注记；而消息正文/工具结果的部件仍逐块携带断点
+// （见 r260 锁定），故只在 systemContext 时对 responses 报断点丢弃。chat 的
+// system 走 encodeContent 逐块保留断点，anthropic/gemini 无断点字段，均照旧。
+func describeBlocksLossy(blocks []ir.Block, name string, caps Capabilities, systemContext bool, note func(field, why string)) {
 	for _, b := range blocks {
-		if b.PromptCacheBreakpoint != "" && name != ProtocolChatCompletions && name != ProtocolResponses {
+		if b.PromptCacheBreakpoint != "" && name != ProtocolChatCompletions && (name != ProtocolResponses || systemContext) {
 			note("prompt_cache_breakpoint", "no explicit prompt cache breakpoint field on content parts")
 		}
 		if b.CacheCtl != "" && !caps.CacheControl {
@@ -669,7 +675,7 @@ func describeBlocksLossy(blocks []ir.Block, name string, caps Capabilities, note
 					// caller/toolset_name 同一处置口径，报一条而不是静默蒸发。
 					note("tool result toolset_name", toolResultToolsetWhy)
 				}
-				describeBlocksLossy(b.ToolResult.Content, name, caps, note)
+				describeBlocksLossy(b.ToolResult.Content, name, caps, false, note)
 			}
 			// server_tool_use / web_search_tool_result 的 caller 发起方标记不在此单列：
 			// 两种块型跨族都被外族编码器整块跳过，已由 DescribeLossy 的 ServerToolDropNote
