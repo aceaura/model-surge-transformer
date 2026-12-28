@@ -151,13 +151,21 @@ func renderErrorBody(err *ir.Error, forStream bool) (int, []byte) {
 		code = streamCodeForStatus(rpcStatus, status)
 	}
 
-	detail := wireErrDetailOut{Type: "type.googleapis.com/google.rpc.BadRequest"}
+	// google.rpc.BadRequest 只在确有字段级违规（err.Param 非空）时下发：它声明
+	// 「请求本身有错」。给限流/鉴权/上游 5xx 这类无 Param 的错误凭空挂一个空的
+	// BadRequest（无 fieldViolations）会误导按 details 分流的客户端把可重试的
+	// RESOURCE_EXHAUSTED / UNAVAILABLE 当成需要改请求的 INVALID_ARGUMENT。
+	// 官方 google API 也不会给非 BadRequest 错误附 BadRequest 明细。无明细时
+	// details 整体省略（omitempty），不伪造空数组成员。
+	var details []wireErrDetailOut
 	if err.Param != "" {
-		detail.FieldViolations = []wireFieldViolation{{
-			Field: err.Param, Description: err.Message,
-		}}
+		details = append(details, wireErrDetailOut{
+			Type: "type.googleapis.com/google.rpc.BadRequest",
+			FieldViolations: []wireFieldViolation{{
+				Field: err.Param, Description: err.Message,
+			}},
+		})
 	}
-	details := []wireErrDetailOut{detail}
 	if !err.RetryAfter.IsZero() {
 		if d := time.Until(err.RetryAfter); d > 0 {
 			details = append(details, wireErrDetailOut{
