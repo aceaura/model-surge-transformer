@@ -436,6 +436,12 @@ func (d *streamDecoder) decodeParts(parts []wirePart) ([]ir.Event, error) {
 			// 分片（partialArgs / willContinue）则按 jsonPath 增量组装到单个块里，
 			// 无名空壳只负责收口、绝不生成幽灵工具。
 			out = append(out, d.handleStreamFunctionCall(p, frameSigs)...)
+			// functionCall 与媒体同体时本分支先命中，纯媒体分支不再执行：
+			// 丢弃处置与 text 分支同款，必须报出 droppedResponseMediaNote，
+			// 否则「画了被我们丢了」在工具调用路径上静默无声。
+			if p.InlineData != nil || p.FileData != nil {
+				d.notes = append(d.notes, droppedResponseMediaNote(p))
+			}
 
 		case p.Thought:
 			// 进入新的思考段会关闭当前正文块，后续正文属于独立新段，
@@ -461,6 +467,12 @@ func (d *streamDecoder) decodeParts(parts []wirePart) ([]ir.Event, error) {
 					SignatureFrom: Name,
 				})
 				d.curThoughtSigSeen = true
+			}
+			// thought 与媒体同体（图像生成模型的思考段可携带渲染预览）时
+			// 本分支先命中：媒体照旧不转发，但必须与纯媒体 part 同款报出
+			// droppedResponseMediaNote，处置与 text 分支一致。
+			if p.InlineData != nil || p.FileData != nil {
+				d.notes = append(d.notes, droppedResponseMediaNote(p))
 			}
 
 		case p.Text != "":
@@ -1297,6 +1309,11 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 					use.SignatureFrom = Name
 				}
 				out.Content = append(out.Content, ir.Block{Type: ir.BlockToolUse, ToolUse: use})
+				// 与流式同一处置：functionCall 与媒体同体时本分支先命中，
+				// 纯媒体分支不再执行，丢弃必须报出 droppedResponseMediaNote。
+				if p.InlineData != nil || p.FileData != nil {
+					notes = append(notes, droppedResponseMediaNote(p))
+				}
 			case p.Thought:
 				text := stripNulText(p.Text)
 				if strings.ContainsRune(p.Text, 0) {
@@ -1305,6 +1322,11 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 				out.Content = append(out.Content, ir.Block{Type: ir.BlockThinking, Thinking: &ir.Thinking{
 					Text: text, Signature: p.ThoughtSignature, SignatureFrom: Name,
 				}})
+				// 与流式同一处置：thought 与媒体同体时本分支先命中，
+				// 纯媒体分支不再执行，丢弃必须报出 droppedResponseMediaNote。
+				if p.InlineData != nil || p.FileData != nil {
+					notes = append(notes, droppedResponseMediaNote(p))
+				}
 			case p.Text != "":
 				text := stripNulText(p.Text)
 				if strings.ContainsRune(p.Text, 0) {
