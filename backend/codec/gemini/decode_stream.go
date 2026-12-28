@@ -137,6 +137,11 @@ type streamDecoder struct {
 	// 同款按候选索引跨帧去重计数经 Notes() 报出（GroundingSupportConfidenceDropNote）。
 	// 与动态检索置信分分账：那条是「是否触发搜索」，这条是「各来源对分段的支撑强度」。
 	droppedGroundingSupportConfidence map[int]bool
+	// droppedGroundingSupportRenderedParts 记携带接地分段渲染部件索引（groundingSupports[].
+	// renderedParts）的候选索引集合：IR 无槽位，与 droppedGroundingSupportConfidence
+	// 同款按候选索引跨帧去重计数经 Notes() 报出（GroundingSupportRenderedPartsDropNote）。
+	// 与逐源置信分分账：那条是「各来源对分段的支撑强度」，这条是「分段关联了哪些渲染部件」。
+	droppedGroundingSupportRenderedParts map[int]bool
 }
 
 type openBlock struct {
@@ -273,6 +278,10 @@ func (d *streamDecoder) Notes() []string {
 	if len(d.droppedGroundingSupportConfidence) > 0 {
 		notes = append(notes, codec.GroundingSupportConfidenceDropNote(len(d.droppedGroundingSupportConfidence)))
 		d.droppedGroundingSupportConfidence = nil
+	}
+	if len(d.droppedGroundingSupportRenderedParts) > 0 {
+		notes = append(notes, codec.GroundingSupportRenderedPartsDropNote(len(d.droppedGroundingSupportRenderedParts)))
+		d.droppedGroundingSupportRenderedParts = nil
 	}
 	return codec.DedupeNotes(notes)
 }
@@ -453,6 +462,14 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 				d.droppedGroundingSupportConfidence = map[int]bool{}
 			}
 			d.droppedGroundingSupportConfidence[cand.Index] = true
+		}
+		// 接地分段渲染部件索引（groundingSupports[].renderedParts）：IR 无槽位，
+		// 探测真载荷后按候选索引跨帧去重计数报出（GroundingSupportRenderedPartsDropNote）。
+		if groundingSupportRenderedPartsPayload(cand.GroundingMetadata) {
+			if d.droppedGroundingSupportRenderedParts == nil {
+				d.droppedGroundingSupportRenderedParts = map[int]bool{}
+			}
+			d.droppedGroundingSupportRenderedParts[cand.Index] = true
 		}
 		if cand.FinishReason != "" {
 			sr := convertFinishReason(cand.FinishReason)
@@ -892,6 +909,23 @@ func groundingSupportConfidencePayload(gm *wireGroundingMetadata) bool {
 	}
 	for _, s := range gm.GroundingSupports {
 		if len(s.ConfidenceScores) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// groundingSupportRenderedPartsPayload 判定候选的 groundingMetadata 是否真的带了接地分段
+// 渲染部件索引（任一 groundingSupports[].renderedParts 非空）。空壳（supports 为 []、
+// renderedParts 缺席/[]/null）不算载荷、不计数，避免朴素存在性判据的假阳性（与
+// groundingSupportConfidencePayload 空壳不计数同规，规则 a）。索引 0 是合法值，
+// 非空数组即真载荷。流式与非流式共用同一判据（规则 b）。
+func groundingSupportRenderedPartsPayload(gm *wireGroundingMetadata) bool {
+	if gm == nil {
+		return false
+	}
+	for _, s := range gm.GroundingSupports {
+		if len(s.RenderedParts) > 0 {
 			return true
 		}
 	}
@@ -1414,6 +1448,7 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	var groundingSearch int
 	var groundingRetrieval int
 	var groundingSupportConfidence int
+	var groundingSupportRenderedParts int
 	for _, cand := range w.Candidates {
 		if cand.Index != targetIdx {
 			// r377oc：与 chat 非流式同口径——只有带 content 的被丢候选才计
@@ -1605,6 +1640,10 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		if groundingSupportConfidencePayload(cand.GroundingMetadata) {
 			groundingSupportConfidence++
 		}
+		// 接地分段渲染部件索引：IR 无槽位，探测真载荷计数报出（与流式同判据）。
+		if groundingSupportRenderedPartsPayload(cand.GroundingMetadata) {
+			groundingSupportRenderedParts++
+		}
 	}
 	usableTool := hasUsableToolBlock(out.Content)
 	if malformedReason != "" && !usableTool {
@@ -1650,6 +1689,9 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	}
 	if groundingSupportConfidence > 0 {
 		notes = append(notes, codec.GroundingSupportConfidenceDropNote(groundingSupportConfidence))
+	}
+	if groundingSupportRenderedParts > 0 {
+		notes = append(notes, codec.GroundingSupportRenderedPartsDropNote(groundingSupportRenderedParts))
 	}
 	return out, codec.DedupeNotes(notes), nil
 }

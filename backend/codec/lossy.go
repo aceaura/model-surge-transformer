@@ -1633,6 +1633,22 @@ func GroundingSupportConfidenceDropNote(n int) string {
 		"dropped grounding support confidence scores from %d candidate(s): the internal response model has no slot for the upstream per-source confidence of each grounded segment, so the client cannot see how strongly each cited source supports the claim", n)
 }
 
+// GroundingSupportRenderedPartsDropNote gemini 上游接地分段渲染部件索引丢弃注记。官方
+// GroundingMetadata.groundingSupports[].renderedParts（Output only）是「这段接地文字
+// 关联了哪些渲染部件」的索引列表（指向 GroundingMetadata.rendered_parts，如图表/图像）：
+// IR 响应模型没有承载渲染部件索引的槽位（chat/responses/anthropic 的响应都装不下），
+// 此前未建模被静默吞掉。与 GroundingSupportConfidenceDropNote / SafetyRatingsDropNote
+// 同款「上游给了、IR 无槽位」处置：只探测真载荷并计数报出，不建模内容。n 是携带渲染
+// 部件索引的候选数（流式按候选索引跨帧去重——groundingMetadata 常在多帧重复携带全量；
+// 非流式计承载候选）。流式 Notes() 与非流式 DecodeResponseLossy 共用本措辞（规则 b）。
+// 与 GroundingSupportConfidenceDropNote 分账：那条报「各来源对分段支撑强度」的逐源
+// 置信分，这条报「分段关联了哪些渲染部件」的索引，二者可独立到达（只给渲染部件索引
+// 不带逐源置信分时也要报），故独立计数独立措辞。
+func GroundingSupportRenderedPartsDropNote(n int) string {
+	return fmt.Sprintf(
+		"dropped grounding support rendered parts from %d candidate(s): the internal response model has no slot for the upstream rendered-part indices of each grounded segment, so the client cannot see which rendered parts (such as charts or images) are associated with the claim", n)
+}
+
 // maxFinishDetail 是上游收尾原因原文的保留字节数。
 // 说明会落库进流水，而原文长度不受本服务控制。
 const maxFinishDetail = 200

@@ -1124,6 +1124,18 @@ type wireGroundingSupport struct {
 	// 那条报「是否触发搜索」的动态检索置信分，这条报「各来源对分段支撑强度」的
 	// 逐源置信分，二者可独立到达。只用于探测存在性，内容不进 IR。
 	ConfidenceScores []float64 `json:"confidenceScores,omitempty"`
+	// RenderedParts 是接地分段关联的渲染部件索引（官方 google-genai
+	// GroundingSupport.rendered_parts，Output only）：指向 GroundingMetadata
+	// 的 rendered_parts 列表，标明哪些渲染部件（如图表/图像）与这段接地文字
+	// 关联。IR 响应模型没有承载渲染部件索引的槽位（chat/responses/anthropic
+	// 的响应都装不下），此前未建模→json.Unmarshal 静默吞掉，与同结构里
+	// segment.text/groundingChunkIndices 已采集进 ir.Citation、confidenceScores
+	// 已探测报出的纪律不一致。故只探测真载荷并计数经
+	// GroundingSupportRenderedPartsDropNote 报出（与 GroundingSupportConfidenceDropNote
+	// 同款「上游给了、IR 无槽位」处置）；与那条分账：那条报「各来源对分段的
+	// 支撑强度」逐源置信分，这条报「分段关联了哪些渲染部件」索引，二者可独立
+	// 到达。只用于探测存在性，内容不进 IR。
+	RenderedParts []int `json:"renderedParts,omitempty"`
 }
 
 // UnmarshalJSON 兼容 protojson 的 snake_case 键 confidence_scores，camelCase 优先；
@@ -1139,6 +1151,9 @@ func (s *wireGroundingSupport) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	if err := applyProtoJSONKey(raw, "confidenceScores", "confidence_scores", &p.ConfidenceScores); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "renderedParts", "rendered_parts", &p.RenderedParts); err != nil {
 		return err
 	}
 	*s = wireGroundingSupport(p)
