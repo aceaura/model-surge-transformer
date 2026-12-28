@@ -418,8 +418,14 @@ func encodeMessage(m ir.Message, names *toolNameCursor, keepToolID bool) ([]wire
 		}
 	}
 
-	// 工具结果单独成一个 user content：本协议要求它与普通文本分开。
+	// 工具结果与普通文本同属一个 user 回合时放进同一条 user content：
+	// Gemini 原生允许同一 user content 内同时携带 functionResponse 与 text
+	//（入站解码亦如此解析），拆成两条连续 role=user 反而制造相邻同角色轮次。
 	if len(responseParts) > 0 {
+		if roleFor(m.Role) == roleUser {
+			out = append(out, wireContent{Role: roleUser, Parts: append(responseParts, parts...)})
+			return out, nil
+		}
 		out = append(out, wireContent{Role: roleUser, Parts: responseParts})
 	}
 	if len(parts) > 0 {
