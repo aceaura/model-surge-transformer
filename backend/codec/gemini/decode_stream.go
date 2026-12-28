@@ -1307,6 +1307,15 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 						Signature: p.ThoughtSignature, SignatureFrom: Name,
 					}})
 				}
+				// 同一 part 既带 text 又带媒体（inlineData/fileData）时，text 分支先
+				// 命中，下面的纯媒体分支不再执行——媒体仍按「响应方向不转发」丢弃，但
+				// 必须与纯媒体 part 同款报出 droppedResponseMediaNote（与流式 decodeParts
+				// 同一处置）。否则这次丢弃静默无声：客户端只看到文字，分不清「模型没画」
+				// 与「画了被我们丢了」。图像生成模型（gemini-2.5-flash-image 等）的收尾
+				// part 可能文图同体，正是这条路径。
+				if p.InlineData != nil || p.FileData != nil {
+					notes = append(notes, droppedResponseMediaNote(p))
+				}
 			case p.InlineData != nil || p.FileData != nil:
 				// 与流式同一处置、同一措辞。这个分支此前不存在，媒体 part
 				// 落到 switch 外面被静默跳过——连「丢了」都不在代码里。
