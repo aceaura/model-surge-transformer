@@ -1,7 +1,7 @@
 // Placement: backend/codec/r380pb_name_test.go
 // package codec_test
 //
-// 车道 B（消息参与者 name 字段跨族）候选测试，波次 W42 / r380-w42。
+// 车道 B（消息参与者 name 字段跨族）候选测试。
 //
 // 缺陷：chat 会话开始前的 system/developer 消息携带的发送者名（messages[].name）
 // 在上提为顶层系统提示（req.System 是块列表、无逐消息名字槽位）时被静默丢弃：
