@@ -33,6 +33,11 @@ func SniffMediaType(m *ir.Media) string {
 		return "image/jpeg"
 	case "application/x-pdf":
 		return "application/pdf"
+	case "audio/x-wav", "audio/vnd.wave":
+		// WAV 的常见别名：Apache 按 audio/x-wav 伺服 .wav（mime-db source:
+		// apache），audio/vnd.wave 是 IANA 注册别名。三个音频白名单都只列
+		// 规范名 audio/wav，不归一就把本可原生送达的 WAV 降级成文本占位。
+		return "audio/wav"
 	}
 	generic := bare == "application/octet-stream" || bare == "binary/octet-stream"
 	if m.MediaType != "" && !generic {
