@@ -91,7 +91,16 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 	if len(req.Tools) > 0 {
 		w.ParallelToolCalls = req.ParallelToolCalls
 	}
-	w.TopLogProbs = req.TopLogProbs
+	// OpenAI Responses 官方契约 top_logprobs 取值 0–20：超上限夹紧到 20、
+	// 负计数省略，避免原样转发拿上游 400（与 chat 编码同口径，且不回写调用方 IR）。
+	if req.TopLogProbs != nil {
+		if n := *req.TopLogProbs; n >= 0 {
+			if n > 20 {
+				n = 20
+			}
+			w.TopLogProbs = &n
+		}
+	}
 	// 本协议没有独立的 logprobs 开关，top_logprobs 兼任开关与档位。
 	// 客户端只给了开关时补一个最小档位：它表达的是「我要对数概率」，
 	// 丢掉等于让一个本协议满足得了的请求落空。取 1 而非更大值——

@@ -230,6 +230,22 @@ func DescribeLossy(req *ir.Request, name string, caps Capabilities) []string {
 	describeThinkingModernLossy(req, name, caps, note, filled, rewrote)
 	describeParamsLossy(req, name, caps, note, filled, unreturned)
 
+	// OpenAI 两系出站编码器会把 top_logprobs 夹紧到 [0,20] 并在 Chat 上强制
+	// logprobs=true（与 Gemini ResolveGeminiLogProbs 同口径）。编码在 EncodeRequest
+	// 内完成、不在 ShapeRequest 里，故在此按同一判据补齐改写/丢弃注记，避免静默改写。
+	if (name == ProtocolChatCompletions || name == ProtocolResponses) && req.TopLogProbs != nil {
+		if n := *req.TopLogProbs; n > 20 {
+			add("top_logprobs", fmt.Sprintf(
+				"replaced top_logprobs: count cannot exceed 20, clamped top_logprobs %d to 20 (candidates beyond 20 are not returned)", n))
+		} else if n < 0 {
+			add("top_logprobs", fmt.Sprintf(
+				"dropped top_logprobs (%s top_logprobs must be between 0 and 20: omitted negative count %d so the request is not rejected)", name, n))
+		} else if name == ProtocolChatCompletions && req.LogProbs != nil && !*req.LogProbs {
+			rewrote("logprobs", fmt.Sprintf(
+				"top_logprobs %d requires logprobs=true on OpenAI Chat, overrode logprobs=false so the requested candidates are returned", n))
+		}
+	}
+
 	describeBlocksLossy(req.System, name, caps, note)
 	for _, m := range req.Messages {
 		describeBlocksLossy(m.Content, name, caps, note)
