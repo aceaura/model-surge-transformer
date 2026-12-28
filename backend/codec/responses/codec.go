@@ -181,9 +181,10 @@ func (outboundCodec) Caps() codec.Capabilities {
 		// type=refusal content part 是本协议的拒绝正文槽位：同族往返原样
 		// 回到 refusal part，流式走 response.refusal.delta/.done 专属事件。
 		Refusal: true,
-		// LogProbs 为真只覆盖 top_logprobs：本协议无独立的 logprobs 开关，
-		// 给了 top_logprobs 即表示要对数概率。客户端只给了开关时出站补
-		// 一个档位（见 LogProbsViaTopN）。
+		// LogProbs 为真覆盖 top_logprobs 档位与 include 输出门控：本协议无独立
+		// 的 logprobs 布尔键，档位由 top_logprobs 表达、回不回由 include 的
+		// message.output_text.logprobs 门控。客户端只给了开关时出站补一个
+		// 档位并补门控（见 LogProbsViaTopN）。
 		LogProbs:        true,
 		LogProbsViaTopN: true,
 		// input_image 有 detail 层级，与 chat_completions 同名同义；

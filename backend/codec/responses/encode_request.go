@@ -101,13 +101,22 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 			w.TopLogProbs = &n
 		}
 	}
-	// 本协议没有独立的 logprobs 开关，top_logprobs 兼任开关与档位。
 	// 客户端只给了开关时补一个最小档位：它表达的是「我要对数概率」，
 	// 丢掉等于让一个本协议满足得了的请求落空。取 1 而非更大值——
 	// 客户端没说要几个，多取是花上游的算力与响应体。
 	if w.TopLogProbs == nil && req.LogProbs != nil && *req.LogProbs {
 		n := defaultTopLogProbs
 		w.TopLogProbs = &n
+	}
+	// top_logprobs 只定候选个数；对数概率回不回由 include 门控：官方契约
+	// 是 include:["message.output_text.logprobs"]（SDK 注释 "Include logprobs
+	// with assistant messages"）。客户端已显式打开概率开关（chat logprobs:true /
+	// gemini responseLogprobs:true 入站归一为 LogProbs=true）时，只补档位不补
+	// 门控等于上游照样不回 logprobs，意图静默落空。仅在开关显式为真时补门控：
+	// 同族只给 top_logprobs 的请求（客户端没经 include 表态）不替它补键，
+	// 维持「不替客户端造键」的既有契约。
+	if req.LogProbs != nil && *req.LogProbs {
+		w.Include = withIncluded(w.Include, includeOutputLogprobs)
 	}
 	w.Text = encodeText(req.ResponseFormat, req.Verbosity)
 
@@ -606,6 +615,11 @@ const includeReasoningSig = "reasoning.encrypted_content"
 // 取最小值：客户端说了「要对数概率」但没说要几个，多取是花上游的
 // 算力与响应体，而它没要求。
 const defaultTopLogProbs = 1
+
+// includeOutputLogprobs 是索要输出对数概率的 include 项名。
+//
+// top_logprobs 只定候选个数，回不回 logprobs 由这一项门控。
+const includeOutputLogprobs = "message.output_text.logprobs"
 
 // withIncluded 追加一个 include 项，已存在则原样返回。
 //
