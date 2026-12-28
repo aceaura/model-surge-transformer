@@ -727,6 +727,15 @@ type Request struct {
 	// Chat Completions 的 system 消息、Gemini 的 systemInstruction），
 	// IR 统一放这里，由 codec 决定落点。
 	System []Block `json:"system,omitempty"`
+	// SystemName 是上提进 System 的会话开始前 system/developer 消息携带的
+	// 发送者名（chat messages[].name）。System 是块列表、没有逐消息名字槽位，
+	// 上提时若不把名字单独收下来，同族 chat→chat 往返会把它静默丢掉，跨族
+	// 丢弃也无从计数报出（message.name 的丢损注记只数 Messages）。只有 chat
+	// 族有系统消息名字槽位：同族原样回写，跨族由 DescribeLossy 计入发送者名
+	// 丢损。多条前置 system/developer 各带不同名字时只保第一个（合并后的系统
+	// 提示只有一个名字槽位），其余冲突名由解码注记报出。值是参与者标识，
+	// 诊断不回显具体名字（与 Messages[].Name 同款纪律）。
+	SystemName string `json:"system_name,omitempty"`
 
 	Tools      []Tool      `json:"tools,omitempty"`
 	ToolChoice *ToolChoice `json:"tool_choice,omitempty"`

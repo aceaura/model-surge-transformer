@@ -2522,13 +2522,18 @@ func countToolResultFlattenedContent(req *ir.Request) int {
 
 // countMessageNames 数携带发送者名（message.name）的消息条数。
 // 该字段只由 chat_completions 解码器落进 IR、只由 chat_completions 编码器
-// 回写，故跨到其余族时整条丢失。
+// 回写，故跨到其余族时整条丢失。上提进 System 的前置 system/developer 消息
+// 名字单独收在 SystemName（System 是块列表无名字槽位），同样只 chat 族承载，
+// 跨族一并计入，否则那条名字会静默丢且注记漏数。
 func countMessageNames(req *ir.Request) int {
 	n := 0
 	for _, m := range req.Messages {
 		if m.Name != "" {
 			n++
 		}
+	}
+	if req.SystemName != "" {
+		n++
 	}
 	return n
 }

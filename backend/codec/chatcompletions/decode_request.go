@@ -247,6 +247,18 @@ func appendMessage(out *ir.Request, m wireMessage, seenConversation *bool) error
 		// 成 <system-reminder> 文本块放进 user 回合（与 Bifrost 一致）。
 		if !*seenConversation {
 			out.System = append(out.System, blocks...)
+			// 系统消息的发送者名（messages[].name）随上提单独收下：System 是
+			// 块列表没有名字槽位，不收则同族往返静默丢、跨族丢损也无从计数。
+			// 合并后的系统提示只有一个名字槽位，保第一个；后续不同的名字无处
+			// 安放，由解码注记报出（名字是参与者标识，不回显具体值）。
+			if m.Name != "" {
+				if out.SystemName == "" {
+					out.SystemName = m.Name
+				} else if out.SystemName != m.Name {
+					out.DecodeNotes = append(out.DecodeNotes,
+						"dropped an additional sender name on a leading system message: the merged system prompt carries a single sender name, only the first is kept")
+				}
+			}
 			return nil
 		}
 		wrapped := inlineSystemReminderBlocks(blocks)

@@ -53,7 +53,9 @@ func EncodeRequest(req *ir.Request) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("chatcompletions: system: %w", err)
 		}
-		w.Messages = append(w.Messages, wireMessage{Role: roleSystem, Content: content})
+		// 系统消息的发送者名原样带回（同族 chat→chat 往返保真）：解码上提时
+		// 收进 SystemName，这里回写，否则客户端给系统提示标的参与者名会静默丢。
+		w.Messages = append(w.Messages, wireMessage{Role: roleSystem, Name: req.SystemName, Content: content})
 	}
 
 	for i, m := range req.Messages {
