@@ -52,11 +52,13 @@ func shapeOpenAIReasoningSampling(req *ir.Request, name string, c *noteCollector
 		c.drop("top_logprobs", why)
 	}
 	// Chat Completions 目标：推理模型在推理开启时同样拒收 presence_penalty、
-	// frequency_penalty、seed、n>1 与 stop（上游 400 Unsupported parameter，
-	// 而非忽略）。依据 Azure OpenAI reasoning 文档的 unsupported 列表
+	// frequency_penalty、logit_bias、seed、n>1 与 stop（上游 400 Unsupported
+	// parameter，而非忽略）。依据 Azure OpenAI reasoning 文档的 unsupported 列表
 	// （presence_penalty/frequency_penalty 等）与 REST 参考「stop 不支持 o3/
-	// o4-mini」，以及 TrueFoundry AI Gateway 对 OpenAI 推理请求的同款丢弃清单
-	// （n(>1)/frequency_penalty/presence_penalty/stop/seed；n:1 为惰性值不丢）。
+	// o4-mini」，Microsoft Agent Framework OpenAIReasoningChatOptions 把 logit_bias
+	// 标注为推理模型不支持（logit_bias: None），以及 TrueFoundry AI Gateway 对
+	// OpenAI 推理请求的同款丢弃清单（n(>1)/frequency_penalty/presence_penalty/
+	// logit_bias/stop/seed；n:1 为惰性值不丢）。
 	// Responses 目标没有这些参数的线格式槽位（编码器本就不写、DescribeLossy
 	// 已报不支持），不在此重复剥离。effort=none 的放开由上方早退统一覆盖。
 	if name == ProtocolChatCompletions {
@@ -67,6 +69,10 @@ func shapeOpenAIReasoningSampling(req *ir.Request, name string, c *noteCollector
 		if req.FrequencyPenalty != nil {
 			req.FrequencyPenalty = nil
 			c.drop("frequency_penalty", why)
+		}
+		if len(req.LogitBias) > 0 {
+			req.LogitBias = nil
+			c.drop("logit_bias", why)
 		}
 		if req.Seed != nil {
 			req.Seed = nil
