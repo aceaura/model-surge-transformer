@@ -99,6 +99,11 @@ type streamDecoder struct {
 	// droppedLogprobs 携带 logprobs 的 output_text part 数：逐 token 概率
 	// 没有 IR 槽位，计数经 Notes() 报出。
 	droppedLogprobs int
+	// droppedCacheWriteTTL 携带缓存写入 TTL 档位细分（cache_write_tokens_details
+	// 的 ttl_30m_tokens/ttl_12h_tokens）的用量帧数：IR 的 TTL 槽位是 Anthropic
+	// 5m/1h 档，装不下 OpenAI 30m/12h 档，总量经 CacheWriteTokens 已保留、
+	// 档位归因丢失，计数经 Notes() 报出（与 LogProbsDropNote 同款处置）。
+	droppedCacheWriteTTL int
 	// droppedNonURLCites 是解码时跳过的「非 url_citation」标注数
 	//（file_citation / container_file_citation / file_path）：来源身份是文件/
 	// 容器下标而非 URL，IR.Citation 装不下。增量帧与终态快照两条路径都经
@@ -192,6 +197,10 @@ func (d *streamDecoder) Notes() []string {
 	if d.droppedLogprobs > 0 {
 		notes = append(notes, codec.LogProbsDropNote(d.droppedLogprobs))
 		d.droppedLogprobs = 0
+	}
+	if d.droppedCacheWriteTTL > 0 {
+		notes = append(notes, cacheWriteTTLDetailsDropNote(d.droppedCacheWriteTTL))
+		d.droppedCacheWriteTTL = 0
 	}
 	if d.droppedNonURLCites > 0 {
 		notes = append(notes, codec.NonURLCitationDropNote(d.droppedNonURLCites))
@@ -681,6 +690,9 @@ func (d *streamDecoder) complete(ev wireStreamEvent) []ir.Event {
 		if ev.Response != nil && ev.Response.Usage != nil {
 			u := convertUsage(*ev.Response.Usage)
 			d.usage = &u
+			if cacheWriteTTLDetailsGiven(*ev.Response.Usage) {
+				d.droppedCacheWriteTTL++
+			}
 		}
 		d.terminal.Usage = d.usage
 		if ev.Type != evFailed {
@@ -723,6 +735,9 @@ func (d *streamDecoder) complete(ev wireStreamEvent) []ir.Event {
 		if ev.Response.Usage != nil {
 			u := convertUsage(*ev.Response.Usage)
 			d.usage = &u
+			if cacheWriteTTLDetailsGiven(*ev.Response.Usage) {
+				d.droppedCacheWriteTTL++
+			}
 		}
 		d.stopReason = stopReasonFor(ev.Response)
 		if n := incompleteReasonDecodeNote(ev.Response); n != "" {
@@ -999,6 +1014,9 @@ func (d *streamDecoder) absorbFailed(ev wireStreamEvent) {
 		u := convertUsage(*ev.Response.Usage)
 		d.usage = &u
 		d.terminal.Usage = d.usage
+		if cacheWriteTTLDetailsGiven(*ev.Response.Usage) {
+			d.droppedCacheWriteTTL++
+		}
 	}
 	if fe := streamError(ev, ""); fe != nil && fe.Message != "" {
 		// 合并后的详情写进 ErrorCode 旁注由 TerminalInfo 反映，首条已发出的
@@ -1338,6 +1356,9 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	if n := incompleteReasonDecodeNote(&w); n != "" {
 		notes = append(notes, n)
 	}
+	if w.Usage != nil && cacheWriteTTLDetailsGiven(*w.Usage) {
+		notes = append(notes, cacheWriteTTLDetailsDropNote(1))
+	}
 	if hosted > 0 {
 		notes = append(notes, codec.HostedOutputItemsNote(hosted))
 	}
@@ -1541,6 +1562,26 @@ func streamError(ev wireStreamEvent, fallbackMsg string) *ir.Error {
 		b.Message = fallbackMsg
 	}
 	return codec.WithRetryAfter(convertError(0, &b), nil)
+}
+
+// cacheWriteTTLDetailsGiven 探测上游是否给了带实际 token 数的缓存写入 TTL
+// 档位细分（官方 input_tokens_details.cache_write_tokens_details 的
+// ttl_30m_tokens/ttl_12h_tokens）。IR 的 TTL 槽位是 Anthropic 的 5m/1h 档，
+// 装不下 OpenAI 的 30m/12h 档（硬映射会伪造计费归因）；总量已经由
+// CacheWriteTokens 保留，档位明细只探测计数经注记报出——与 LogProbsDropNote /
+// ModalityUsageDropNote 同款「上游给了、IR 无槽位」处置。两档全零视为没给：
+// 没有 token 就没有丢失的归因，计了会对常态零值误报。
+func cacheWriteTTLDetailsGiven(u wireUsage) bool {
+	d := u.InputTokensDetails
+	return d != nil && d.CacheWriteTokensDetails != nil &&
+		(d.CacheWriteTokensDetails.TTL30mTokens > 0 || d.CacheWriteTokensDetails.TTL12hTokens > 0)
+}
+
+// cacheWriteTTLDetailsDropNote 缓存写入 TTL 档位细分丢弃注记（聚合总量不丢）。
+// 流式 Notes() 与非流式 DecodeResponseLossy 共用同一措辞。
+func cacheWriteTTLDetailsDropNote(n int) string {
+	return fmt.Sprintf(
+		"dropped %d cache-write TTL breakdown(s) (ttl_30m_tokens/ttl_12h_tokens) from the upstream responses usage: the internal model's cache-write TTL slots are Anthropic's 5m/1h tiers and cannot represent OpenAI's 30m/12h tiers; aggregate cache_write_tokens remains preserved", n)
 }
 
 func convertUsage(u wireUsage) ir.Usage {

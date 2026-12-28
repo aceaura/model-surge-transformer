@@ -536,6 +536,20 @@ type wireInputDetails struct {
 	// 与 anthropic 的 cache_creation_input_tokens 同一位，不读就把对账
 	// 凭证弄丢；同族往返双向保留。
 	CacheWriteTokens int64 `json:"cache_write_tokens,omitempty"`
+	// CacheWriteTokensDetails 缓存写入 TTL 档位细分（官方
+	// input_tokens_details.cache_write_tokens_details，30m/12h 两档）。
+	// IR 的 TTL 槽位是 Anthropic 的 5m/1h 档，语义不同不能硬映射；
+	// 入站只探测其存在供损耗注记（总量经 CacheWriteTokens 已保留），
+	// 出站 renderUsage 不写该键（nil omitempty），线上字节不变。
+	CacheWriteTokensDetails *wireCacheWriteTokensDetails `json:"cache_write_tokens_details,omitempty"`
+}
+
+// wireCacheWriteTokensDetails 官方 Responses 缓存写入 TTL 档位细分。
+// OpenAI 的两档是 30m/12h（SDK InputTokensDetailsCacheWriteTokensDetails），
+// 与 Anthropic 的 5m/1h 不同档，IR 无对应槽位，只用于入站损耗探测。
+type wireCacheWriteTokensDetails struct {
+	TTL30mTokens int64 `json:"ttl_30m_tokens,omitempty"`
+	TTL12hTokens int64 `json:"ttl_12h_tokens,omitempty"`
 }
 
 // wireOutputDetails 的 reasoning_tokens 已含在 output_tokens 内，
