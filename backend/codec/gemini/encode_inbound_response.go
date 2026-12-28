@@ -404,7 +404,7 @@ func buildResponseBody(resp *ir.Response) ([]byte, responseBuildInfo, error) {
 			}
 			if !seenURI[c.URL] {
 				seenURI[c.URL] = true
-				cites = append(cites, wireCitationSource{URI: c.URL})
+				cites = append(cites, wireCitationSource{URI: c.URL, Title: c.Title})
 			}
 		}
 	}

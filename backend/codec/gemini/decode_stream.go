@@ -652,7 +652,7 @@ func candidateCitationsWithParts(c wireCandidate) ([]ir.Citation, []int) {
 	}
 	if c.CitationMetadata != nil {
 		for _, s := range c.CitationMetadata.CitationSources {
-			add(s.URI, "", "", -1)
+			add(s.URI, s.Title, "", -1)
 		}
 	}
 	if gm := c.GroundingMetadata; gm != nil {

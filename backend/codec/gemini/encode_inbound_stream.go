@@ -251,7 +251,7 @@ func (e *inboundStreamEncoder) encodeEvent(ev ir.Event) ([][]byte, error) {
 			}
 			if !e.seenCiteURI[c.URL] {
 				e.seenCiteURI[c.URL] = true
-				e.cites = append(e.cites, wireCitationSource{URI: c.URL})
+				e.cites = append(e.cites, wireCitationSource{URI: c.URL, Title: c.Title})
 			}
 		}
 		return nil, nil

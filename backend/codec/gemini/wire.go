@@ -864,6 +864,7 @@ type wireCitationMetadata struct {
 // 故探测计数经 CitationLicenseDropNote 报出（countCitationLicenses），不静默丢弃。
 type wireCitationSource struct {
 	URI        string `json:"uri,omitempty"`
+	Title      string `json:"title,omitempty"`
 	StartIndex int    `json:"startIndex,omitempty"`
 	EndIndex   int    `json:"endIndex,omitempty"`
 	License    string `json:"license,omitempty"`
