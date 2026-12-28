@@ -52,8 +52,9 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	out.StopSequences = stop
 
 	seenConversation := false
+	var legacy legacyFunctionCalls
 	for i, m := range w.Messages {
-		if err := appendMessage(out, m, &seenConversation); err != nil {
+		if err := appendMessage(out, m, &seenConversation, &legacy); err != nil {
 			return nil, badRequest(fmt.Sprintf("messages[%d]: %v", i, err))
 		}
 	}
@@ -229,11 +230,39 @@ func inlineSystemReminderBlocks(blocks []ir.Block) []ir.Block {
 	return out
 }
 
+// legacyFunctionCalls 追踪请求历史里的废弃 function_call（无原生 id）。
+// 解码期按 codec.SynthToolID 合成配对 id（与响应侧 DecodeResponse、gemini
+// 入站 functionCall 的合成同规），role:"function" 结果消息按函数名 FIFO 认领。
+// 废弃形态没有 tool_call_id：不合成则调用带空 id 出站（chat/anthropic/
+// responses 上游必填调用 id，400），结果也无处配对、被当孤儿降级。
+type legacyFunctionCalls struct {
+	seq     int
+	pending []legacyFunctionCall
+}
+
+type legacyFunctionCall struct {
+	name string
+	id   string
+}
+
+// answer 按函数名认领最早一个未应答的废弃调用；name 为空时不限名字。
+// 找不到返回空串：结果成孤儿，由 ir.Sanitize 降级成文本并注记，内容不丢。
+func (l *legacyFunctionCalls) answer(name string) string {
+	for i := range l.pending {
+		if name == "" || l.pending[i].name == name {
+			id := l.pending[i].id
+			l.pending = append(l.pending[:i], l.pending[i+1:]...)
+			return id
+		}
+	}
+	return ""
+}
+
 // appendMessage 把一条 wire 消息并入 IR。
 //
 // 本协议把系统提示、工具结果都表达为消息，而 IR 分别放在 System 字段与
 // 消息内的块，因此这里是一对多的展开而非逐条映射。
-func appendMessage(out *ir.Request, m wireMessage, seenConversation *bool) error {
+func appendMessage(out *ir.Request, m wireMessage, seenConversation *bool, legacy *legacyFunctionCalls) error {
 	switch m.Role {
 	case roleSystem, roleDeveloper:
 		blocks, err := decodeContent(m.Content)
@@ -275,7 +304,7 @@ func appendMessage(out *ir.Request, m wireMessage, seenConversation *bool) error
 	*seenConversation = true
 
 	switch m.Role {
-	case roleTool:
+	case roleTool, roleFunction:
 		blocks, err := decodeContent(m.Content)
 		if err != nil {
 			return err
@@ -286,10 +315,22 @@ func appendMessage(out *ir.Request, m wireMessage, seenConversation *bool) error
 		// 本协议没有失败标记字段，失败态是我们出站时写进正文的前缀，
 		// 这里认回来：不认的话换目标重试时模型会把失败当成功。
 		blocks, isErr := codec.AdoptToolResultError(blocks)
+		// 客户端/LiteLLM 可能在 tool_call_id 上带 __thought__ 签名后缀：
+		// 必须与 tool_use.id 同样剥净，否则配对键和 functionResponse.id 都被污染。
+		toolUseID := cleanThoughtCallID(m.ToolCallID)
+		sender := m.Name
+		if m.Role == roleFunction {
+			// 废弃 function 结果消息没有 tool_call_id：按函数名认领解码期
+			// 合成 id 的最近未应答废弃调用（FIFO，与 gemini 入站
+			// functionResponse 按名配合同规）。认领不到留空 id，由
+			// ir.Sanitize 降级成文本并注记，内容不丢。
+			toolUseID = legacy.answer(m.Name)
+			// 这里的 name 是函数名不是发送者名：不能落进消息级 Name，
+			// 否则函数名被伪造成参与者身份，还会挡住相邻同角色合并。
+			sender = ""
+		}
 		block := ir.Block{Type: ir.BlockToolResult, ToolResult: &ir.ToolResult{
-			// 客户端/LiteLLM 可能在 tool_call_id 上带 __thought__ 签名后缀：
-			// 必须与 tool_use.id 同样剥净，否则配对键和 functionResponse.id 都被污染。
-			ToolUseID: cleanThoughtCallID(m.ToolCallID),
+			ToolUseID: toolUseID,
 			Content:   blocks,
 			IsError:   isErr,
 		}}
@@ -300,7 +341,7 @@ func appendMessage(out *ir.Request, m wireMessage, seenConversation *bool) error
 		}
 		out.Messages = append(out.Messages, ir.Message{
 			Role:    ir.RoleUser,
-			Name:    m.Name,
+			Name:    sender,
 			Content: []ir.Block{block},
 		})
 		return nil
@@ -330,16 +371,26 @@ func appendMessage(out *ir.Request, m wireMessage, seenConversation *bool) error
 			blocks = append(blocks, ir.Block{Type: ir.BlockToolUse, ToolUse: toolUseFromCall(tc)})
 		}
 		if len(m.ToolCalls) == 0 && m.FunctionCall != nil {
-			// 废弃形态但载荷在手：name+arguments 直接进 IR（无 id 可带）。
-			// 不读则旧兼容上游的函数调用整段蒸发。tool_calls 同在时以
-			// tool_calls 为准，两槽位不重复进 IR。name 为空不丢整条——与流式
-			// announcePending 同款补 unknown_tool 占位，否则历史里「决定调用
-			// 工具却没给名字」的调用会在此静默蒸发，模型看不到自己调用过。
+			// 废弃形态但载荷在手：name+arguments 直接进 IR。不读则旧兼容
+			// 上游的函数调用整段蒸发。tool_calls 同在时以 tool_calls 为准，
+			// 两槽位不重复进 IR。name 为空不丢整条——与流式 announcePending
+			// 同款补 unknown_tool 占位，否则历史里「决定调用工具却没给名字」
+			// 的调用会在此静默蒸发，模型看不到自己调用过。
 			name := m.FunctionCall.Name
 			if name == "" {
 				name = unknownToolName
 			}
+			// 废弃形态没有原生 id：解码期合成配对 id（响应侧 DecodeResponse
+			// 对 legacy function_call 早已同款合成）。带空 id 出站时
+			// chat/anthropic/responses 上游必填调用 id，整条请求 400；
+			// 空 id 也不进配对索引，随后的结果消息会被当孤儿降级。
+			// seq 全请求递增：前后两轮的同一函数名因此拿到不同 id，
+			// 不会撞成「重复 tool_use」把结果配错轮次。
+			legacy.seq++
+			id := codec.SynthToolID("chat-legacy-in", name, legacy.seq)
+			legacy.pending = append(legacy.pending, legacyFunctionCall{name: name, id: id})
 			blocks = append(blocks, ir.Block{Type: ir.BlockToolUse, ToolUse: &ir.ToolUse{
+				ID:    id,
 				Name:  name,
 				Input: m.FunctionCall.Arguments,
 			}})

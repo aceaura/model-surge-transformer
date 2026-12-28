@@ -459,12 +459,15 @@ type wireErrorEnvelope struct {
 }
 
 // 角色名。developer 是 system 的新写法，解码时等同处理。
+// function 是 tool 的废弃前身（deprecated 函数调用的结果消息，
+// 用 name 而非 tool_call_id 标识所应答的函数），解码时配对后等同处理。
 const (
 	roleSystem    = "system"
 	roleDeveloper = "developer"
 	roleUser      = "user"
 	roleAssistant = "assistant"
 	roleTool      = "tool"
+	roleFunction  = "function"
 )
 
 const (
