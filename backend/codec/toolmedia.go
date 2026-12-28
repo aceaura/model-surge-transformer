@@ -1,6 +1,8 @@
 package codec
 
 import (
+	"strings"
+
 	"github.com/aceaura/model-surge-transformer/backend/ir"
 )
 
@@ -49,4 +51,69 @@ func SplitToolResultMedia(blocks []ir.Block) (kept, media []ir.Block) {
 func ToolResultMediaMovedNote(name string) string {
 	return "rewrote tool_result content (" + name + " cannot express it: " +
 		"its tool result payload carries text only, media moved into a following user turn)"
+}
+
+// FoldToolResultThinking 把工具结果内层的非加密 thinking 块折成普通文本块，
+// 同时去掉空 thinking 与涂抹块（跨族文本槽位既装不下签名也装不下密文）。
+//
+// 与 moveToolResultMedia 一样集中在整形阶段：三个 ToolResultTextOnly 目标里，
+// chat 的 encodeContent 遇到 thinking 会直接报错拒掉整轮，responses/gemini 的
+// joinText 又会把 thinking 正文静默漏掉。折叠后与 anthropic_text_guard.go 的
+// 同族处置口径一致，模型仍能读到工具附带的推理正文。
+//
+// 无 thinking 块时原样返回同一 slice 且 changed=false，不做无谓拷贝。
+func FoldToolResultThinking(blocks []ir.Block) (out []ir.Block, changed bool) {
+	hasThinking := false
+	for _, b := range blocks {
+		if b.Type == ir.BlockThinking {
+			hasThinking = true
+			break
+		}
+	}
+	if !hasThinking {
+		return blocks, false
+	}
+	out = make([]ir.Block, 0, len(blocks))
+	for _, b := range blocks {
+		if b.Type != ir.BlockThinking {
+			out = append(out, b)
+			continue
+		}
+		if b.Thinking != nil && !b.Thinking.Redacted && strings.TrimSpace(b.Thinking.Text) != "" {
+			out = append(out, ir.Block{
+				Type: ir.BlockText, Text: b.Thinking.Text,
+				CacheCtl: b.CacheCtl, CacheTTL: b.CacheTTL,
+			})
+		}
+	}
+	return out, true
+}
+
+// foldToolResultThinking 在 ShapeRequest 内把文本型工具结果目标（chat / responses /
+// gemini，caps.ToolResultTextOnly 为真）的 thinking 内层块折成文本。anthropic 不在此列：
+// 它的同族清洗已由 shapeAnthropicToolResultInnerContent 负责并保留自身注记口径。
+// 只调用一次，重复整形幂等（折出的纯文本块不含 thinking，第二趟不再产生注记）。
+func foldToolResultThinking(req *ir.Request, caps Capabilities, c *noteCollector) {
+	if !caps.ToolResultTextOnly {
+		return
+	}
+	changed := false
+	for i := range req.Messages {
+		m := &req.Messages[i]
+		for j := range m.Content {
+			b := &m.Content[j]
+			if b.Type != ir.BlockToolResult || b.ToolResult == nil || len(b.ToolResult.Content) == 0 {
+				continue
+			}
+			folded, did := FoldToolResultThinking(b.ToolResult.Content)
+			if did {
+				b.ToolResult.Content = folded
+				changed = true
+			}
+		}
+	}
+	if changed {
+		c.replaceLoss("tool result thinking blocks",
+			"target tool result carries text only, folded non-redacted thinking text into plain text blocks and omitted redacted or empty thinking blocks")
+	}
 }

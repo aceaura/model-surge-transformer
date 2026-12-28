@@ -33,6 +33,7 @@ func ShapeRequest(req *ir.Request, name string, caps Capabilities) []string {
 	c := &noteCollector{name: name, model: req.Model}
 	ensureNonEmptyMessages(req, c)
 	moveToolResultMedia(req, caps, c)
+	foldToolResultThinking(req, caps, c)
 	shapeTools(req, caps, c)
 	shapeResponseFormatObjectSchema(req, caps, c)
 	if name == ProtocolAnthropic {
