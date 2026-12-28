@@ -34,7 +34,11 @@ func ResponseEvents(resp *Response) []Event {
 	}
 	usage := resp.Usage
 	out = append(out, Event{Type: EvMessageDelta, StopReason: resp.StopReason,
-		StopSequence: resp.StopSequence, StopDetails: resp.StopDetails, Usage: &usage})
+		StopSequence: resp.StopSequence, StopDetails: resp.StopDetails, Usage: &usage,
+		// anthropic 上下文编辑回执随收尾帧投影：官方流式把它放在 message_delta
+		// 帧顶层，整份响应路径没有真流式的 message_delta 可承载，漏掉它同族往返
+		// 会丢 applied_edits 裁剪明细。
+		AnthropicContextManagement: resp.AnthropicContextManagement})
 	return append(out, Event{Type: EvMessageStop})
 }
 

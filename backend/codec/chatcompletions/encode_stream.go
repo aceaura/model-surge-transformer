@@ -120,6 +120,11 @@ type streamEncoder struct {
 	// 专属维度）被丢标记：本协议响应没有 diagnostics 槽位。官方只随 message_start
 	// 抵达，带到即置位，Notes() 报一次。
 	droppedDiagnostics bool
+	// droppedContextManagement anthropic 上下文编辑回执（beta Message.
+	// context_management={applied_edits}，anthropic 专属维度）被丢标记：本协议响应
+	// 没有 context_management 槽位。官方随 message_delta 帧顶层抵达，带到即置位，
+	// Notes() 报一次。
+	droppedContextManagement bool
 	// droppedAudio 完整音频输出（chat 非流式响应投影而来）被丢标记：
 	// SSE delta 没有官方音频槽位，本体、转写与回放 id 一起消失。
 	droppedAudio bool
@@ -203,6 +208,12 @@ func (e *streamEncoder) Notes() []string {
 	if e.droppedDiagnostics {
 		notes = append(notes, codec.ResponseAnthropicDiagnosticsDropNote())
 		e.droppedDiagnostics = false
+	}
+	// anthropic 上下文编辑回执只随 message_delta 抵达一次，报出即抽干，避免
+	// 二次 Notes() 重复报出（与 sibling droppedDiagnostics 同款纪律）。
+	if e.droppedContextManagement {
+		notes = append(notes, codec.ResponseAnthropicContextManagementDropNote())
+		e.droppedContextManagement = false
 	}
 	if e.droppedAudio {
 		notes = append(notes, codec.AudioOutputDropNote())
@@ -587,6 +598,10 @@ func (e *streamEncoder) Encode(ev ir.Event) ([][]byte, error) {
 	case ir.EvMessageDelta:
 		if ev.Audio != nil {
 			e.droppedAudio = true
+		}
+		// anthropic 上下文编辑回执本协议装不下，只记到达位、收尾报出（不回填）。
+		if len(ev.AnthropicContextManagement) > 0 && string(ev.AnthropicContextManagement) != "null" {
+			e.droppedContextManagement = true
 		}
 		if ev.StopReason != "" {
 			e.stopReason = ev.StopReason

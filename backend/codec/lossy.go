@@ -1689,6 +1689,22 @@ func ResponseAnthropicDiagnosticsDropNote() string {
 	return "dropped the upstream request-level diagnostics receipt: this protocol's response has no diagnostics field, so a client that requested prompt-cache divergence reporting via diagnostics.previous_message_id cannot see the cache_miss_reason explaining why the cache prefix was not reused"
 }
 
+// ResponseAnthropicContextManagementDropNote 是 anthropic 上下文编辑回执丢失的说明。
+// 该回执（官方 beta Message.context_management={applied_edits}）由客户端在请求侧用
+// context_management.edits（clear_tool_uses_20250919 / clear_thinking_20251015 等）
+// 主动索要裁剪，上游据此回填实际施加的编辑明细（每条 edit 的 type 与
+// cleared_input_tokens / cleared_tool_uses / cleared_thinking_turns 计数）。仅
+// anthropic 一族响应有 context_management 槽位，chat_completions / responses / gemini
+// 都没有，故跨族投影来的回执整体丢弃：索要过上下文裁剪的客户端看不到上游究竟清掉了
+// 多少 tool_use / thinking 回合与多少 input token，无法核对裁剪是否生效、按裁剪后的
+// 窗口规划下一轮。与 ResponseAnthropicDiagnosticsDropNote 同属「anthropic 专属回显被
+// 外族丢」一档，非流式与流式两条路径共用。回执正文属会话内容，不进说明。同款对称
+// 防御：字段一旦非空即照实报，空值绝不误报——实践中外族客户端无从索要（请求侧无对应
+// 槽位、丢弃另由 describeRequestLossy 报出），故这条几乎不可达，只为字段非空时不静默。
+func ResponseAnthropicContextManagementDropNote() string {
+	return "dropped the upstream context-management receipt: this protocol's response has no context_management field, so a client that requested context editing via context_management.edits cannot see the applied_edits reporting how many tool uses / thinking turns and input tokens the upstream cleared"
+}
+
 // ResponseModerationDropNote 是上游审核回执丢失的说明。审核回执（官方 chat 的
 // ChatCompletion.moderation、responses 的 response.moderation）是 chat/responses
 // 两族专属的响应级槽位，由上游内容安全侧产出、不是客户端回声：开了 moderated

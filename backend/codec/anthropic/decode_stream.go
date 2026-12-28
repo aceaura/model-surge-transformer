@@ -33,6 +33,10 @@ type streamDecoder struct {
 	terminalUsage    *ir.Usage
 	deltaPromptMask  uint8
 	terminal         ir.TerminalInfo
+	// contextManagement 暂存 message_delta 帧顶层的上下文编辑回执（官方
+	// BetaRawMessageDeltaEvent.context_management）：回执随终止帧抵达，但进度帧
+	// 也可能先带，先收下、合并进终止 EvMessageDelta 统一交付，避免早退分支丢掉。
+	contextManagement json.RawMessage
 	// notes 记录改写说明，走响应侧诊断通道。
 	notes []string
 	// droppedUnknown 不认识的事件型/delta 型计数：静默丢弃会让官方新增的
@@ -164,7 +168,7 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 			out.Container = decodeContainer(ev.Message.Container)
 			// 诊断回执随 message_start 的完整 Message 抵达（官方 Delta 无此字段），
 			// 原文透传进 IR，同族回写、跨族由有损诊断报出。
-			out.AnthropicDiagnostics = normalizeDiagnostics(ev.Message.Diagnostics)
+			out.AnthropicDiagnostics = normalizeRawReceipt(ev.Message.Diagnostics)
 			u := convertUsage(ev.Message.Usage)
 			out.Usage = &u
 			tu := u
@@ -356,6 +360,11 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 			d.deltaPromptMask |= mask
 			d.terminal.Usage = d.terminalUsage
 		}
+		// 上下文编辑回执在 message_delta 帧顶层（不在 delta 内）：先收下，
+		// 进度帧早退也不丢，合并进终止 EvMessageDelta 统一交付。显式 null 归一为没给。
+		if len(ev.ContextManagement) > 0 && string(ev.ContextManagement) != "null" {
+			d.contextManagement = ev.ContextManagement
+		}
 		// 官方聚合器对 message_delta 的 stop_reason 是直接覆盖赋值：中段
 		// stop_reason:null 的进度帧会把已确认的 stop_reason 洗回 None。
 		// 因此只把携带非空 stop_reason 的终止帧作为 EvMessageDelta 交出，
@@ -377,6 +386,7 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 		out.StopSequence = adoptStopSequence(out.StopReason, ev.Delta.StopSequence)
 		out.Container = decodeContainer(ev.Delta.Container)
 		out.StopDetails = decodeStopDetails(ev.Delta.StopDetails)
+		out.AnthropicContextManagement = d.contextManagement
 		out.Usage = d.usage
 		out.DeltaPromptUsageMask = d.deltaPromptMask
 		d.sawBusinessStop = true
@@ -577,7 +587,11 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	// 在请求侧用 diagnostics.previous_message_id 索要（ir.Request.Diagnostics），
 	// 上游在此回填缓存失配归因。显式 null（未索要或后台比对未完成）归一为没给，
 	// 同族 anthropic→anthropic 逐字回写，跨族无槽位由有损诊断报出。
-	out.AnthropicDiagnostics = normalizeDiagnostics(w.Diagnostics)
+	out.AnthropicDiagnostics = normalizeRawReceipt(w.Diagnostics)
+	// 上下文编辑回执（beta Message.context_management={applied_edits}）原文透传：
+	// 客户端在请求侧用 context_management.edits 索要裁剪，上游在此回填实际施加的
+	// 编辑明细。显式 null 归一为没给，同族逐字回写，跨族无槽位由有损诊断报出。
+	out.AnthropicContextManagement = normalizeRawReceipt(w.ContextManagement)
 	blocks, err := decodeBlocks(w.Content)
 	if err != nil {
 		return nil, nil, ir.NewError(ir.ErrUpstream, 0, "",
@@ -816,11 +830,12 @@ func decodeStopDetails(sd *wireStopDetails) *ir.StopDetails {
 	return out
 }
 
-// normalizeDiagnostics 把上游响应侧 diagnostics 原文归一：缺席或显式 null 都视为
-// 没给（返回 nil），避免 4 字节字面量被当成有效回执写回线上或触发跨族注记。
-// 非空对象（如 {cache_miss_reason:...} 或 {cache_miss_reason:null}——后者表示
-// 已索要、后台比对未完成）原样保留，同族逐字往返。
-func normalizeDiagnostics(raw json.RawMessage) json.RawMessage {
+// normalizeRawReceipt 把上游响应侧回执原文（diagnostics / context_management 等
+// RawMessage 透传字段）归一：缺席或显式 null 都视为没给（返回 nil），避免 4 字节
+// 字面量被当成有效回执写回线上或触发跨族注记。非空对象（如 diagnostics 的
+// {cache_miss_reason:null}——表示已索要、后台比对未完成，或 context_management 的
+// {applied_edits:[...]}）原样保留，同族逐字往返。
+func normalizeRawReceipt(raw json.RawMessage) json.RawMessage {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil
 	}

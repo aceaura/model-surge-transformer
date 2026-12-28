@@ -74,6 +74,13 @@ type Event struct {
 	// EvMessageStart 上有意义、也只随首帧流转。仅 anthropic 一族有槽位，跨族
 	// 出站不投影，由各自的响应侧有损诊断报出。
 	AnthropicDiagnostics json.RawMessage `json:"anthropic_diagnostics,omitempty"`
+	// AnthropicContextManagement 是 anthropic 响应级上下文编辑回执（beta
+	// Message.context_management={applied_edits}，语义同 ir.Response.
+	// AnthropicContextManagement）。官方流式把它放在 message_delta 帧顶层
+	//（BetaRawMessageDeltaEvent.context_management，不在 delta 内），故只在
+	// EvMessageDelta 上有意义、也只随收尾帧流转。仅 anthropic 一族有槽位，跨族
+	// 出站不投影，由各自的响应侧有损诊断报出。
+	AnthropicContextManagement json.RawMessage `json:"anthropic_context_management,omitempty"`
 	// Audio 非流式完整响应转事件流时随 EvMessageStart 携带。所有流式客户端
 	// 协议都没有官方的完整音频槽位，各编码器收下它只为记账并报出丢失。
 	Audio      *AudioOutput `json:"audio,omitempty"`

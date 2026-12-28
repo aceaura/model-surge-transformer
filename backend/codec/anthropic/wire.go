@@ -327,6 +327,10 @@ type wireResponse struct {
 	// 原文透传，同族回写兑现、跨族丢弃由诊断报出（理由见 ir.Response.
 	// AnthropicDiagnostics）。显式 null（未索要诊断或比对未完成）在解码侧归一为没给。
 	Diagnostics json.RawMessage `json:"diagnostics,omitempty"`
+	// ContextManagement 上下文编辑回执（官方 beta Message.context_management=
+	// {applied_edits}）：原文透传，同族回写兑现、跨族丢弃由诊断报出（理由见
+	// ir.Response.AnthropicContextManagement）。显式 null 在解码侧归一为没给。
+	ContextManagement json.RawMessage `json:"context_management,omitempty"`
 }
 
 // wireUsage 建模官方 Usage（message_start 与非流式响应的完整用量）。
@@ -420,6 +424,9 @@ type messageDeltaEvent struct {
 	Type  string                 `json:"type"`
 	Delta *streamDelta           `json:"delta"`
 	Usage *wireMessageDeltaUsage `json:"usage"`
+	// ContextManagement 上下文编辑回执：官方 message_delta 帧顶层槽位
+	//（BetaRawMessageDeltaEvent.context_management），同族原样回写。
+	ContextManagement json.RawMessage `json:"context_management,omitempty"`
 }
 
 // 以下 out* 结构是出站流式帧的编码专用形状：官方 model_fields 中 required 的
@@ -527,6 +534,9 @@ type streamEvent struct {
 	Delta    *streamDelta    `json:"delta,omitempty"`
 	Usage    *wireUsage      `json:"usage,omitempty"`
 	Error    *wireError      `json:"error,omitempty"`
+	// ContextManagement 上下文编辑回执：官方把它放在 message_delta 帧顶层
+	//（BetaRawMessageDeltaEvent.context_management），不在 delta 内。原文透传。
+	ContextManagement json.RawMessage `json:"context_management,omitempty"`
 }
 
 type streamMsg struct {

@@ -76,6 +76,12 @@ func (inboundCodec) EncodeResponseLossy(resp *ir.Response) ([]byte, []string, er
 	if len(resp.AnthropicDiagnostics) > 0 && string(resp.AnthropicDiagnostics) != "null" {
 		notes = append(notes, codec.ResponseAnthropicDiagnosticsDropNote())
 	}
+	// anthropic 上下文编辑回执（beta Message.context_management={applied_edits}）是
+	// anthropic 专属：本协议响应没有 context_management 槽位，索要过上下文裁剪的客户端
+	// 看不到 applied_edits 明细。空/显式 null 不报。
+	if len(resp.AnthropicContextManagement) > 0 && string(resp.AnthropicContextManagement) != "null" {
+		notes = append(notes, codec.ResponseAnthropicContextManagementDropNote())
+	}
 	// 容器文件引用块（container_upload）同理：本协议没有 file_id 槽位，
 	// 编码器整块跳过，丢了要报出来。
 	if n := codec.CountResponseContainerUploads(resp); n > 0 {

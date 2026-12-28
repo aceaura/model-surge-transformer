@@ -270,6 +270,11 @@ func (a *Aggregator) Add(ev Event) {
 		if len(ev.Metadata) > 0 {
 			a.resp.ClientMetadata = ev.Metadata
 		}
+		// anthropic 上下文编辑回执随 message_delta 帧顶层抵达（官方
+		// BetaRawMessageDeltaEvent.context_management），非空才覆盖，缺这一维的帧不清零。
+		if len(ev.AnthropicContextManagement) > 0 {
+			a.resp.AnthropicContextManagement = ev.AnthropicContextManagement
+		}
 		if ev.Usage != nil {
 			a.mergeUsage(*ev.Usage, ev.DeltaPromptUsageMask)
 		}

@@ -67,6 +67,7 @@ type inboundStreamEncoder struct {
 	droppedContainer               bool
 	droppedAudio                   bool
 	sawDiagnostics                 bool
+	sawContextManagement           bool
 	sawPromptCacheDiag             bool
 	sawModeration                  bool
 	sawClientMetadata              bool
@@ -324,6 +325,9 @@ func (e *inboundStreamEncoder) mergeMetaEvents(ev ir.Event) {
 	}
 	if len(ev.AnthropicDiagnostics) > 0 && string(ev.AnthropicDiagnostics) != "null" {
 		e.sawDiagnostics = true
+	}
+	if len(ev.AnthropicContextManagement) > 0 && string(ev.AnthropicContextManagement) != "null" {
+		e.sawContextManagement = true
 	}
 	if len(ev.PromptCacheDiagnostics) > 0 && string(ev.PromptCacheDiagnostics) != "null" {
 		e.sawPromptCacheDiag = true
@@ -617,6 +621,9 @@ func (e *inboundStreamEncoder) Notes() []string {
 	}
 	if e.sawDiagnostics {
 		notes = append(notes, codec.ResponseAnthropicDiagnosticsDropNote())
+	}
+	if e.sawContextManagement {
+		notes = append(notes, codec.ResponseAnthropicContextManagementDropNote())
 	}
 	if e.droppedUploads > 0 {
 		notes = append(notes, codec.ContainerUploadDropNote(e.droppedUploads))

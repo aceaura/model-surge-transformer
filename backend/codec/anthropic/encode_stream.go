@@ -856,6 +856,9 @@ func (e *streamEncoder) messageDelta(ev ir.Event) ([]byte, error) {
 			Container:    encodeContainerInfo(ev.Container),
 			StopDetails:  encodeStopDetails(ev.StopDetails),
 		},
+		// 上下文编辑回执是本家维度（官方随 message_delta 帧顶层下发），同族直接
+		// 回写；跨族客户端的入站编码器没有这个槽位，由各自的 Notes() 报出。
+		ContextManagement: ev.AnthropicContextManagement,
 	}
 	if out.Delta.StopReason == "" {
 		out.Delta.StopReason = "end_turn"
@@ -1043,6 +1046,9 @@ func EncodeResponse(resp *ir.Response) ([]byte, error) {
 		// 请求级诊断回执同族原样回写（跨族到不了这里——别的入站编码器没有这个
 		// 槽位，丢弃由 DescribeResponseClientMetaLoss 报出）。
 		Diagnostics: resp.AnthropicDiagnostics,
+		// 上下文编辑回执同族原样回写（跨族到不了这里——别的入站编码器没有这个
+		// 槽位，丢弃由各自的响应侧有损诊断报出）。
+		ContextManagement: resp.AnthropicContextManagement,
 	}
 	// 实际执行档位回显：官方置于 usage.service_tier，不是 Message 顶层。
 	// 跨族按回显值集翻译，装不下的（OpenAI 系的 flex/scale/fast/ultrafast

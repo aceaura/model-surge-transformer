@@ -288,6 +288,19 @@ type Response struct {
 	// 官方仅在完整 Message 上带它（流式随 message_start 抵达，message_delta 的
 	// Delta 无此字段），故只随 EvMessageStart 流转。
 	AnthropicDiagnostics json.RawMessage `json:"anthropic_diagnostics,omitempty"`
+	// AnthropicContextManagement 是 anthropic 响应侧的上下文编辑回执（官方
+	// beta Message.context_management={applied_edits:[...]}，beta context-management）。
+	// 它是 ir.Request.ContextManagement（客户端用 clear_tool_uses_20250919 /
+	// clear_thinking_20251015 等 edits 主动索要裁剪）的回执半边：上游在推理前就地
+	// 裁剪本次请求自带的历史后，在此回填实际施加的编辑明细（每条 edit 的 type 与
+	// cleared_input_tokens / cleared_tool_uses / cleared_thinking_turns 计数）。
+	// 仅 anthropic 一族响应有槽位承载它，与请求侧 ContextManagement 配对。
+	// applied_edits 是判别式联合（clear_tool_uses_20250919 / clear_thinking_20251015，
+	// 值域在演进），原文透传不建模。同族 anthropic→anthropic 逐字往返，跨族无槽位
+	// 由有损诊断报出。官方把回执放在完整 Message 上（非流式响应顶层），流式则随
+	// message_delta 帧顶层抵达（官方 BetaRawMessageDeltaEvent.context_management，
+	// 不在 delta 内），故只随 EvMessageDelta 流转。显式 null 归一为没给。
+	AnthropicContextManagement json.RawMessage `json:"anthropic_context_management,omitempty"`
 	// ResponsesModeration 上游响应侧的审核结果回执（官方 responses 的
 	// response.moderation 与 chat 的 ChatCompletion.moderation，均 nullable）。
 	// 开了 moderated completions 的客户端靠它门控输入/输出审核结果。responses 与

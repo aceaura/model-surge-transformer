@@ -245,6 +245,11 @@ func (inboundCodec) EncodeResponseLossy(resp *ir.Response) ([]byte, []string, er
 		if len(resp.AnthropicDiagnostics) > 0 && string(resp.AnthropicDiagnostics) != "null" {
 			notes = append(notes, codec.ResponseAnthropicDiagnosticsDropNote())
 		}
+		// anthropic 上下文编辑回执同理是 anthropic 专属：本协议响应没有
+		// context_management 槽位，索要过上下文裁剪的客户端看不到 applied_edits 明细。
+		if len(resp.AnthropicContextManagement) > 0 && string(resp.AnthropicContextManagement) != "null" {
+			notes = append(notes, codec.ResponseAnthropicContextManagementDropNote())
+		}
 	}
 	if n := codec.CountResponseContainerUploads(resp); n > 0 {
 		notes = append(notes, codec.ContainerUploadDropNote(n))
