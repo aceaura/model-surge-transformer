@@ -621,6 +621,37 @@ func decodeInboundGenerationConfig(g *wireGenerateCfg, out *ir.Request) {
 			}
 		}
 	}
+	// 较新的 generationConfig 级生成旋钮 audioTimestamp / enableAffectiveDialog /
+	// mediaResolution（官方 google-genai GenerationConfig 证实存在）：IR 无对应
+	// 维度，跨族转发必然落空，同族也不承载。与 safetySettings / cachedContent /
+	// multiSpeakerVoiceConfig 同纪律：收下、不转发、报出，避免客户端显式开启的
+	// 音频时间戳 / 情感对话 / 媒体分辨率档被静默吞掉。
+	if note := geminiNewGenerationKnobsDropNote(g); note != "" {
+		out.DecodeNotes = append(out.DecodeNotes, note)
+	}
+}
+
+// geminiNewGenerationKnobsDropNote 把入站 generationConfig 里较新的三个生成旋钮
+// 压成一条丢弃注记（键名=值，便于定位）。三者都只在客户端显式给了时才计入：
+// bool 指针非 nil、mediaResolution 非空。值为官方枚举/布尔，非敏感串，照实回显。
+// 排序固定（audioTimestamp → enableAffectiveDialog → mediaResolution）保证同一组
+// 设置产生同一措辞，可被 DedupeNotes 去重、恰好报出一次。
+func geminiNewGenerationKnobsDropNote(g *wireGenerateCfg) string {
+	var pairs []string
+	if g.AudioTimestamp != nil {
+		pairs = append(pairs, fmt.Sprintf("audioTimestamp=%t", *g.AudioTimestamp))
+	}
+	if g.EnableAffectiveDialog != nil {
+		pairs = append(pairs, fmt.Sprintf("enableAffectiveDialog=%t", *g.EnableAffectiveDialog))
+	}
+	if g.MediaResolution != "" {
+		pairs = append(pairs, "mediaResolution="+g.MediaResolution)
+	}
+	if len(pairs) == 0 {
+		return ""
+	}
+	return "dropped gemini generationConfig " + strings.Join(pairs, ", ") +
+		": IR carries no audio-timestamp, affective-dialog or generation-level media-resolution dimension, these gemini-specific settings do not reach the upstream"
 }
 
 // lowercaseSchemaTypes 把 Gemini OpenAPI Schema（工具 parameters 与 responseSchema）

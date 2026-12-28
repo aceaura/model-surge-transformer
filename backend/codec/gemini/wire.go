@@ -538,6 +538,16 @@ type wireGenerateCfg struct {
 	// omitempty 保证出站请求字节不变。跨族有损说明仍由 DescribeLossy 负责。
 	ResponseModalities []string          `json:"responseModalities,omitempty"`
 	SpeechConfig       *wireSpeechConfig `json:"speechConfig,omitempty"`
+	// AudioTimestamp / EnableAffectiveDialog / MediaResolution 是较新的
+	// generationConfig 级生成旋钮（官方 google-genai GenerationConfig 证实：
+	// audio_timestamp bool、enable_affective_dialog bool、media_resolution
+	// MediaResolution 枚举）。与 ResponseModalities/SpeechConfig 同纪律：只作
+	// 入站解码报出丢弃，IR 无对应维度，出站编码器从不填，omitempty 保证出站
+	// 请求字节不变。注意 mediaResolution 这里是 generationConfig 级（全局默认），
+	// 与 Part 级 wirePart.MediaResolution 是两条独立维度。
+	AudioTimestamp        *bool  `json:"audioTimestamp,omitempty"`
+	EnableAffectiveDialog *bool  `json:"enableAffectiveDialog,omitempty"`
+	MediaResolution       string `json:"mediaResolution,omitempty"`
 }
 
 // wireSpeechConfig 是 generationConfig.speechConfig 的入站子集。
@@ -572,19 +582,22 @@ func (c *wireGenerateCfg) UnmarshalJSON(data []byte) error {
 		TopPSnake            *float64 `json:"top_p"`
 		// 同名 JSON tag 的外层字段优先于嵌入 plain 内的 *int 字段：
 		// 官方 google-genai SDK 的 top_k 注解是 Optional[float]，线上发 "topK":40.0。
-		TopKFloat               json.RawMessage   `json:"topK"`
-		TopKSnake               json.RawMessage   `json:"top_k"`
-		StopSequencesSnake      []string          `json:"stop_sequences"`
-		ThinkingConfigSnake     *wireThinkinCfg   `json:"thinking_config"`
-		CandidateCountSnake     *int              `json:"candidate_count"`
-		ResponseLogprobsSnake   *bool             `json:"response_logprobs"`
-		ResponseMimeTypeSnake   string            `json:"response_mime_type"`
-		ResponseSchemaSnake     json.RawMessage   `json:"response_schema"`
-		ResponseJSONSchemaSnk   json.RawMessage   `json:"response_json_schema"`
-		PresencePenaltySnake    *float64          `json:"presence_penalty"`
-		FrequencyPenaltySnake   *float64          `json:"frequency_penalty"`
-		ResponseModalitiesSnake []string          `json:"response_modalities"`
-		SpeechConfigSnake       *wireSpeechConfig `json:"speech_config"`
+		TopKFloat                  json.RawMessage   `json:"topK"`
+		TopKSnake                  json.RawMessage   `json:"top_k"`
+		StopSequencesSnake         []string          `json:"stop_sequences"`
+		ThinkingConfigSnake        *wireThinkinCfg   `json:"thinking_config"`
+		CandidateCountSnake        *int              `json:"candidate_count"`
+		ResponseLogprobsSnake      *bool             `json:"response_logprobs"`
+		ResponseMimeTypeSnake      string            `json:"response_mime_type"`
+		ResponseSchemaSnake        json.RawMessage   `json:"response_schema"`
+		ResponseJSONSchemaSnk      json.RawMessage   `json:"response_json_schema"`
+		PresencePenaltySnake       *float64          `json:"presence_penalty"`
+		FrequencyPenaltySnake      *float64          `json:"frequency_penalty"`
+		ResponseModalitiesSnake    []string          `json:"response_modalities"`
+		SpeechConfigSnake          *wireSpeechConfig `json:"speech_config"`
+		AudioTimestampSnake        *bool             `json:"audio_timestamp"`
+		EnableAffectiveDialogSnake *bool             `json:"enable_affective_dialog"`
+		MediaResolutionSnake       string            `json:"media_resolution"`
 	}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
@@ -639,6 +652,15 @@ func (c *wireGenerateCfg) UnmarshalJSON(data []byte) error {
 	}
 	if c.SpeechConfig == nil {
 		c.SpeechConfig = aux.SpeechConfigSnake
+	}
+	if c.AudioTimestamp == nil {
+		c.AudioTimestamp = aux.AudioTimestampSnake
+	}
+	if c.EnableAffectiveDialog == nil {
+		c.EnableAffectiveDialog = aux.EnableAffectiveDialogSnake
+	}
+	if c.MediaResolution == "" {
+		c.MediaResolution = aux.MediaResolutionSnake
 	}
 	return nil
 }
