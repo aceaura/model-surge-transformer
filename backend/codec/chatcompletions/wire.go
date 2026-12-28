@@ -330,6 +330,17 @@ type wireFunctionCall struct {
 type wireTool struct {
 	Type     string          `json:"type"`
 	Function wireFunctionDef `json:"function"`
+	// Custom 是 type=="custom" 的嵌套声明槽（官方 ChatCompletionCustomToolParam：
+	// {type:"custom",custom:{name,description,format}}）。名字在 custom.name 而非
+	// function.name：跳过不支持类型时注记从这里取名，否则官方形态的注记成了
+	// skipped tool ""，客户端无从分辨被丢的是哪一件声明。
+	Custom *wireCustomToolDef `json:"custom,omitempty"`
+}
+
+// wireCustomToolDef 只取注记点名所需的 name；description/format 随整条声明
+// 一并跳过（不支持类型），不在 IR 工具定义里建模。
+type wireCustomToolDef struct {
+	Name string `json:"name"`
 }
 
 type wireFunctionDef struct {

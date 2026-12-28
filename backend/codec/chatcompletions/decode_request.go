@@ -85,8 +85,15 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 		if t.Type != "" && t.Type != "function" {
 			// 同 responses：静默跳过让客户端无从分辨「声明被丢」与
 			// 「模型不愿调」。空 type 是省略写法，等同 function，不出说明。
+			// 点名优先 function.name（兼容 type 与 function 槽并给的写法）；
+			// 官方 custom 声明的名字在嵌套 custom.name，function 槽为空，
+			// 回落到它，注记才指得出被丢的是哪一件（否则恒为 skipped tool ""）。
+			name := t.Function.Name
+			if name == "" && t.Custom != nil {
+				name = t.Custom.Name
+			}
 			out.DecodeNotes = append(out.DecodeNotes, fmt.Sprintf(
-				"skipped tool %q: unsupported type %q", t.Function.Name, t.Type))
+				"skipped tool %q: unsupported type %q", name, t.Type))
 			continue
 		}
 		out.Tools = append(out.Tools, ir.Tool{
