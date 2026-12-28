@@ -515,15 +515,22 @@ func (d *wireFunctionDecl) UnmarshalJSON(data []byte) error {
 
 type wireToolConfig struct {
 	FunctionCallingConfig *wireFuncCallCfg `json:"functionCallingConfig,omitempty"`
+	// RetrievalConfig 只用于报出丢弃注记：IR 没有检索位置/语言偏置维度
+	// （官方 google-genai types.RetrievalConfig：lat_lng={latitude,longitude} /
+	// language_code），与 safetySettings 同纪律——收下、不转发、报出。
+	// 原文透传不解析进类型化结构，键名兼容在注记函数里做。
+	RetrievalConfig json.RawMessage `json:"retrievalConfig,omitempty"`
 }
 
 // UnmarshalJSON 同时接受 functionCallingConfig / function_calling_config，
 // camelCase 优先（Google proto transcoding 两种键名都合法）。
+// retrievalConfig / retrieval_config 同款双名兼容。
 func (c *wireToolConfig) UnmarshalJSON(data []byte) error {
 	type plain wireToolConfig
 	var aux struct {
 		plain
 		FunctionCallingConfigSnake *wireFuncCallCfg `json:"function_calling_config"`
+		RetrievalConfigSnake       json.RawMessage  `json:"retrieval_config"`
 	}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
@@ -531,6 +538,9 @@ func (c *wireToolConfig) UnmarshalJSON(data []byte) error {
 	*c = wireToolConfig(aux.plain)
 	if c.FunctionCallingConfig == nil && aux.FunctionCallingConfigSnake != nil {
 		c.FunctionCallingConfig = aux.FunctionCallingConfigSnake
+	}
+	if len(c.RetrievalConfig) == 0 && len(aux.RetrievalConfigSnake) > 0 {
+		c.RetrievalConfig = aux.RetrievalConfigSnake
 	}
 	return nil
 }

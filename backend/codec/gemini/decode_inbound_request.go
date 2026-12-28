@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/aceaura/model-surge-transformer/backend/codec"
@@ -298,6 +299,9 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 
 	out.Tools = decodeInboundTools(w.Tools, &out.DecodeNotes)
 	out.ToolChoice = decodeInboundToolChoice(w.ToolConfig, &out.DecodeNotes)
+	if note := retrievalConfigDropNote(w.ToolConfig); note != "" {
+		out.DecodeNotes = append(out.DecodeNotes, note)
+	}
 	decodeInboundGenerationConfig(w.GenerationConfig, out)
 
 	if w.CachedContent != "" {
@@ -522,6 +526,85 @@ func decodeInboundToolChoice(tc *wireToolConfig, notes *[]string) *ir.ToolChoice
 		*notes = append(*notes, fmt.Sprintf("folded unknown gemini toolConfig mode %q to auto", cfg.Mode))
 		return &ir.ToolChoice{Mode: ir.ToolChoiceAuto, AllowedTools: allowed}
 	}
+}
+
+// retrievalConfigDropNote 把入站 toolConfig.retrievalConfig 压成一条丢弃注记。
+//
+// IR 没有检索位置/语言偏置维度（官方 google-genai types.RetrievalConfig：
+// lat_lng={latitude,longitude} / language_code，供检索类工具按用户位置与语言
+// 偏置结果），跨族转发必然落空，同族 gemini 出站也不承载（encodeToolConfig
+// 只重建 functionCallingConfig）；但「客户端显式要求按某位置/语言偏置检索」
+// 与「没提要求」是两种意图，静默吞掉会让调用方以为偏置生效了。与
+// safetySettings/cachedContent/imageConfig 同纪律：收下、不转发、按 键=值
+// 报出。子键 latLng/languageCode 各收 camel 与 proto snake 别名（camelCase
+// 优先；官方 SDK 线上形态正是外 camel retrievalConfig + 内 snake lat_lng/
+// language_code）；latitude/longitude 单词键两名同名。排序固定保证同一组
+// 设置产生同一措辞（可被 DedupeNotes 去重）。null/缺席/空壳（无任何点名值）
+// 不算丢弃、不报注记，避免朴素存在性判据的假阳性（与 imageConfig 空壳不计数
+// 同规）；显式给出的 0 坐标是合法 WGS84 值，照常计入。非空对象只带未点名
+// 子键时仍报出存在性并列出键名，绝不静默丢弃。
+func retrievalConfigDropNote(tc *wireToolConfig) string {
+	if tc == nil {
+		return ""
+	}
+	trimmed := bytes.TrimSpace(tc.RetrievalConfig)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return ""
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &m); err != nil || len(m) == 0 {
+		return ""
+	}
+	pairs := make([]string, 0, 3)
+	latLng, ok := m["latLng"]
+	if !ok {
+		latLng, ok = m["lat_lng"]
+	}
+	if ok {
+		var ll struct {
+			Latitude  *float64 `json:"latitude"`
+			Longitude *float64 `json:"longitude"`
+		}
+		if err := json.Unmarshal(latLng, &ll); err == nil {
+			if ll.Latitude != nil {
+				pairs = append(pairs, "latitude="+strconv.FormatFloat(*ll.Latitude, 'g', -1, 64))
+			}
+			if ll.Longitude != nil {
+				pairs = append(pairs, "longitude="+strconv.FormatFloat(*ll.Longitude, 'g', -1, 64))
+			}
+		}
+	}
+	lang, ok := m["languageCode"]
+	if !ok {
+		lang, ok = m["language_code"]
+	}
+	if ok {
+		var s string
+		if err := json.Unmarshal(lang, &s); err == nil && s != "" {
+			pairs = append(pairs, "languageCode="+s)
+		}
+	}
+	if len(pairs) == 0 {
+		// 空壳（latLng:{} / languageCode:"" / 全 null）不计；只带未点名子键的
+		// 非空对象仍报出存在性并列出键名，绝不静默丢弃。
+		unknown := make([]string, 0, len(m))
+		for k := range m {
+			switch k {
+			case "latLng", "lat_lng", "languageCode", "language_code":
+				continue
+			}
+			unknown = append(unknown, k)
+		}
+		if len(unknown) == 0 {
+			return ""
+		}
+		sort.Strings(unknown)
+		return "dropped toolConfig.retrievalConfig from gemini request: IR carries no retrieval-location dimension (" +
+			strings.Join(unknown, ", ") + ")"
+	}
+	sort.Strings(pairs)
+	return "dropped toolConfig.retrievalConfig from gemini request: IR carries no retrieval-location dimension (" +
+		strings.Join(pairs, ", ") + ")"
 }
 
 func decodeInboundGenerationConfig(g *wireGenerateCfg, out *ir.Request) {
