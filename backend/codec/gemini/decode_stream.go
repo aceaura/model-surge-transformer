@@ -381,7 +381,9 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 		// 解码器同款载荷感知判据，见 hasGeminiLogProbsPayload）。空壳对象
 		// （topCandidates/chosenCandidates 皆空）不算丢弃、不计数——朴素存在性判据
 		// 会把它误报成 LogProbsDropNote（假阳性，违反规则 a）。
-		if hasGeminiLogProbsPayload(cand.LogprobsResult) {
+		// avgLogprobs 标量均值是同一维度的独立回执：只带均值（明细缺席/空壳）
+		// 同样是真载荷，非 nil 即计（0 是合法均值），与明细同候选只计一次。
+		if hasGeminiLogProbsPayload(cand.LogprobsResult) || cand.AvgLogprobs != nil {
 			d.droppedLogprobs++
 		}
 		// 按类别内容安全评级：IR 无结构化槽位，探测计数报出（与 logprobsResult
@@ -1427,8 +1429,9 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 			}
 		}
 		// 逐 token 对数概率：与流式同一载荷感知判据（hasGeminiLogProbsPayload），
-		// 空壳对象不计数，避免假阳性 LogProbsDropNote（规则 a/b）。
-		if hasGeminiLogProbsPayload(cand.LogprobsResult) {
+		// 空壳对象不计数，避免假阳性 LogProbsDropNote（规则 a/b）。avgLogprobs
+		// 标量均值同维独立回执：非 nil 即真载荷（0 是合法均值），同候选只计一次。
+		if hasGeminiLogProbsPayload(cand.LogprobsResult) || cand.AvgLogprobs != nil {
 			logprobs++
 		}
 		// 按类别内容安全评级：IR 无结构化槽位，探测计数报出（与流式同判据）。

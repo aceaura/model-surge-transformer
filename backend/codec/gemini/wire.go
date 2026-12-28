@@ -809,6 +809,9 @@ func (c *wireCandidate) UnmarshalJSON(data []byte) error {
 	if err := applyProtoJSONKey(raw, "safetyRatings", "safety_ratings", &p.SafetyRatings); err != nil {
 		return err
 	}
+	if err := applyProtoJSONKey(raw, "avgLogprobs", "avg_logprobs", &p.AvgLogprobs); err != nil {
+		return err
+	}
 	*c = wireCandidate(p)
 	return nil
 }
@@ -838,6 +841,14 @@ type wireCandidate struct {
 	// 对象不算丢弃、不计数，避免朴素存在性判据的假阳性。不建模内部结构：只需知道
 	// 「有没有真载荷」，不需解析内容。
 	LogprobsResult json.RawMessage `json:"logprobsResult,omitempty"`
+	// AvgLogprobs 是上游按 responseLogprobs=true 算出的候选平均对数概率
+	// （官方 Candidate.avgLogprobs，Output only，float）。它与 logprobsResult
+	// 是两条独立回执：上游可以只回标量均值而不带逐 token 明细（或明细为空壳）。
+	// 此前未建模→json.Unmarshal 静默吞掉，候选只带 avgLogprobs 时连
+	// LogProbsDropNote 都不报，与同候选上 logprobsResult/safetyRatings 都已
+	// 建模报出的纪律不一致。指针：0 是合法均值（概率 1），omitempty 区分不了
+	// 「没给」与「给了 0」，非 nil 即真载荷。IR 无槽位，只探测计数报出。
+	AvgLogprobs *float64 `json:"avgLogprobs,omitempty"`
 	// UrlContextMetadata 是 url_context 工具的检索确认（Output only）：上游
 	// 成功取回的 URL 是来源归属（与 groundingChunks.web 同维），此前未建模→
 	// json.Unmarshal 静默吞掉，与 Round 33 对 citationMetadata/groundingMetadata
