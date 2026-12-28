@@ -41,6 +41,11 @@ type streamDecoder struct {
 	seenCallIDs map[string]struct{}
 	usedToolIDs map[string]struct{}
 	messageID   string
+	// model 记上游回显的 modelVersion。与 messageID 同属晚到身份：首帧可能
+	// 只带 usageMetadata（无 responseId/modelVersion），到后续帧才出现。逐帧
+	// 非空覆盖，经终止 EvMessageDelta 带回聚合器（两处都收），避免首帧缺身份
+	// 时 EvMessageStart 只发一次就定格成空 model。
+	model       string
 	callCounter int
 	// partialStack 保存当前尚未闭合的 progressive functionCall 槽位（按顺序块
 	// 模型通常 0 或 1 个；新开有名 progressive 块前先收口旧槽位避免块交错）。
@@ -283,6 +288,9 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 	if frame.ResponseID != "" {
 		d.messageID = frame.ResponseID
 	}
+	if frame.ModelVersion != "" {
+		d.model = frame.ModelVersion
+	}
 	out = append(out, d.start(frame)...)
 
 	if frame.UsageMetadata != nil {
@@ -411,7 +419,7 @@ func (d *streamDecoder) start(frame wireResponse) []ir.Event {
 	return []ir.Event{{
 		Type:      ir.EvMessageStart,
 		MessageID: d.messageID,
-		Model:     frame.ModelVersion,
+		Model:     d.model,
 	}}
 }
 
@@ -1108,7 +1116,8 @@ func (d *streamDecoder) Finish() []ir.Event {
 	}
 	out := d.closeAllPartialTools()
 	out = append(out, d.closeCurrent()...)
-	delta := ir.Event{Type: ir.EvMessageDelta, StopReason: d.stopReason, Usage: d.usage, ServiceTier: d.serviceTier}
+	delta := ir.Event{Type: ir.EvMessageDelta, StopReason: d.stopReason, Usage: d.usage, ServiceTier: d.serviceTier,
+		MessageID: d.messageID, Model: d.model}
 	if delta.StopReason == "" {
 		delta.StopReason = ir.StopEndTurn
 	}

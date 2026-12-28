@@ -243,6 +243,16 @@ func (a *Aggregator) Add(ev Event) {
 		if ev.SystemFingerprint != "" {
 			a.resp.SystemFingerprint = ev.SystemFingerprint
 		}
+		// 响应身份（id/model）与档位/指纹同属「两处都收」的晚到元数据：
+		// gemini 上游首帧可能只带 usageMetadata（无 responseId/modelVersion），
+		// 身份到后续帧才出现。解码器把晚到身份经终止 EvMessageDelta 带回，
+		// 这里非空覆盖，缺这一维的帧不清零，避免聚合响应丢 id/model。
+		if ev.MessageID != "" {
+			a.resp.ID = ev.MessageID
+		}
+		if ev.Model != "" {
+			a.resp.Model = ev.Model
+		}
 		// anthropic 的 container 回显也可能落在 message_delta 上。
 		a.mergeContainer(ev.Container)
 		// responses 响应侧回执真流式时随终止帧抵达（response.completed 的
