@@ -203,6 +203,15 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 						IsError:   isErr,
 					},
 				})
+				if p.ThoughtSignature != "" {
+					// functionResponse part 上的 thoughtSignature 与 text/媒体 part
+					// 同款处置（r371aa）：用紧随的仅签名思考块承载，同族往返并回
+					// functionResponse part 自身，跨族由统一签名门控剥离并报诊断。
+					// 此前这一维被整段静默丢弃，续话凭据蒸发且无注记。
+					blocks = append(blocks, ir.Block{Type: ir.BlockThinking, Thinking: &ir.Thinking{
+						Signature: p.ThoughtSignature, SignatureFrom: Name,
+					}})
+				}
 
 			case p.Thought:
 				blocks = append(blocks, ir.Block{

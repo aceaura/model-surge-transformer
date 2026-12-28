@@ -340,9 +340,12 @@ func encodeMessage(m ir.Message, names *toolNameCursor, keepToolID bool) ([]wire
 			// （inlineData/fileData）part 之后，回填为该 part 自身的 thoughtSignature：
 			// 入站解码对「非思考 text part / 媒体 part 带 thoughtSignature」产出的正是
 			// [BlockText|BlockMedia, 仅签名 BlockThinking]，这样同族往返逐形还原，
-			// 不把签名挪成独立的 thought:true part。
+			// 不把签名挪成独立的 thought:true part。functionResponse part 上的签名
+			// （入站产出 [BlockToolResult, 仅签名 BlockThinking]）同理并回 functionResponse
+			// part 自身——它落在 responseParts 队列，故 parts 并接失败时再试 responseParts。
 			if part.Text == "" && part.ThoughtSignature != "" &&
-				mergeSigIntoPrevPart(&parts, part.ThoughtSignature) {
+				(mergeSigIntoPrevPart(&parts, part.ThoughtSignature) ||
+					mergeSigIntoPrevPart(&responseParts, part.ThoughtSignature)) {
 				continue
 			}
 			parts = append(parts, part)
@@ -442,22 +445,25 @@ func encodeMessage(m ir.Message, names *toolNameCursor, keepToolID bool) ([]wire
 }
 
 // mergeSigIntoPrevPart 把仅签名块的签名并回紧邻的上一个可承接签名的 part
-// （纯文本 part 或 inlineData/fileData 媒体 part）。入站解码对「text/媒体 part
-// 带 thoughtSignature」产出的正是 [BlockText|BlockMedia, 仅签名 BlockThinking]，
-// 并回原 part 才能同族往返逐形还原。已带签名、思考 part、工具调用/结果与不透明
-// raw 一律不并，避免跨块错位挂接。
+// （纯文本 part、inlineData/fileData 媒体 part，或 functionResponse part）。入站
+// 解码对「text/媒体/functionResponse part 带 thoughtSignature」产出的正是
+// [BlockText|BlockMedia|BlockToolResult, 仅签名 BlockThinking]，并回原 part 才能
+// 同族往返逐形还原。已带签名、思考 part、工具调用（functionCall）与不透明 raw
+// 一律不并，避免跨块错位挂接。functionResponse 只出现在 responseParts 队列，
+// 对 parts 的既有并接行为不变；本扩展仅让 responseParts 侧的并接得以命中。
 func mergeSigIntoPrevPart(parts *[]wirePart, sig string) bool {
 	if sig == "" || len(*parts) == 0 {
 		return false
 	}
 	last := &(*parts)[len(*parts)-1]
 	if last.Thought || last.ThoughtSignature != "" ||
-		last.FunctionCall != nil || last.FunctionResponse != nil || len(last.raw) > 0 {
+		last.FunctionCall != nil || len(last.raw) > 0 {
 		return false
 	}
 	isText := last.Text != ""
 	isMedia := last.InlineData != nil || last.FileData != nil
-	if !isText && !isMedia {
+	isFunctionResponse := last.FunctionResponse != nil
+	if !isText && !isMedia && !isFunctionResponse {
 		return false
 	}
 	last.ThoughtSignature = sig
