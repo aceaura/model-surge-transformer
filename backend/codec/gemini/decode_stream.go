@@ -132,6 +132,11 @@ type streamDecoder struct {
 	// droppedGroundingSearch 同款按候选索引跨帧去重计数经 Notes() 报出
 	// （GroundingRetrievalDropNote）。与检索回执分账：二者可独立到达。
 	droppedGroundingRetrieval map[int]bool
+	// droppedGroundingSupportConfidence 记携带接地分段逐源置信分（groundingSupports[].
+	// confidenceScores）的候选索引集合：IR 无槽位，与 droppedGroundingRetrieval
+	// 同款按候选索引跨帧去重计数经 Notes() 报出（GroundingSupportConfidenceDropNote）。
+	// 与动态检索置信分分账：那条是「是否触发搜索」，这条是「各来源对分段的支撑强度」。
+	droppedGroundingSupportConfidence map[int]bool
 }
 
 type openBlock struct {
@@ -264,6 +269,10 @@ func (d *streamDecoder) Notes() []string {
 	if len(d.droppedGroundingRetrieval) > 0 {
 		notes = append(notes, codec.GroundingRetrievalDropNote(len(d.droppedGroundingRetrieval)))
 		d.droppedGroundingRetrieval = nil
+	}
+	if len(d.droppedGroundingSupportConfidence) > 0 {
+		notes = append(notes, codec.GroundingSupportConfidenceDropNote(len(d.droppedGroundingSupportConfidence)))
+		d.droppedGroundingSupportConfidence = nil
 	}
 	return codec.DedupeNotes(notes)
 }
@@ -436,6 +445,14 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 				d.droppedGroundingRetrieval = map[int]bool{}
 			}
 			d.droppedGroundingRetrieval[cand.Index] = true
+		}
+		// 接地分段逐源置信分（groundingSupports[].confidenceScores）：IR 无槽位，
+		// 探测真载荷后按候选索引跨帧去重计数报出（GroundingSupportConfidenceDropNote）。
+		if groundingSupportConfidencePayload(cand.GroundingMetadata) {
+			if d.droppedGroundingSupportConfidence == nil {
+				d.droppedGroundingSupportConfidence = map[int]bool{}
+			}
+			d.droppedGroundingSupportConfidence[cand.Index] = true
 		}
 		if cand.FinishReason != "" {
 			sr := convertFinishReason(cand.FinishReason)
@@ -862,6 +879,23 @@ func groundingRetrievalPayload(gm *wireGroundingMetadata) bool {
 		return false
 	}
 	return gm.RetrievalMetadata.GoogleSearchDynamicRetrievalScore != nil
+}
+
+// groundingSupportConfidencePayload 判定候选的 groundingMetadata 是否真的带了接地分段
+// 逐源置信分（任一 groundingSupports[].confidenceScores 非空）。空壳（supports 为 []、
+// confidenceScores 缺席/[]/null）不算载荷、不计数，避免朴素存在性判据的假阳性（与
+// groundingRetrievalPayload 空壳不计数同规，规则 a）。0 是合法置信分（「完全不置信」），
+// 非空数组即真载荷。流式与非流式共用同一判据（规则 b）。
+func groundingSupportConfidencePayload(gm *wireGroundingMetadata) bool {
+	if gm == nil {
+		return false
+	}
+	for _, s := range gm.GroundingSupports {
+		if len(s.ConfidenceScores) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // hasGeminiLogProbsPayload 判定候选的 logprobsResult 是否真的带了逐 token 概率载荷。
@@ -1379,6 +1413,7 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	var citationPublicationDates int
 	var groundingSearch int
 	var groundingRetrieval int
+	var groundingSupportConfidence int
 	for _, cand := range w.Candidates {
 		if cand.Index != targetIdx {
 			// r377oc：与 chat 非流式同口径——只有带 content 的被丢候选才计
@@ -1566,6 +1601,10 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		if groundingRetrievalPayload(cand.GroundingMetadata) {
 			groundingRetrieval++
 		}
+		// 接地分段逐源置信分：IR 无槽位，探测真载荷计数报出（与流式同判据）。
+		if groundingSupportConfidencePayload(cand.GroundingMetadata) {
+			groundingSupportConfidence++
+		}
 	}
 	usableTool := hasUsableToolBlock(out.Content)
 	if malformedReason != "" && !usableTool {
@@ -1608,6 +1647,9 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	}
 	if groundingRetrieval > 0 {
 		notes = append(notes, codec.GroundingRetrievalDropNote(groundingRetrieval))
+	}
+	if groundingSupportConfidence > 0 {
+		notes = append(notes, codec.GroundingSupportConfidenceDropNote(groundingSupportConfidence))
 	}
 	return out, codec.DedupeNotes(notes), nil
 }

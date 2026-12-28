@@ -1617,6 +1617,22 @@ func GroundingRetrievalDropNote(n int) string {
 		"dropped grounding retrieval metadata from %d candidate(s): the internal response model has no slot for the upstream dynamic-retrieval confidence score, so the client cannot see how likely a Google Search query was judged to help answer the prompt", n)
 }
 
+// GroundingSupportConfidenceDropNote gemini 上游接地分段逐源置信分丢弃注记。官方
+// GroundingMetadata.groundingSupports[].confidenceScores（Output only）是「每个接地
+// 来源对这段文字支撑强度」的逐源置信分（[0,1]，与 groundingChunkIndices 等长一一
+// 对应，1 最置信）：IR 响应模型没有承载逐源置信分的槽位（chat/responses/anthropic
+// 的响应都装不下），此前未建模被静默吞掉。与 GroundingRetrievalDropNote /
+// SafetyRatingsDropNote 同款「上游给了、IR 无槽位」处置：只探测真载荷并计数报出，
+// 不建模内容。n 是携带逐源置信分的候选数（流式按候选索引跨帧去重——groundingMetadata
+// 常在多帧重复携带全量；非流式计承载候选）。流式 Notes() 与非流式 DecodeResponseLossy
+// 共用本措辞（规则 b）。与 GroundingRetrievalDropNote 分账：那条报「是否触发搜索」
+// 的动态检索置信分，这条报「各来源对分段支撑强度」的逐源置信分，二者可独立到达
+// （只给逐源置信分不带动态检索分时也要报），故独立计数独立措辞。
+func GroundingSupportConfidenceDropNote(n int) string {
+	return fmt.Sprintf(
+		"dropped grounding support confidence scores from %d candidate(s): the internal response model has no slot for the upstream per-source confidence of each grounded segment, so the client cannot see how strongly each cited source supports the claim", n)
+}
+
 // maxFinishDetail 是上游收尾原因原文的保留字节数。
 // 说明会落库进流水，而原文长度不受本服务控制。
 const maxFinishDetail = 200

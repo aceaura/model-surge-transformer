@@ -1113,6 +1113,36 @@ func (r *wireRetrievalMetadata) UnmarshalJSON(data []byte) error {
 type wireGroundingSupport struct {
 	Segment               *wireGroundingSegment `json:"segment,omitempty"`
 	GroundingChunkIndices []int                 `json:"groundingChunkIndices,omitempty"`
+	// ConfidenceScores 是接地分段对各引用来源的逐源置信分（官方 google-genai
+	// GroundingSupport.confidence_scores，Output only）：与 groundingChunkIndices
+	// 等长一一对应，[0,1]，1 最置信。IR 响应模型没有承载逐源置信分的槽位
+	// （chat/responses/anthropic 的响应都装不下），此前未建模→json.Unmarshal
+	// 静默吞掉，与同结构里 segment.text/groundingChunkIndices 已采集进 ir.Citation、
+	// searchEntryPoint/webSearchQueries/retrievalMetadata 都已探测报出的纪律不一致。
+	// 故只探测真载荷并计数经 GroundingSupportConfidenceDropNote 报出（与
+	// GroundingRetrievalDropNote 同款「上游给了、IR 无槽位」处置）；与那条分账：
+	// 那条报「是否触发搜索」的动态检索置信分，这条报「各来源对分段支撑强度」的
+	// 逐源置信分，二者可独立到达。只用于探测存在性，内容不进 IR。
+	ConfidenceScores []float64 `json:"confidenceScores,omitempty"`
+}
+
+// UnmarshalJSON 兼容 protojson 的 snake_case 键 confidence_scores，camelCase 优先；
+// segment/groundingChunkIndices 仍按既有 camel tag 解码（行为不变）。
+func (s *wireGroundingSupport) UnmarshalJSON(data []byte) error {
+	type plain wireGroundingSupport
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "confidenceScores", "confidence_scores", &p.ConfidenceScores); err != nil {
+		return err
+	}
+	*s = wireGroundingSupport(p)
+	return nil
 }
 
 type wireGroundingSegment struct {
