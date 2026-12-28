@@ -68,9 +68,11 @@ type streamDecoder struct {
 	serviceTier string
 	// notes 记录改写说明，走响应侧诊断通道。
 	notes []string
-	// maxCandidate 是见过的最大候选索引。只记最大值不逐帧记说明：
-	// 说明按字符串去重，逐帧生成会让一个流报出好几条不同数字的说明。
-	maxCandidate int
+	// droppedCandIdx 记录见过的非零候选索引集合：按不同索引计丢掉的路数
+	//（稀疏 index 如只有 0 与 3 只丢 1 路，不按最大 index 虚报），且仍只在
+	// Notes() 汇总一条说明——逐帧生成会让一个流报出好几条不同数字的说明。
+	// 与 chat 流式解码器 droppedCandIdx 同口径（r287tc）。
+	droppedCandIdx map[int]bool
 	// droppedBadFrames 外层 JSON 都解不开的坏帧计数：结构损坏而非内容损坏，
 	// 跳过续流（SSE 以事件边界自同步，坏一帧不污染后续帧），经 Notes() 报出。
 	droppedBadFrames int
@@ -183,8 +185,8 @@ func mergeGeminiUsageSnapshot(dst *wireUsage, cur wireUsage, rawData string) {
 // 多候选说明在这里生成而不在 Feed 里 append：数字要的是整流的结论。
 func (d *streamDecoder) Notes() []string {
 	notes := d.notes
-	if d.maxCandidate > 0 {
-		notes = append(notes, codec.DroppedCandidatesNote(d.maxCandidate))
+	if len(d.droppedCandIdx) > 0 {
+		notes = append(notes, codec.DroppedCandidatesNote(len(d.droppedCandIdx)))
 	}
 	if d.droppedBadFrames > 0 {
 		notes = append(notes, codec.BadFrameSkipNote(d.droppedBadFrames))
@@ -325,10 +327,12 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 	for _, cand := range frame.Candidates {
 		// 只处理第一路：IR 是单条响应，其余候选无处安放。
 		// 丢是结构决定的，但必须说出来——客户端为全部候选付了 token。
+		// 按不同索引计路数（稀疏 index 不虚报），与 chat 流式同口径（r287tc）。
 		if cand.Index != 0 {
-			if cand.Index > d.maxCandidate {
-				d.maxCandidate = cand.Index
+			if d.droppedCandIdx == nil {
+				d.droppedCandIdx = map[int]bool{}
 			}
+			d.droppedCandIdx[cand.Index] = true
 			continue
 		}
 		if cand.FinishMessage != "" {
@@ -1202,7 +1206,25 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		return nil, nil, convertError(0, w.Error)
 	}
 	var notes []string
-	maxCandidate := 0
+	// 选定承载候选：优先 index 0，上游没给 0（如只回 2、5）时退到最小 index，
+	// 而不是把整份回答丢成空白。丢掉的候选按不同索引计路数，不按最大 index 虚报。
+	// 与 chat 非流式解码同口径（r287tc）；index 0 在场时行为不变（含安全拦截的
+	// 无正文候选仍由它承载 finishReason）。
+	targetIdx := 0
+	hasZero := false
+	lowestIdx := -1
+	for _, cand := range w.Candidates {
+		if cand.Index == 0 {
+			hasZero = true
+		}
+		if lowestIdx == -1 || cand.Index < lowestIdx {
+			lowestIdx = cand.Index
+		}
+	}
+	if !hasZero && lowestIdx >= 0 {
+		targetIdx = lowestIdx
+	}
+	droppedIdx := map[int]bool{}
 	nulParts := 0
 	unknownParts := 0
 	unknownKinds := map[string]bool{}
@@ -1240,10 +1262,8 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	var safetyRatings int
 	var citationLicenses int
 	for _, cand := range w.Candidates {
-		if cand.Index != 0 {
-			if cand.Index > maxCandidate {
-				maxCandidate = cand.Index
-			}
+		if cand.Index != targetIdx {
+			droppedIdx[cand.Index] = true
 			continue
 		}
 		if cand.FinishMessage != "" {
@@ -1421,8 +1441,8 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	if usableTool && (out.StopReason == "" || out.StopReason == ir.StopEndTurn) {
 		out.StopReason = ir.StopToolUse
 	}
-	if maxCandidate > 0 {
-		notes = append(notes, codec.DroppedCandidatesNote(maxCandidate))
+	if len(droppedIdx) > 0 {
+		notes = append(notes, codec.DroppedCandidatesNote(len(droppedIdx)))
 	}
 	if nulParts > 0 {
 		notes = append(notes, codec.NulTextStripNote(nulParts))
