@@ -205,7 +205,12 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 }
 
 // decodeContainerParam 解请求侧 container：string 简写（仅 id）或
-// {id, skills} 对象。空/显式 null 都视为没给。
+// {id, skills} 对象。空/显式 null 都视为没给；无 id 无 skills 的空对象壳
+// （{} / {"skills":[]} / {"id":""} 等）与 null/缺席语义等价——没有容器复用
+// 标识、没有技能声明，上游行为与完全没给一致——同样归一为 nil，否则跨族
+// 误报「dropped container」假阳性、同族往返还回写空串简写 container:""
+// （注记当且仅当真实丢弃，误报与漏报同为缺口）。string 简写与带 id/skills
+// 的实载荷不受影响。
 func decodeContainerParam(raw json.RawMessage) (*ir.Container, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil, nil
@@ -217,6 +222,9 @@ func decodeContainerParam(raw json.RawMessage) (*ir.Container, error) {
 	var p containerParams
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("decode container: %w", err)
+	}
+	if p.ID == "" && len(p.Skills) == 0 {
+		return nil, nil
 	}
 	ct := &ir.Container{ID: p.ID}
 	for _, s := range p.Skills {
