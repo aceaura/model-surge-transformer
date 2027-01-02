@@ -538,6 +538,17 @@ type wireResponse struct {
 	// IR；出站 omitempty 不写（线上字节不变）。用 RawMessage 收：畸形值不新增
 	// 拒绝路径。null/缺省/空数组空壳不算载荷（规则 a）。
 	InputTransformations json.RawMessage `json:"input_transformations,omitempty"`
+	// ToolUsage 上游托管工具的用量回执（官方 response.tool_usage，"Usage reported
+	// by hosted tools, separate from base model usage"）：{image_gen:{input_tokens,
+	// output_tokens,total_tokens,...}, web_search:{num_requests}} 单独汇总托管工具
+	// （图像生成 token 量、联网搜索计费次数）的消耗，与基础模型 usage 分账。IR 响应
+	// 模型没有承载托管工具用量回执的槽位（ir.Usage 只装基础模型 token 维），此前未建模
+	// →json.Unmarshal 静默吞掉、零注记，客户端无从对账托管工具成本——而 anthropic 同维
+	// 的 usage.server_tool_use（web_search_requests/web_fetch_requests）已建模带回，纪律
+	// 不一致。只探测真载荷（含 image_gen/web_search 子对象的对象）经 ToolUsageDropNote
+	// 报出，内容不进 IR；出站 omitempty 不写（线上字节不变，必填补齐逻辑不变）。用
+	// RawMessage 收：畸形值不新增拒绝路径。null/缺省/空对象空壳不算载荷（规则 a）。
+	ToolUsage json.RawMessage `json:"tool_usage,omitempty"`
 }
 
 // wireResponseTextConfig 是官方 response.text（ResponseTextConfig）：format 是

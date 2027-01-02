@@ -136,6 +136,11 @@ type streamDecoder struct {
 	// （InputTransformationsDropNote）。单流即单响应，created/in_progress/completed
 	// 多帧重复携带全量 response 对象，跨帧去重只记首次非空数组的条数（0=未见过）。
 	inputTransformationsDropped int
+	// toolUsageDropped 记 response.tool_usage 托管工具用量回执：IR 无槽位，探测真载荷
+	// （含 image_gen/web_search 子对象的对象）后经 Notes() 报出（ToolUsageDropNote）。
+	// 单流即单响应，created/in_progress/completed 多帧重复携带全量 response 对象，
+	// 跨帧去重只记首次真载荷（0=未见过，1=已记）。
+	toolUsageDropped int
 	// mergedSummary 携带 summary_index>0 的 reasoning 帧数：IR 的一个
 	// thinking 块承载全部段落，多段 part 并入同一块，正文不丢但 part
 	// 边界与 summary_index 寻址变形，计数经 Notes() 报出。
@@ -235,6 +240,10 @@ func (d *streamDecoder) Notes() []string {
 	if d.inputTransformationsDropped > 0 {
 		notes = append(notes, codec.InputTransformationsDropNote(d.inputTransformationsDropped))
 		d.inputTransformationsDropped = 0
+	}
+	if d.toolUsageDropped > 0 {
+		notes = append(notes, codec.ToolUsageDropNote(d.toolUsageDropped))
+		d.toolUsageDropped = 0
 	}
 	if d.mergedSummary > 0 {
 		notes = append(notes, codec.ResponseMergedSummaryNote(d.mergedSummary))
@@ -562,6 +571,11 @@ func (d *streamDecoder) start(ev wireStreamEvent) []ir.Event {
 		if n := inputTransformationsPayload(ev.Response.InputTransformations); n > 0 && d.inputTransformationsDropped == 0 {
 			d.inputTransformationsDropped = n
 		}
+		// 托管工具用量回执：created/in_progress 帧也可能携带，与 complete()
+		// 同判据，跨帧去重只记首次真载荷。
+		if toolUsagePayload(ev.Response.ToolUsage) && d.toolUsageDropped == 0 {
+			d.toolUsageDropped = 1
+		}
 	}
 	return []ir.Event{out}
 }
@@ -798,6 +812,10 @@ func (d *streamDecoder) complete(ev wireStreamEvent) []ir.Event {
 		// 输入推理项处置回执：与 start() 同判据，跨帧去重只记首次非空数组的条数。
 		if n := inputTransformationsPayload(ev.Response.InputTransformations); n > 0 && d.inputTransformationsDropped == 0 {
 			d.inputTransformationsDropped = n
+		}
+		// 托管工具用量回执：与 start() 同判据，跨帧去重只记首次真载荷。
+		if toolUsagePayload(ev.Response.ToolUsage) && d.toolUsageDropped == 0 {
+			d.toolUsageDropped = 1
 		}
 	}
 	// 事件名 response.incomplete 本身已声明回合未完成：部分兼容网关内嵌 response 漏写
@@ -1436,6 +1454,11 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	if n := inputTransformationsPayload(w.InputTransformations); n > 0 {
 		notes = append(notes, codec.InputTransformationsDropNote(n))
 	}
+	// 托管工具用量回执（tool_usage）：IR 无槽位，探测真载荷（含 image_gen/web_search
+	// 子对象的对象）报出，判据与流式 start()/complete() 相同（规则 b）。空壳不计（规则 a）。
+	if toolUsagePayload(w.ToolUsage) {
+		notes = append(notes, codec.ToolUsageDropNote(1))
+	}
 	// 上游同时省略 call_id 与条目 id 时 ToolUse.ID 为空：合成配对用 ID（仅 IR 槽，
 	// 不发明 ItemID），否则跨族编码 Anthropic/Chat 出站工具 id 为空串被 SDK 拒收。
 	synthSeq := 0
@@ -1469,6 +1492,33 @@ func inputTransformationsPayload(raw json.RawMessage) int {
 		return 1
 	}
 	return len(items)
+}
+
+// toolUsagePayload 判定 response.tool_usage 是否带了真载荷：官方 ToolUsage 是对象
+// {image_gen:{...}, web_search:{num_requests}}（两键均 required），单独汇总托管工具
+// 用量。null/缺省/空对象 {} 一律 false（空壳，规则 a）；含非 null 的 image_gen 或
+// web_search 子对象才算真载荷（即便计数为 0，上游选择上报托管用量即承载信息）。
+// 解不出对象的异形/损坏值按「存在」保守计 true（同 hasLogProbsPayload 口径，真实丢弃
+// 宁可报不可漏），用 RawMessage 收 Probe 槽，畸形值不新增拒绝路径。流式与非流式共用
+// 本判据（规则 b）。
+func toolUsagePayload(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	if s := strings.TrimSpace(string(raw)); s == "" || s == "null" {
+		return false
+	}
+	var obj struct {
+		ImageGen  json.RawMessage `json:"image_gen"`
+		WebSearch json.RawMessage `json:"web_search"`
+	}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return true
+	}
+	nonNull := func(r json.RawMessage) bool {
+		return len(r) > 0 && strings.TrimSpace(string(r)) != "null"
+	}
+	return nonNull(obj.ImageGen) || nonNull(obj.WebSearch)
 }
 
 // responseParamEchoPayload 判定 response 对象是否携带了**非默认**的请求旋钮回显

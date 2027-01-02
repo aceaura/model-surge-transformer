@@ -2560,6 +2560,26 @@ func InputTransformationsDropNote(n int) string {
 		"dropped the input-transformations receipt naming %d withheld reasoning item(s): the internal response model has no slot for the upstream record of which input reasoning items were removed (and why), so the client cannot see which of its submitted reasoning inputs were withheld from the model", n)
 }
 
+// ToolUsageDropNote responses 响应侧托管工具用量回执丢弃注记。官方 response.tool_usage
+// （openai/types/responses/response.py，ToolUsage，"Usage reported by hosted tools,
+// separate from base model usage"）单独汇总托管工具的消耗：image_gen 汇总图像生成调用
+// 的 token 量（input/output/total_tokens 及模态细分），web_search.num_requests 计联网
+// 搜索的计费次数（"counts billable searches"）。它与基础模型 usage 分账——基础模型
+// usage 已建模带回，托管工具用量却无 IR 槽位（ir.Usage 只装基础模型 token 维），此前
+// 未建模→json.Unmarshal 静默吞掉、零注记，客户端无从对账托管工具成本。而 anthropic
+// 同维的 usage.server_tool_use（web_search_requests/web_fetch_requests）已建模带回，
+// 纪律不一致。与 HostedOutputItemsNote 分账：那条报托管输出**项**（web_search_call 等
+// item 型）内容不可见，这条报托管工具**用量回执**（计费/成本归因维度）整段蒸发。只探测
+// 真载荷（含 image_gen/web_search 子对象的对象）报出，内容不进 IR（同
+// InputTransformationsDropNote「上游给了、IR 无槽位」处置）。n 是携带托管用量回执的
+// 响应数（单流即单响应，跨 created/in_progress/completed 多帧去重计 1）；null/缺省/
+// 空对象空壳不算载荷（规则 a），不出注记。流式 Notes() 与非流式 DecodeResponseLossy
+// 共用本措辞，保证同损同报（规则 b）。
+func ToolUsageDropNote(n int) string {
+	return fmt.Sprintf(
+		"dropped the hosted-tool usage receipt (tool_usage) from %d response(s): the internal response model has no slot for the upstream's hosted-tool usage tally kept separate from base-model usage (image_gen token counts and web_search billable request counts), so the client cannot see or reconcile what the hosted tools consumed", n)
+}
+
 // ResponseMergedSummaryNote 解码侧「多段 reasoning 摘要被折叠」的注记：官方
 // responses 的 reasoning 条目把思考摘要建模为 summary 数组，每个 part 带独立的
 // summary_index，多段之间是有边界、可按 index 寻址的。IR 的思考块只有一个 Text
