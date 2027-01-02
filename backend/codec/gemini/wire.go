@@ -910,6 +910,16 @@ func (c *wireCandidate) UnmarshalJSON(data []byte) error {
 	if err := applyProtoJSONKey(raw, "logprobsResult", "logprobs_result", &p.LogprobsResult); err != nil {
 		return err
 	}
+	// citationMetadata 与 finish_reason / safety_ratings / avg_logprobs /
+	// logprobs_result 同为候选级回执，protojson 蛇形别名 citation_metadata 同样
+	// 收下（camel 优先、snake 兜底）：此前只建模 camelCase 键，全蛇形响应里该键
+	// 被 json.Unmarshal 静默吞掉、CitationMetadata 恒 nil，整批引用来源（URI/标题）
+	// 连同 license/publicationDate 两条注记维一起无声丢失，与同候选兄弟键都已
+	// 归一蛇形别名的纪律不对称。内层 citation_sources / citations 双名见
+	// wireCitationMetadata.UnmarshalJSON。
+	if err := applyProtoJSONKey(raw, "citationMetadata", "citation_metadata", &p.CitationMetadata); err != nil {
+		return err
+	}
 	*c = wireCandidate(p)
 	return nil
 }
@@ -978,6 +988,43 @@ type wireCitationMetadata struct {
 	CitationSources []wireCitationSource `json:"citationSources,omitempty"`
 }
 
+// UnmarshalJSON 兼容引用集合的三种规范键名，camelCase 优先：
+//   - citationSources：REST/protojson 默认 camelCase 形（官方 REST 响应即此）；
+//   - citation_sources：protojson 允许的 proto 原始蛇形字段名；
+//   - citations：官方 google-genai Python SDK（3.12.0 types.py CitationMetadata）
+//     把该字段改名为 citations（_rename_citation_sources 校验器只把入站
+//     citationSources 归一到 citations），model_dump 重序列化即发此键。
+//
+// 此前只认 citationSources：全蛇形或 SDK 重序列化形态里整个引用集合被
+// json.Unmarshal 静默吞掉，candidateCitations 拿到空集，来源标注连同
+// license/publicationDate 注记维一起无声丢失。只影响反序列化，出站 Marshal
+// 仍按 camelCase tag 归一。
+func (m *wireCitationMetadata) UnmarshalJSON(data []byte) error {
+	type plain wireCitationMetadata
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "citationSources", "citation_sources", &p.CitationSources); err != nil {
+		return err
+	}
+	if p.CitationSources == nil {
+		if v, ok := raw["citations"]; ok && string(v) != "null" {
+			var cs []wireCitationSource
+			if err := json.Unmarshal(v, &cs); err != nil {
+				return err
+			}
+			p.CitationSources = cs
+		}
+	}
+	*m = wireCitationMetadata(p)
+	return nil
+}
+
 // wireCitationSource 单条引用来源（官方 CitationSource：uri/startIndex/endIndex/
 // license/publicationDate）。只 URI 进 IR；startIndex/endIndex 是相对候选全文的**字节**偏移，
 // 与 IR 的 rune 口径不符，换算不可靠，故不携带（见 candidateCitations）。license
@@ -996,6 +1043,30 @@ type wireCitationSource struct {
 	// PublicationDate 指针区分「没给」（nil）与「给了空壳 {}」（非 nil 全零）：
 	// 后者不算真载荷，避免朴素存在性判据的假阳性（规则 a）。
 	PublicationDate *wirePublicationDate `json:"publicationDate,omitempty"`
+}
+
+// UnmarshalJSON 兼容出版日期的 protojson 蛇形别名 publication_date（官方
+// google-genai types.py Citation.publication_date，model_dump 重序列化即发此键），
+// camelCase publicationDate 优先。此前只认 camelCase：全蛇形引用来源里出版日期
+// 被静默吞掉，CitationPublicationDateDropNote 恒不报——该维在 camel 形态已建模
+// 报出，蛇形形态却无声丢失，判据不对称。uri/title/license 是单词键，两种命名
+// 同形，无需别名；startIndex/endIndex 不进 IR（字节偏移取舍见 candidateCitations），
+// 不随本次归一。只影响反序列化，出站 Marshal 仍按 camelCase tag。
+func (s *wireCitationSource) UnmarshalJSON(data []byte) error {
+	type plain wireCitationSource
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "publicationDate", "publication_date", &p.PublicationDate); err != nil {
+		return err
+	}
+	*s = wireCitationSource(p)
+	return nil
 }
 
 // wirePublicationDate 是引用来源的出版日期（官方 GoogleTypeDate：year/month/day，
