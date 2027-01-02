@@ -2399,6 +2399,27 @@ func ResponseItemStatusDropNote(n int) string {
 		"dropped the non-completed status on %d upstream output item(s): the internal response model has no per-item status slot and same-family encoding rewrites every item to \"completed\", so a client cannot see which specific item the upstream marked in_progress or incomplete (e.g. a message truncated mid-item)", n)
 }
 
+// ResponseParamEchoDropNote 解码侧「responses 请求旋钮回显」丢失注记：上游在
+// response 对象里回显本轮实际施加的请求设置（官方 response.tool_choice /
+// parallel_tool_calls / text.format / text.verbosity / truncation）。IR 响应模型
+// 没有承载请求旋钮回显的槽位，此前未建模被 json.Unmarshal 静默吞掉；且本族出站
+// 必填补齐（wireResponse.MarshalJSON）无条件写 tool_choice:"auto" /
+// parallel_tool_calls:true、text/truncation 整体缺席——非默认回显被静默改写成
+// 协议默认（parallel_tool_calls:false→true 甚至是语义反转），客户端无从确认上游
+// 实际施加的工具选择策略/并行开关/输出格式/截断策略。与请求侧 paramfidelity
+// （DescribeLossy 报「目标协议表达不了请求参数」）是不同维度：那条报请求编码时
+// 的降级，这条报上游响应回显在响应解码时的丢失。与 ResponsePhaseDropNote /
+// ResponseItemStatusDropNote 同款「上游给了、IR 无槽位」处置：只探测报出，不建模
+// 内容。只计**非默认**回显（默认回显是 ubiquitous 结构回声，出站照实补齐无丢失，
+// 判据见 responses.responseParamEchoPayload）；n 是携带非默认回显的响应数（流式
+// 按 bool 跨 created/in_progress/completed 多帧去重——单流即单响应；非流式计
+// 承载响应体）。流式 Notes() 与非流式 DecodeResponseLossy 共用本措辞，保证同损
+// 同报（规则 b）。
+func ResponseParamEchoDropNote(n int) string {
+	return fmt.Sprintf(
+		"dropped the request-parameter echo from %d response(s): the internal response model has no slot for the upstream tool_choice / parallel_tool_calls / text / truncation echo, so the client cannot see which request settings the upstream actually applied (the outbound response object carries protocol defaults instead of the echoed values)", n)
+}
+
 // ResponseMergedSummaryNote 解码侧「多段 reasoning 摘要被折叠」的注记：官方
 // responses 的 reasoning 条目把思考摘要建模为 summary 数组，每个 part 带独立的
 // summary_index，多段之间是有边界、可按 index 寻址的。IR 的思考块只有一个 Text

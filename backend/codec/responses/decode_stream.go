@@ -122,6 +122,15 @@ type streamDecoder struct {
 	// 且 status 非空非 completed 时计一次——completed 是常态且被如实改写回
 	// completed，无丢失，计入会对每条正常条目误报。经 Notes() 报出。
 	droppedItemStatuses int
+	// paramEchoDropped 标记 response 对象携带了**非默认**的请求旋钮回显
+	// （tool_choice / parallel_tool_calls / text / truncation 偏离协议默认）：
+	// IR 无回显槽位，出站必填补齐写默认（tool_choice:"auto" /
+	// parallel_tool_calls:true）或整体缺席（text/truncation），非默认回显被
+	// 静默改写/丢弃。单流即单响应，created/in_progress/completed 多帧重复携带
+	// 全量 response 对象，用 bool 跨帧去重只计一次，经 Notes() 报出
+	// （ResponseParamEchoDropNote）。默认回显是 ubiquitous 结构回声不计
+	// （判据见 responseParamEchoPayload）。
+	paramEchoDropped bool
 	// mergedSummary 携带 summary_index>0 的 reasoning 帧数：IR 的一个
 	// thinking 块承载全部段落，多段 part 并入同一块，正文不丢但 part
 	// 边界与 summary_index 寻址变形，计数经 Notes() 报出。
@@ -213,6 +222,10 @@ func (d *streamDecoder) Notes() []string {
 	if d.droppedItemStatuses > 0 {
 		notes = append(notes, codec.ResponseItemStatusDropNote(d.droppedItemStatuses))
 		d.droppedItemStatuses = 0
+	}
+	if d.paramEchoDropped {
+		notes = append(notes, codec.ResponseParamEchoDropNote(1))
+		d.paramEchoDropped = false
 	}
 	if d.mergedSummary > 0 {
 		notes = append(notes, codec.ResponseMergedSummaryNote(d.mergedSummary))
@@ -530,6 +543,11 @@ func (d *streamDecoder) start(ev wireStreamEvent) []ir.Event {
 		out.ServiceTier = ev.Response.ServiceTier
 		out.Created = ev.Response.CreatedAt
 		d.serviceTier = ev.Response.ServiceTier
+		// 非默认请求旋钮回显：created/in_progress 帧也可能携带，与 complete()
+		// 同判据，bool 跨帧去重只计一次。
+		if responseParamEchoPayload(ev.Response) {
+			d.paramEchoDropped = true
+		}
 	}
 	return []ir.Event{out}
 }
@@ -758,6 +776,10 @@ func (d *streamDecoder) complete(ev wireStreamEvent) []ir.Event {
 		// response.metadata 回显客户端关联键值，同族往返要带回。
 		if len(ev.Response.Metadata) > 0 {
 			metadata = ev.Response.Metadata
+		}
+		// 非默认请求旋钮回显：与 start() 同判据，bool 跨帧去重只计一次。
+		if responseParamEchoPayload(ev.Response) {
+			d.paramEchoDropped = true
 		}
 	}
 	// 事件名 response.incomplete 本身已声明回合未完成：部分兼容网关内嵌 response 漏写
@@ -1385,6 +1407,12 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	if mergedSummary > 0 {
 		notes = append(notes, codec.ResponseMergedSummaryNote(mergedSummary))
 	}
+	// 非默认请求旋钮回显（tool_choice / parallel_tool_calls / text / truncation）：
+	// IR 无槽位，出站必填补齐写默认或整体缺席，探测非默认载荷后经注记报出，
+	// 判据与流式 start()/complete() 相同（规则 b）。
+	if responseParamEchoPayload(&w) {
+		notes = append(notes, codec.ResponseParamEchoDropNote(1))
+	}
 	// 上游同时省略 call_id 与条目 id 时 ToolUse.ID 为空：合成配对用 ID（仅 IR 槽，
 	// 不发明 ItemID），否则跨族编码 Anthropic/Chat 出站工具 id 为空串被 SDK 拒收。
 	synthSeq := 0
@@ -1399,6 +1427,51 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		notes = append(notes, noteToolCallIDFallback)
 	}
 	return out, notes, nil
+}
+
+// responseParamEchoPayload 判定 response 对象是否携带了**非默认**的请求旋钮回显
+// （官方 response.tool_choice / parallel_tool_calls / text / truncation）。这四个键
+// 是官方响应对象的必填/常见键，默认回显（tool_choice:"auto"、parallel_tool_calls:true、
+// text:{format:{type:"text"},verbosity:"medium"}、truncation:"disabled"）是每份响应
+// 都带的 ubiquitous 结构回声：出站必填补齐照实写默认（tool_choice/parallel_tool_calls）
+// 或 SDK 按相同默认兜底缺席键（text/truncation），无丢失，计入会对每份正常响应误报
+// （与 ir.Response SystemFingerprint/Created「ubiquitous 结构回声不报」同档，也与
+// ResponseItemStatusDropNote 不计 "completed" 同规——假阳性与漏报同样是缺口）。
+// 只有偏离默认才承载客户端本轮的明确意图、被出站改写成默认或省略时构成真实丢失：
+//   - tool_choice：非 null 且不是 "auto" 字符串（"none"/"required"/指名函数等对象
+//     形态都算；异形按存在保守计数，同 hasLogProbsPayload 口径）；
+//   - parallel_tool_calls：显式 false（true 是默认；出站必填补齐写 true，
+//     false→true 是语义反转）；
+//   - text：format.type 非空且非 "text"（json_schema/json_object 等），或 verbosity
+//     非空且非 "medium"（low/high）；空壳 {} 与纯默认组合不计；
+//   - truncation："auto"（"disabled" 是默认）。
+//
+// 显式 null 等同没给（同 moderation/metadata 回执判据）。流式与非流式共用本判据
+// （规则 b）。
+func responseParamEchoPayload(r *wireResponse) bool {
+	if r == nil {
+		return false
+	}
+	if len(r.ToolChoice) > 0 {
+		if s := strings.TrimSpace(string(r.ToolChoice)); s != "" && s != "null" && s != `"auto"` {
+			return true
+		}
+	}
+	if r.ParallelToolCalls != nil && !*r.ParallelToolCalls {
+		return true
+	}
+	if r.Truncation == "auto" {
+		return true
+	}
+	if t := r.Text; t != nil {
+		if t.Format != nil && t.Format.Type != "" && t.Format.Type != "text" {
+			return true
+		}
+		if t.Verbosity != "" && t.Verbosity != "medium" {
+			return true
+		}
+	}
+	return false
 }
 
 // hasLogProbsPayload 判定一个 part 的 logprobs 字段是否真的带了逐 token 概率载荷。

@@ -508,6 +508,41 @@ type wireResponse struct {
 	// Metadata 是 response 对象回显的客户端关联键值（官方 response.metadata）。
 	// 同族往返原值带回；上游没给则 omitempty 不写。
 	Metadata map[string]string `json:"metadata,omitempty"`
+	// ToolChoice / ParallelToolCalls / Text / Truncation 是 response 对象对请求
+	// 旋钮的回显（官方 response.tool_choice / parallel_tool_calls / text /
+	// truncation）：上游把本轮**实际施加**的工具选择策略、并行开关、文本格式/
+	// 详略度与截断策略回填在响应里。IR 响应模型没有承载请求旋钮回显的槽位
+	// （ir.Response 是扁平 []Block + 族专属回执，装不下这四个回显），此前未建模
+	// →json.Unmarshal 静默吞掉，且本族出站必填补齐（wireResponse.MarshalJSON）
+	// 无条件写 tool_choice:"auto" / parallel_tool_calls:true——非默认回显被静默
+	// 改写成协议默认（false→true 甚至是语义反转），text/truncation 则出站整体
+	// 缺席，与同结构里 moderation / prompt_cache_diagnostics / metadata 等回执
+	// 都已建模带回的纪律不一致。故只探测**非默认**回显并经
+	// ResponseParamEchoDropNote 报出（与 ResponsePhaseDropNote /
+	// ResponseItemStatusDropNote 同款「上游给了、IR 无槽位」处置）：默认回显
+	// （tool_choice:"auto" / parallel_tool_calls:true / text 纯默认 /
+	// truncation:"disabled"）是每份响应都带的 ubiquitous 结构回声，出站照实补齐
+	// 无丢失，不计（同 ir.Response SystemFingerprint/Created「ubiquitous 结构
+	// 回声不报」一档）；偏离默认才承载客户端意图、构成真实丢失。只用于探测
+	// 存在性，内容不进 IR；出站 omitempty 不写（线上字节不变，必填补齐逻辑不变）。
+	ToolChoice        json.RawMessage         `json:"tool_choice,omitempty"`
+	ParallelToolCalls *bool                   `json:"parallel_tool_calls,omitempty"`
+	Text              *wireResponseTextConfig `json:"text,omitempty"`
+	Truncation        string                  `json:"truncation,omitempty"`
+}
+
+// wireResponseTextConfig 是官方 response.text（ResponseTextConfig）：format 是
+// 文本格式联合（type: text|json_schema|json_object），verbosity 是 low|medium|high。
+// 只建模 type/verbosity 两个探测位，其余内容不进 IR。
+type wireResponseTextConfig struct {
+	Format    *wireResponseTextFormat `json:"format,omitempty"`
+	Verbosity string                  `json:"verbosity,omitempty"`
+}
+
+// wireResponseTextFormat 只取判别式 type：默认 "text" 不算载荷，
+// json_schema/json_object 等非默认格式才算。
+type wireResponseTextFormat struct {
+	Type string `json:"type,omitempty"`
 }
 
 type wireIncomplete struct {
