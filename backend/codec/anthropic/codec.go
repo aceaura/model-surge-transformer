@@ -105,6 +105,14 @@ func (inboundCodec) EncodeResponseLossy(resp *ir.Response) ([]byte, []string, er
 	// 这层归属。请求侧同类丢弃由 describeBlocksLossy 报出，响应侧此前静默——这里补齐，
 	// 判据与流式 Notes() 同源、措辞一致（规则 b/c）。
 	notes = append(notes, codec.DescribeResponseToolProvenanceLoss(resp, Name)...)
+	// custom 工具调用（responses 自由文本入参）跨族降级：本协议 tool_use.input
+	// 是对象槽位，encodeBlock 以 {"input":…} 投影落进去——入参原文不丢，丢的是
+	// 「这是自由文本 custom 调用」的形态。流式 Notes() 已按 CustomToolDowngradeNote
+	// 报出，非流式此前静默——这里补齐，判据与流式 EvBlockStart 的 Kind==ToolCustom
+	// 同源、措辞一致（规则 b/c）。chat 非流式有原生 custom 形态、不降级不报。
+	if n := countResponseCustomToolCalls(resp); n > 0 {
+		notes = append(notes, codec.CustomToolDowngradeNote(n))
+	}
 	// 跨协议投影来、无 Raw 又反推不出 cited_text 的引用被 encodeBlock 整条
 	// 丢弃（带空 cited_text 上游 400）。与文档类引用的 CitationDropNote 分账，
 	// 判据与流式侧同源，非流式响应不因走另一条编码路就漏报。
@@ -112,6 +120,23 @@ func (inboundCodec) EncodeResponseLossy(resp *ir.Response) ([]byte, []string, er
 		notes = append(notes, codec.CitationResolveDropNote(n))
 	}
 	return body, codec.DedupeNotes(notes), nil
+}
+
+// countResponseCustomToolCalls 数出响应里 Kind==ToolCustom 的工具调用块。
+// 判据与流式编码器 EvBlockStart 分支（ev.Block.ToolUse.Kind == ir.ToolCustom
+// 时 customToolDowngraded++）同源：自由文本入参经 ObjectInput 投影成
+// {"input":…} 落进对象槽，形态降级。空壳（无 ToolUse）不计。
+func countResponseCustomToolCalls(resp *ir.Response) int {
+	if resp == nil {
+		return 0
+	}
+	n := 0
+	for _, b := range resp.Content {
+		if b.Type == ir.BlockToolUse && b.ToolUse != nil && b.ToolUse.Kind == ir.ToolCustom {
+			n++
+		}
+	}
+	return n
 }
 
 func (inboundCodec) RenderError(err *ir.Error) (int, []byte) { return RenderError(err) }
