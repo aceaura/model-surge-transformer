@@ -226,7 +226,53 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	// compaction（anthropic 2.25.0 beta 压缩配置，区别 compaction 块）：IR 无槽位，按位取原文
 	// 探测真实载荷报出（与 noteResumption 同款纪律）。
 	noteCompactionConfig(body, out)
+	// thread（anthropic 2.25.0 beta 服务端会话线程 create/continue）：IR 无槽位，按位取原文
+	// 探测真实载荷报出（与 noteCompactionConfig 同款纪律）。
+	noteThread(body, out)
 	return out, nil
+}
+
+// noteThread 探测请求体顶层 beta 服务端会话线程配置 thread（官方 anthropic 2.25.0
+// beta message_create_params.thread，BetaMessageThreadParam）。ir.Request 无 thread
+// 槽位，解码即丢（连同族往返）：这里按位取原文，真实载荷（type==create 或
+// type==continue 携非空 previous_message_id）发一条注记。空壳/缺席/null/非对象/
+// 未知 type/continue 空 id 静默（规则 a，不新增拒绝路径）。主结构已由 wireRequest
+// 校验，这一遍只按位取原文，解析失败保持沉默即可。
+func noteThread(body []byte, out *ir.Request) {
+	var raw struct {
+		Thread json.RawMessage `json:"thread"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return
+	}
+	if threadPayload(raw.Thread) {
+		out.DecodeNotes = append(out.DecodeNotes, codec.ThreadDropNote())
+	}
+}
+
+// threadPayload 判定 thread 是否真实载荷：type==create（请求服务端持有会话状态）
+// 计数；type==continue 仅当携带非空 previous_message_id 才计数（官方该键必填，
+// 空串/缺席不指向任何上一响应，属空壳、不承载续话声明）。空/null/缺席/非对象/
+// 空壳/未知 type 同样不算载荷（规则 a）。不新增拒绝路径：畸形值只是不计入，
+// 请求照常解码。
+func threadPayload(raw json.RawMessage) bool {
+	if len(raw) == 0 || string(raw) == "null" {
+		return false
+	}
+	var obj struct {
+		Type              string `json:"type"`
+		PreviousMessageID string `json:"previous_message_id"`
+	}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return false
+	}
+	switch obj.Type {
+	case "create":
+		return true
+	case "continue":
+		return obj.PreviousMessageID != ""
+	}
+	return false
 }
 
 // noteToolResultStatus 扫描请求体里 tool_result 块上新增的生命周期态 status

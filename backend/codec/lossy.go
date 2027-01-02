@@ -2487,6 +2487,22 @@ func ToolResultProvenanceDropNote(n int) string {
 		"dropped the caller/name/namespace provenance marker from %d tool result item(s) while decoding responses input (function_call_output / custom_tool_call_output): IR tool results have no field for these responses-only markers, so they are lost even on a responses->responses roundtrip and the upstream cannot tell who produced the output or which tool/namespace it belonged to", n)
 }
 
+// ThreadDropNote 解码侧「anthropic beta 服务端会话线程 thread」丢失注记。
+// 官方 anthropic 2.25.0 beta message_create_params.thread（:310，BetaMessageThreadParam：
+// {"type":"create"} 请求服务端把本会话状态持有在响应 id 之下 / {"type":"continue",
+// "previous_message_id":...} 从上一响应续话、只发新回合消息），配 anthropic-beta:
+// message-threads-2026-08-12 头。官方 thread helper（lib/threads/_thread_state.py:485-515）
+// 每回合自动结算 thread 字段（首回合 create、后续 continue 携上一响应 id）并自动补 beta
+// 头——self-INJECT 真抵达 wire。IR 请求模型无 thread 槽位，解码即丢、连同族
+// anthropic→anthropic 往返也无法带回：上游把每个请求当独立无状态生成处理，服务端不持有
+// 会话状态，客户端无法经 continue 只发新回合消息，每回合被迫重发全量历史。与
+// ResumptionDropNote 同款「客户端给了、IR 无槽位」请求侧 DecodeNotes 处置：只探测真实载荷
+// （type==create 或 type==continue 携非空 previous_message_id）、不建模内容，空壳/缺席/
+// null/未知 type/continue 空 id 静默（规则 a）。顶层单旋钮，故无计数参数。
+func ThreadDropNote() string {
+	return "dropped the server-held conversation thread configuration (thread) while decoding the anthropic request: IR has no field for the create/continue thread state, so it is lost even on an anthropic->anthropic roundtrip; the upstream neither holds this conversation's state under the response id (create) nor resumes from the previous response (continue), so server-side thread state is never established and the client must resend the full history every turn"
+}
+
 // ServerTimeoutDropNote 解码侧「anthropic 服务端工作时长上界 server_timeout_minutes」丢失注记。
 // 官方 anthropic 2.25.0 beta message_create_params.server_timeout_minutes（:246，整数 15..60，
 // 默认 60）：服务端在本请求上工作的分钟数上界，到时仍在运行以 timeout_error 结束（开启
