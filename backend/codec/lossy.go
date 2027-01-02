@@ -2520,6 +2520,25 @@ func ResponseParamEchoDropNote(n int) string {
 		"dropped the request-parameter echo from %d response(s): the internal response model has no slot for the upstream tool_choice / parallel_tool_calls / text / truncation echo, so the client cannot see which request settings the upstream actually applied (the outbound response object carries protocol defaults instead of the echoed values)", n)
 }
 
+// InputTransformationsDropNote responses 响应侧输入推理项处置回执丢弃注记。官方
+// response.input_transformations（"Reasoning inputs withheld from the model, in
+// input order"）逐条记录被上游扣留/移除的输入推理项：每条 {id（原推理项 ID）,
+// action:"removed", reason（organization_mismatch/end_user_mismatch/model_mismatch/
+// prefix_mismatch/turn_boundary）, type:"reasoning"}。客户端提交的推理项被上游按
+// 组织/终端用户/模型/前缀/回合边界不匹配等理由移除时，本回执是它得知「哪些推理
+// 上下文没喂进模型」的唯一凭证。IR 响应模型没有承载输入处置回执的槽位（ir.Response
+// 是扁平 []Block + 族专属回执，装不下逐条输入变换），此前未建模→json.Unmarshal
+// 静默吞掉、零注记，与同结构 moderation/prompt_cache_diagnostics/metadata 等回执
+// 都已建模带回的纪律不一致。只探测真载荷（非空数组）计数报出，内容不进 IR（同
+// ResponseParamEchoDropNote「上游给了、IR 无槽位」处置）。n 是被扣留的推理项数；
+// null/缺省/空数组空壳不算载荷（规则 a），不出注记。流式按响应级跨帧去重
+// （response.created/completed 等帧重发同一份回执，只计首次非空数组的条数），
+// 与非流式 DecodeResponseLossy 共用本措辞，保证同损同报（规则 b）。
+func InputTransformationsDropNote(n int) string {
+	return fmt.Sprintf(
+		"dropped the input-transformations receipt naming %d withheld reasoning item(s): the internal response model has no slot for the upstream record of which input reasoning items were removed (and why), so the client cannot see which of its submitted reasoning inputs were withheld from the model", n)
+}
+
 // ResponseMergedSummaryNote 解码侧「多段 reasoning 摘要被折叠」的注记：官方
 // responses 的 reasoning 条目把思考摘要建模为 summary 数组，每个 part 带独立的
 // summary_index，多段之间是有边界、可按 index 寻址的。IR 的思考块只有一个 Text

@@ -529,6 +529,15 @@ type wireResponse struct {
 	ParallelToolCalls *bool                   `json:"parallel_tool_calls,omitempty"`
 	Text              *wireResponseTextConfig `json:"text,omitempty"`
 	Truncation        string                  `json:"truncation,omitempty"`
+	// InputTransformations 上游对输入推理项的处置回执（官方 response.
+	// input_transformations，"Reasoning inputs withheld from the model, in input
+	// order"）：逐条 {id, action:"removed", reason, type:"reasoning"} 记录被扣留
+	// 的输入推理项。IR 响应模型没有承载输入处置回执的槽位，此前未建模→
+	// json.Unmarshal 静默吞掉，客户端无从得知自己提交的哪些推理项被上游移除。
+	// 只探测真载荷（非空数组）计数经 InputTransformationsDropNote 报出，内容不进
+	// IR；出站 omitempty 不写（线上字节不变）。用 RawMessage 收：畸形值不新增
+	// 拒绝路径。null/缺省/空数组空壳不算载荷（规则 a）。
+	InputTransformations json.RawMessage `json:"input_transformations,omitempty"`
 }
 
 // wireResponseTextConfig 是官方 response.text（ResponseTextConfig）：format 是

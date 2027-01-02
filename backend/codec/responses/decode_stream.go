@@ -131,6 +131,11 @@ type streamDecoder struct {
 	// （ResponseParamEchoDropNote）。默认回显是 ubiquitous 结构回声不计
 	// （判据见 responseParamEchoPayload）。
 	paramEchoDropped bool
+	// inputTransformationsDropped 记 response.input_transformations 回执里被扣留
+	// 的输入推理项数：IR 无槽位，探测真载荷（非空数组）后经 Notes() 报出
+	// （InputTransformationsDropNote）。单流即单响应，created/in_progress/completed
+	// 多帧重复携带全量 response 对象，跨帧去重只记首次非空数组的条数（0=未见过）。
+	inputTransformationsDropped int
 	// mergedSummary 携带 summary_index>0 的 reasoning 帧数：IR 的一个
 	// thinking 块承载全部段落，多段 part 并入同一块，正文不丢但 part
 	// 边界与 summary_index 寻址变形，计数经 Notes() 报出。
@@ -226,6 +231,10 @@ func (d *streamDecoder) Notes() []string {
 	if d.paramEchoDropped {
 		notes = append(notes, codec.ResponseParamEchoDropNote(1))
 		d.paramEchoDropped = false
+	}
+	if d.inputTransformationsDropped > 0 {
+		notes = append(notes, codec.InputTransformationsDropNote(d.inputTransformationsDropped))
+		d.inputTransformationsDropped = 0
 	}
 	if d.mergedSummary > 0 {
 		notes = append(notes, codec.ResponseMergedSummaryNote(d.mergedSummary))
@@ -548,6 +557,11 @@ func (d *streamDecoder) start(ev wireStreamEvent) []ir.Event {
 		if responseParamEchoPayload(ev.Response) {
 			d.paramEchoDropped = true
 		}
+		// 输入推理项处置回执：created/in_progress 帧也可能携带，与 complete()
+		// 同判据，跨帧去重只记首次非空数组的条数。
+		if n := inputTransformationsPayload(ev.Response.InputTransformations); n > 0 && d.inputTransformationsDropped == 0 {
+			d.inputTransformationsDropped = n
+		}
 	}
 	return []ir.Event{out}
 }
@@ -780,6 +794,10 @@ func (d *streamDecoder) complete(ev wireStreamEvent) []ir.Event {
 		// 非默认请求旋钮回显：与 start() 同判据，bool 跨帧去重只计一次。
 		if responseParamEchoPayload(ev.Response) {
 			d.paramEchoDropped = true
+		}
+		// 输入推理项处置回执：与 start() 同判据，跨帧去重只记首次非空数组的条数。
+		if n := inputTransformationsPayload(ev.Response.InputTransformations); n > 0 && d.inputTransformationsDropped == 0 {
+			d.inputTransformationsDropped = n
 		}
 	}
 	// 事件名 response.incomplete 本身已声明回合未完成：部分兼容网关内嵌 response 漏写
@@ -1413,6 +1431,11 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	if responseParamEchoPayload(&w) {
 		notes = append(notes, codec.ResponseParamEchoDropNote(1))
 	}
+	// 输入推理项处置回执（input_transformations）：IR 无槽位，探测真载荷（非空
+	// 数组）计数报出，判据与流式 start()/complete() 相同（规则 b）。空壳不计（规则 a）。
+	if n := inputTransformationsPayload(w.InputTransformations); n > 0 {
+		notes = append(notes, codec.InputTransformationsDropNote(n))
+	}
 	// 上游同时省略 call_id 与条目 id 时 ToolUse.ID 为空：合成配对用 ID（仅 IR 槽，
 	// 不发明 ItemID），否则跨族编码 Anthropic/Chat 出站工具 id 为空串被 SDK 拒收。
 	synthSeq := 0
@@ -1427,6 +1450,25 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		notes = append(notes, noteToolCallIDFallback)
 	}
 	return out, notes, nil
+}
+
+// inputTransformationsPayload 判定 response.input_transformations 是否带了真载荷：
+// 返回被扣留的输入推理项条数。null/缺省/空数组一律 0（空壳，规则 a）。官方该键
+// 恒为数组（每条 {id, action:"removed", reason, type:"reasoning"}）；解不出数组的
+// 异形/损坏值按「存在」保守计 1（同 hasLogProbsPayload 口径，真实丢弃宁可报不可漏），
+// 用 RawMessage 收 Probe 槽，畸形值不新增拒绝路径。流式与非流式共用本判据（规则 b）。
+func inputTransformationsPayload(raw json.RawMessage) int {
+	if len(raw) == 0 {
+		return 0
+	}
+	if s := strings.TrimSpace(string(raw)); s == "" || s == "null" {
+		return 0
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return 1
+	}
+	return len(items)
 }
 
 // responseParamEchoPayload 判定 response 对象是否携带了**非默认**的请求旋钮回显
