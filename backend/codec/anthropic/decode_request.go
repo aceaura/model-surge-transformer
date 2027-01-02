@@ -217,6 +217,9 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	// resumption（anthropic 2.25.0 beta 回合续传配置）：IR 无槽位，按位取原文
 	// 探测真实载荷报出（与 noteToolResultStatus 同款纪律）。
 	noteResumption(body, out)
+	// compaction（anthropic 2.25.0 beta 压缩配置，区别 compaction 块）：IR 无槽位，按位取原文
+	// 探测真实载荷报出（与 noteResumption 同款纪律）。
+	noteCompactionConfig(body, out)
 	return out, nil
 }
 
@@ -303,6 +306,41 @@ func resumptionPayload(raw json.RawMessage) bool {
 		return false
 	}
 	return obj.Type == "enabled"
+}
+
+// noteCompactionConfig 探测请求体顶层 beta 压缩配置 compaction（官方 anthropic 2.25.0
+// beta message_create_params.compaction，BetaCompactionConfigParam）。ir.Request 无 compaction
+// 配置槽位，解码即丢（连同族往返）：这里按位取原文，真实载荷（type==summarize，
+// 含/不含 instructions）发一条注记。空壳/缺席/null/非对象/未知 type 静默（规则 a，
+// 不新增拒绝路径）。主结构已由 wireRequest 校验，这一遍只按位取原文，解析失败保持沉默即可。
+func noteCompactionConfig(body []byte, out *ir.Request) {
+	var raw struct {
+		Compaction json.RawMessage `json:"compaction"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return
+	}
+	if compactionConfigPayload(raw.Compaction) {
+		out.DecodeNotes = append(out.DecodeNotes, codec.CompactionConfigDropNote())
+	}
+}
+
+// compactionConfigPayload 判定 compaction 是否真实载荷：仅 type==summarize 计数（官方
+// 「There is no trigger and no pause flag: sending the parameter compacts」，发即压缩）。
+// instructions 是可选摘要提示替换，空或纯空白官方视为缺席，不改变压缩请求性质；
+// 空/null/缺席/非对象/空壳/未知 type 同样不算载荷（规则 a）。不新增拒绝路径：
+// 畸形值只是不计入，请求照常解码。
+func compactionConfigPayload(raw json.RawMessage) bool {
+	if len(raw) == 0 || string(raw) == "null" {
+		return false
+	}
+	var obj struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return false
+	}
+	return obj.Type == "summarize"
 }
 
 // decodeContainerParam 解请求侧 container：string 简写（仅 id）或

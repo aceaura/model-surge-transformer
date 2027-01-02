@@ -2518,6 +2518,21 @@ func ResumptionDropNote() string {
 	return "dropped the turn-resumption configuration (resumption) while decoding the anthropic request: IR has no field for the enabled/token continuation state, so it is lost even on an anthropic->anthropic roundtrip; the upstream will not hold incomplete blocks out of content nor issue a continuation token (stop_details.resumption), and a retry carrying a continuation token cannot resume the prior turn"
 }
 
+// CompactionConfigDropNote 解码侧「anthropic beta 压缩配置 compaction」丢失注记。
+// 官方 anthropic 2.25.0 beta message_create_params.compaction（:158，BetaCompactionConfigParam：
+// {"type":"summarize"} 把本请求变成压缩请求 / 可选 instructions 替换服务端默认摘要提示，
+// 空或纯空白视为缺席）。设置后上游只把 messages 里的会话摘要成一个带签名的 compaction 块
+// （stop_reason "compaction"），不再采样普通回复；后续请求把该块放在 messages 首位替代被摘要的历史。
+// 与 compaction 块（BlockOpaque 整块保全）和 compaction_delta（流式回执注记）分账：这里是顶层
+// 请求配置旋钮。IR 请求模型无 compaction 配置槽位，解码即丢、连同族 anthropic→anthropic 往返也无法
+// 带回：上游把压缩请求当普通生成处理，客户期待的 compaction 块变成普通回复，自定义摘要指令也随之丢失。
+// 与 ResumptionDropNote 同款「客户端给了、IR 无槽位」请求侧 DecodeNotes 处置：只探测真实载荷
+// （type==summarize，含/不含 instructions）、不建模内容，空壳/缺席/null/畸形 type 静默（规则 a）。
+// 顶层单旋钮，故无计数参数。
+func CompactionConfigDropNote() string {
+	return "dropped the compaction configuration (compaction) while decoding the anthropic request: IR has no field for the summarize request mode, so it is lost even on an anthropic->anthropic roundtrip; the upstream treats the request as an ordinary generation instead of compacting the conversation into a signed compaction block (stop_reason \"compaction\"), and any custom summarization instructions are lost with it"
+}
+
 // ResponsePhaseDropNote 解码侧「responses message phase」丢失注记：上游在响应的
 // output message 条目上给出 phase（官方 response_output_message.phase，枚举
 // commentary|final_answer），标记该助手消息是中间旁白还是最终答复。IR 的响应模型
