@@ -968,6 +968,13 @@ func (c *wireCandidate) UnmarshalJSON(data []byte) error {
 	if err := applyProtoJSONKey(raw, "urlContextMetadata", "url_context_metadata", &p.UrlContextMetadata); err != nil {
 		return err
 	}
+	// continuationToken 与 finish_message / safety_ratings 同为候选级回执，protojson
+	// 蛇形别名 continuation_token 同样收下（camel 优先、snake 兜底）：此前只建模
+	// camelCase 键，全蛇形响应里该键被 json.Unmarshal 静默吞掉、ContinuationToken 恒空，
+	// 续跑令牌无声丢失，与同候选兄弟键都已归一蛇形别名的纪律不对称。
+	if err := applyProtoJSONKey(raw, "continuationToken", "continuation_token", &p.ContinuationToken); err != nil {
+		return err
+	}
 	*c = wireCandidate(p)
 	return nil
 }
@@ -1020,6 +1027,16 @@ type wireCandidate struct {
 	// SafetyRatingsDropNote 报出——含 finishReason=SAFETY 被拦时的类别/概率/拦截
 	// 明细，也含正常完成时的信息性评级。
 	SafetyRatings []wireSafetyRating `json:"safetyRatings,omitempty"`
+	// ContinuationToken 是上游随 finishReason=CONTINUATION（或流式中途检查点
+	// finishReason 缺席）返回的不透明续跑令牌（官方 Candidate.continuationToken，
+	// Output only，opaque bytes，wire 上是 base64 串）。客户端把它放进后续
+	// GenerateContentRequest.continuationToken 才能接着生成（google-genai
+	// _extra_utils.should_continue_generation / can_resume_stream 据此自动续跑）。
+	// IR 响应模型没有续跑令牌槽位（convertFinishReason 注释在案），此前未建模→
+	// json.Unmarshal 静默吞掉，连注记都不报，与同候选 finishMessage/safetyRatings/
+	// logprobsResult 都已建模报出的纪律不一致。只探测真载荷（非空串）计数经
+	// ContinuationTokenDropNote 报出，内容不进 IR。空串/null 空壳不算载荷（规则 a）。
+	ContinuationToken string `json:"continuationToken,omitempty"`
 }
 
 // wireSafetyRating 是单条按类别的内容安全评级（官方 Candidate.safetyRatings[]

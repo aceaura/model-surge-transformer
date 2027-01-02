@@ -149,6 +149,12 @@ type streamDecoder struct {
 	// 同款按候选索引跨帧去重计数经 Notes() 报出（GroundingSupportRenderedPartsDropNote）。
 	// 与逐源置信分分账：那条是「各来源对分段的支撑强度」，这条是「分段关联了哪些渲染部件」。
 	droppedGroundingSupportRenderedParts map[int]bool
+	// droppedContinuationToken 记携带续跑令牌（continuationToken）的候选索引集合：
+	// IR 无槽位，探测真载荷（非空串）后按候选索引跨帧去重计数经 Notes() 报出
+	// （ContinuationTokenDropNote）。累计式上游每帧重发同一候选，按索引去重避免把
+	// 同一候选的续跑令牌虚报成多路。与 FinishReasonNonSafetyNote 分账：那条报
+	// CONTINUATION 枚举被折成非安全停因，这条报随附的续跑令牌载荷被丢。
+	droppedContinuationToken map[int]bool
 }
 
 type openBlock struct {
@@ -299,6 +305,10 @@ func (d *streamDecoder) Notes() []string {
 	if len(d.droppedGroundingSupportRenderedParts) > 0 {
 		notes = append(notes, codec.GroundingSupportRenderedPartsDropNote(len(d.droppedGroundingSupportRenderedParts)))
 		d.droppedGroundingSupportRenderedParts = nil
+	}
+	if len(d.droppedContinuationToken) > 0 {
+		notes = append(notes, codec.ContinuationTokenDropNote(len(d.droppedContinuationToken)))
+		d.droppedContinuationToken = nil
 	}
 	return codec.DedupeNotes(notes)
 }
@@ -487,6 +497,16 @@ func (d *streamDecoder) feedOne(_, data string) ([]ir.Event, error) {
 				d.droppedGroundingSupportRenderedParts = map[int]bool{}
 			}
 			d.droppedGroundingSupportRenderedParts[cand.Index] = true
+		}
+		// 续跑令牌（continuationToken）：IR 无槽位，探测真载荷（非空串）后按候选
+		// 索引跨帧去重计数报出（ContinuationTokenDropNote）。空串/null 空壳不计
+		// （规则 a）。不以 finishReason=CONTINUATION 为前提：流式中途检查点
+		// finishReason 缺席时同样可携带令牌（is_resumable_finish_reason 含 None）。
+		if cand.ContinuationToken != "" {
+			if d.droppedContinuationToken == nil {
+				d.droppedContinuationToken = map[int]bool{}
+			}
+			d.droppedContinuationToken[cand.Index] = true
 		}
 		if cand.FinishReason != "" {
 			sr := convertFinishReason(cand.FinishReason)
@@ -1503,6 +1523,7 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	var groundingRetrieval int
 	var groundingSupportConfidence int
 	var groundingSupportRenderedParts int
+	var continuationTokens int
 	for _, cand := range w.Candidates {
 		if cand.Index != targetIdx {
 			// r377oc：与 chat 非流式同口径——只有带 content 的被丢候选才计
@@ -1706,6 +1727,11 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		if groundingSupportRenderedPartsPayload(cand.GroundingMetadata) {
 			groundingSupportRenderedParts++
 		}
+		// 续跑令牌：IR 无槽位，探测真载荷（非空串）计数报出（与流式同判据，规则 b）。
+		// 空串/null 空壳不计（规则 a）；不以 finishReason=CONTINUATION 为前提。
+		if cand.ContinuationToken != "" {
+			continuationTokens++
+		}
 	}
 	usableTool := hasUsableToolBlock(out.Content)
 	if malformedReason != "" && !usableTool {
@@ -1762,6 +1788,9 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	}
 	if groundingSupportRenderedParts > 0 {
 		notes = append(notes, codec.GroundingSupportRenderedPartsDropNote(groundingSupportRenderedParts))
+	}
+	if continuationTokens > 0 {
+		notes = append(notes, codec.ContinuationTokenDropNote(continuationTokens))
 	}
 	return out, codec.DedupeNotes(notes), nil
 }

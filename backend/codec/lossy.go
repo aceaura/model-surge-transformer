@@ -1699,6 +1699,26 @@ func FinishReasonNonSafetyNote(reason string) string {
 		", which is not a content-safety block; mapped to a non-safety stop instead of content_filter so the turn is not misreported as a policy refusal"
 }
 
+// ContinuationTokenDropNote gemini 上游候选级续跑令牌丢弃注记。官方
+// Candidate.continuationToken（Output only，opaque bytes，wire 上是 base64 串）是
+// finishReason 为 CONTINUATION（或流式中途检查点 finishReason 缺席）时返回的不透明
+// 续跑令牌：客户端把它放进后续 GenerateContentRequest.continuationToken 才能接着生成
+// （google-genai _extra_utils.should_continue_generation / can_resume_stream 据此自动
+// 续跑，_Candidate_from_mldev 显式解析 continuationToken 证明 Gemini API 真发）。
+// IR 响应模型没有承载续跑令牌的槽位（chat/responses/anthropic 的响应都装不下，
+// convertFinishReason 注释在案），此前未建模→json.Unmarshal 静默吞掉，流式与非流式
+// 都不报。与 FinishReasonNonSafetyNote 分账：那条报的是 CONTINUATION **枚举本身**被
+// 折成非安全停因，这条报的是随枚举附带的**续跑令牌载荷**被丢——客户端只看到
+// max_tokens/length 停因时分不出「普通截断」与「可凭令牌续跑的截断」，续跑能力整段
+// 蒸发。与 GroundingSearchDropNote 同款「上游给了、IR 无槽位」处置：只探测真载荷并
+// 计数报出，不建模内容。空串/null 空壳不算载荷（规则 a）。n 是携带续跑令牌的候选数
+// （流式按候选索引跨帧去重——累计式上游每帧重发同一候选；非流式计承载候选）。流式
+// Notes() 与非流式 DecodeResponseLossy 共用本措辞，保证同损同报（规则 b）。
+func ContinuationTokenDropNote(n int) string {
+	return fmt.Sprintf(
+		"dropped the continuation token from %d candidate(s): the internal response model has no slot for the upstream opaque resume token, so the client cannot continue generation from where the truncated candidate left off", n)
+}
+
 // BlockReasonNote 是上游整轮安全阻断原因（如 gemini 的
 // promptFeedback.blockReason）被压成停因后、原文串本身的留存说明。
 //
