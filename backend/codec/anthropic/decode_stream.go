@@ -46,6 +46,11 @@ type streamDecoder struct {
 	// encrypted_content 要求下一轮逐字回传而 IR 没有槽位。与 droppedUnknown
 	// 分账——混进去会把「认识但装不下」误报成「不认识」。
 	droppedCompaction int
+	// inferenceSpeedDrop 记上游完整 Usage 回显的推理速度档位（usage.speed，
+	// "standard"/"fast"）：IR 无槽位，探测真载荷（非空串）后经 Notes() 报出
+	// （InferenceSpeedDropNote）。speed 是响应级回执、只随完整 Usage 抵达
+	// （message_start 与非流式），按响应级跨帧去重记首次非空档位（空串=未见过）。
+	inferenceSpeedDrop string
 	// droppedBadFrames 外层 JSON 都解不开的坏帧计数：结构损坏而非内容损坏，
 	// 跳过续流（SSE 以事件边界自同步，坏一帧不污染后续帧），经 Notes() 报出。
 	// 与 droppedUnknown 分账——那是「认识帧但类型不认识」，这是「帧根本解不开」。
@@ -86,6 +91,10 @@ func (d *streamDecoder) Notes() []string {
 		notes = append(notes, fmt.Sprintf(
 			"dropped %d compaction delta(s): the upstream's server-side context compaction receipt must be round-tripped verbatim on the next turn, but no protocol slot carries it through the relay", d.droppedCompaction))
 		d.droppedCompaction = 0
+	}
+	if d.inferenceSpeedDrop != "" {
+		notes = append(notes, codec.InferenceSpeedDropNote(d.inferenceSpeedDrop))
+		d.inferenceSpeedDrop = ""
 	}
 	if d.droppedBadFrames > 0 {
 		notes = append(notes, codec.BadFrameSkipNote(d.droppedBadFrames))
@@ -169,6 +178,11 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 			// 诊断回执随 message_start 的完整 Message 抵达（官方 Delta 无此字段），
 			// 原文透传进 IR，同族回写、跨族由有损诊断报出。
 			out.AnthropicDiagnostics = normalizeRawReceipt(ev.Message.Diagnostics)
+			// 推理速度档位回显（usage.speed）：IR 无槽位，探测真载荷（非空串）
+			// 按响应级跨帧去重记首次档位，经 Notes() 报出（InferenceSpeedDropNote）。
+			if mode := inferenceSpeedPayload(ev.Message.Usage.Speed); mode != "" && d.inferenceSpeedDrop == "" {
+				d.inferenceSpeedDrop = mode
+			}
 			u := convertUsage(ev.Message.Usage)
 			out.Usage = &u
 			tu := u
@@ -333,6 +347,11 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 
 	case evMessageDelta:
 		if ev.Usage != nil {
+			// 官方 MessageDeltaUsage 无 speed，但 delta 帧按完整 wireUsage 宽松读：
+			// 非规范上游若在 delta 带 speed 同样探测，与 message_start 同判据去重。
+			if mode := inferenceSpeedPayload(ev.Usage.Speed); mode != "" && d.inferenceSpeedDrop == "" {
+				d.inferenceSpeedDrop = mode
+			}
 			u := convertUsage(*ev.Usage)
 			mask, hasOut := deltaPromptPresence(data)
 			if d.usage == nil {
@@ -633,6 +652,11 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	if n := stopReasonDecodeNote(w.StopReason); n != "" {
 		notes = append(notes, n)
 	}
+	// 推理速度档位回显（usage.speed）：IR 无槽位，探测真载荷（非空串）报出，
+	// 与流式 message_start/message_delta 同判据（规则 b）。空壳不计（规则 a）。
+	if mode := inferenceSpeedPayload(w.Usage.Speed); mode != "" {
+		notes = append(notes, codec.InferenceSpeedDropNote(mode))
+	}
 	return out, notes, nil
 }
 
@@ -680,6 +704,22 @@ func convertError(status int, e *wireError) *ir.Error {
 		}
 	}
 	return err
+}
+
+// inferenceSpeedPayload 判定 usage.speed 是否带了真载荷：返回非空档位串才算
+// （"standard"/"fast" 等）。null/缺省/空串/非字符串（数字/布尔/对象/数组）一律
+// 归空串空壳（规则 a），不计丢弃。用 RawMessage 收 Probe 槽，畸形值不新增拒绝
+// 路径：json.Unmarshal 进 string 失败即空壳，绝不因 speed 类型不符让整份 usage
+// 解析失败。流式与非流式共用本判据（规则 b）。
+func inferenceSpeedPayload(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return ""
+	}
+	return s
 }
 
 func convertUsage(u wireUsage) ir.Usage {

@@ -1719,6 +1719,24 @@ func ContinuationTokenDropNote(n int) string {
 		"dropped the continuation token from %d candidate(s): the internal response model has no slot for the upstream opaque resume token, so the client cannot continue generation from where the truncated candidate left off", n)
 }
 
+// InferenceSpeedDropNote anthropic 响应侧推理速度档位回显丢弃注记。官方 beta
+// Usage.speed（"standard"/"fast"，fast-mode-2026-02-01，"The inference speed mode
+// used for this request"）是上游对本轮**实际**推理速度档位的回执，与同结构里
+// service_tier（实际执行档位）/inference_geo（实际推理区域）同属响应侧可观测性
+// 回执。请求侧偏好已有 ir.Request.Speed 槽位，但响应侧回执 IR 没有槽位（ir.Usage
+// 无 speed 维），此前未建模→json.Unmarshal 静默吞掉、零注记：客户端点了 fast 却
+// 无从确认上游究竟按 fast 还是 standard 跑的，速度档位这一性能/计费归因维度整段
+// 蒸发。与 service_tier/inference_geo 都已建模带回的纪律不一致。只探测真载荷
+// （非空串）报出，内容不进 IR（同 ContinuationTokenDropNote「上游给了、IR 无槽位」
+// 处置）。mode 是上游回显的速度档位串；空串/null/缺省/非字符串空壳不算载荷
+// （规则 a），不出注记。流式按响应级跨帧去重（speed 只随完整 Usage 抵达，
+// message_start 与非流式各一次，bool 记首次非空档位），与非流式 DecodeResponseLossy
+// 共用本措辞，保证同损同报（规则 b）。
+func InferenceSpeedDropNote(mode string) string {
+	return fmt.Sprintf(
+		"dropped the upstream inference speed echo (usage.speed=%s): the internal response model has no slot for the inference speed mode actually used, so the client cannot see whether this turn ran at fast or standard speed", mode)
+}
+
 // RequestContinuationTokenDropNote gemini 请求侧顶层续跑令牌丢弃注记。官方
 // GenerateContentConfig.continuation_token（opaque bytes，wire 上是 urlsafe-base64
 // 串）经 _GenerateContentConfig_to_mldev 写在请求体顶层 continuationToken：客户端

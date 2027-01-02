@@ -379,6 +379,16 @@ type wireUsage struct {
 	// 细分的用量。判别式值域仍在演进，原文透传不建模；stable Usage 无此键，
 	// 仅 beta 往返带得回。
 	Iterations json.RawMessage `json:"iterations,omitempty"`
+	// Speed 是上游回显的实际推理速度档位（官方 beta Usage.speed，"standard"/"fast"，
+	// fast-mode-2026-02-01 beta，"The inference speed mode used for this request"）。
+	// 请求侧的同名偏好在 ir.Request.Speed；响应侧回执 IR 没有槽位（ir.Usage 无 speed
+	// 维），此前未建模→json.Unmarshal 静默吞掉，与同结构 service_tier/inference_geo
+	// 都已建模带回的纪律不一致。只探测真载荷（非空串）经 InferenceSpeedDropNote 报出，
+	// 内容不进 IR；出站 renderUsage 从 ir.Usage 重建、恒不写本键（omitempty），线上
+	// 字节不变。用 RawMessage 收：非字符串畸形值不新增拒绝路径。null/缺省/空串/非
+	// 字符串空壳不算载荷（规则 a）。仅完整 Usage（message_start/非流式）携带，官方
+	// MessageDeltaUsage 无此键。
+	Speed json.RawMessage `json:"speed,omitempty"`
 }
 
 // wireOutputTokensDetails 是 output_tokens_details 的分解对象。内层键不带
