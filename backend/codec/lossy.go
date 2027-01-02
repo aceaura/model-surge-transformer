@@ -2577,6 +2577,26 @@ func FallbacksDropNote() string {
 	return "dropped the server-side refusal-fallback configuration (fallbacks) while decoding the anthropic request: IR has no field for the substitute-model chain (an explicit list of candidate models or the server-defined \"default\" chain), so it is lost even on an anthropic->anthropic roundtrip; a policy refusal stays refused instead of being retried in order on the fallback models the client opted into"
 }
 
+// ThinkingBlockBindingDropNote 解码侧「anthropic beta thinking 块绑定控制 block_binding」丢失注记。
+// 官方 anthropic 2.25.0 beta thinking.block_binding（beta_thinking_config_enabled_param.py:27 /
+// beta_thinking_config_adaptive_param.py:14，BetaThinkingBlockBindingParam：
+// {"prefix_mismatch_behavior":"error"|"drop_block"}），配 anthropic-beta:
+// thinking-binding-controls-2026-08-01 头。控制 messages 里回传的 thinking 块未通过会话
+// 检查（创建于别的会话、或其前序消息已变更）时的行为：error（默认）以 400 拒绝请求；
+// drop_block 移除失败块让请求继续，每次移除经 input_transformations 报告。IR
+// ThinkingConfig 无 block_binding 槽位，解码即丢、连同族 anthropic→anthropic 往返也
+// 无法带回：上游回落默认 error，客户端显式 drop_block 容忍声明失效，携带陈旧 thinking
+// 块的请求被拒绝而非继续。与 thinking 本体分账：thinking 本体（enabled/disabled/adaptive
+// + budget）已 IR 建模，出站 budget 钳制（shape.go shapeParams）与 adaptive→enabled 折叠
+// （anthropic_thinking.go shapeAnthropicThinkingModelCaps）是锁定 shaping；本注记只探测
+// block_binding 子字段原文，不触本体建模与 shaping。与 ResumptionDropNote 同款「客户端
+// 给了、IR 无槽位」请求侧 DecodeNotes 处置：只探测真实载荷（prefix_mismatch_behavior==
+// drop_block）、不建模内容，error（显式默认）/空对象 {}/缺席/null/畸形静默（规则 a）。
+// 顶层单旋钮，故无计数参数。
+func ThinkingBlockBindingDropNote() string {
+	return "dropped the thinking block-binding control (thinking.block_binding) while decoding the anthropic request: IR has no field for the prefix_mismatch_behavior=drop_block declaration, so it is lost even on an anthropic->anthropic roundtrip; a thinking block sent back from a different conversation or after edited history fails the conversation check with a 400 error (the default) instead of being dropped so the request proceeds, and the client's explicit tolerance for stale reasoning blocks is silently reverted to the strict default"
+}
+
 // ResumptionDropNote 解码侧「anthropic beta 回合续传配置 resumption」丢失注记。
 // 官方 anthropic 2.25.0 beta message_create_params.resumption（BetaResumptionParam：
 // {"type":"enabled"} 开启回合续传 / {"type":"enabled","token":...} 携带上一响应

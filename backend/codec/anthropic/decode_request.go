@@ -226,6 +226,9 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	// fallbacks（anthropic 2.25.0 beta 服务端拒答回退链）：IR 无槽位，按位取原文
 	// 探测真实载荷报出（与 noteToolResultStatus 同款纪律）。
 	noteFallbacks(body, out)
+	// thinking.block_binding（anthropic 2.25.0 beta thinking 块绑定控制）：IR 无槽位，
+	// 按位取原文探测真实载荷报出（与 noteFallbacks 同款纪律；不触 thinking 本体建模）。
+	noteThinkingBlockBinding(body, out)
 	// resumption（anthropic 2.25.0 beta 回合续传配置）：IR 无槽位，按位取原文
 	// 探测真实载荷报出（与 noteToolResultStatus 同款纪律）。
 	noteResumption(body, out)
@@ -485,6 +488,55 @@ func resumptionPayload(raw json.RawMessage) bool {
 		return false
 	}
 	return obj.Type == "enabled"
+}
+
+// noteThinkingBlockBinding 探测请求体 thinking 内 beta 块绑定控制 block_binding（官方
+// anthropic 2.25.0 beta_thinking_config_enabled_param.block_binding / adaptive 同款，
+// BetaThinkingBlockBindingParam）。ir.ThinkingConfig 无 block_binding 槽位，解码即丢
+// （连同族往返）：这里按位取原文，真实载荷（prefix_mismatch_behavior==drop_block）发
+// 一条注记。error 是显式默认与缺席语义等价、空对象 {} 全默认，缺席/null/非对象/畸形
+// 静默（规则 a，不新增拒绝路径）。本函数只读 body.thinking.block_binding 原文，不触
+// thinking 本体 IR 建模与出站锁定 shaping（budget 钳制/adaptive 折叠）。主结构已由
+// wireRequest 校验，这一遍只按位取原文，解析失败保持沉默即可。
+func noteThinkingBlockBinding(body []byte, out *ir.Request) {
+	var raw struct {
+		Thinking json.RawMessage `json:"thinking"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return
+	}
+	if thinkingBlockBindingPayload(raw.Thinking) {
+		out.DecodeNotes = append(out.DecodeNotes, codec.ThinkingBlockBindingDropNote())
+	}
+}
+
+// thinkingBlockBindingPayload 判定 thinking.block_binding 是否真实载荷：仅
+// prefix_mismatch_behavior==drop_block 计数（容忍陈旧 thinking 块、移除失败块让请求
+// 继续，是客户端的非默认真实表态）。error 与缺席语义等价（显式默认、400 拒绝），
+// 空对象 {} 官方「every field is optional; an empty object means every default」；
+// thinking 缺席/null/非对象、block_binding 缺席/null/非对象/空壳/未知行为值同样
+// 不算载荷（规则 a）。不新增拒绝路径：畸形值只是不计入，请求照常解码。
+func thinkingBlockBindingPayload(raw json.RawMessage) bool {
+	if len(raw) == 0 || string(raw) == "null" {
+		return false
+	}
+	var thinking struct {
+		BlockBinding json.RawMessage `json:"block_binding"`
+	}
+	if err := json.Unmarshal(raw, &thinking); err != nil {
+		return false
+	}
+	binding := thinking.BlockBinding
+	if len(binding) == 0 || string(binding) == "null" {
+		return false
+	}
+	var obj struct {
+		PrefixMismatchBehavior string `json:"prefix_mismatch_behavior"`
+	}
+	if err := json.Unmarshal(binding, &obj); err != nil {
+		return false
+	}
+	return obj.PrefixMismatchBehavior == "drop_block"
 }
 
 // noteCompactionConfig 探测请求体顶层 beta 压缩配置 compaction（官方 anthropic 2.25.0
