@@ -2416,6 +2416,20 @@ func NonURLCitationDropNote(n int) string {
 		"dropped %d non-URL annotation(s) while decoding responses output (file_citation / container_file_citation / file_path): their source is a file or container index rather than a URL, and IR citations are keyed by URL, so the annotation was skipped instead of being mis-rendered as a URL citation", n)
 }
 
+// ToolResultProvenanceDropNote 报 responses 请求历史里 function_call_output /
+// custom_tool_call_output 条目携带的 caller/name/namespace 标记被丢的条数。
+// 官方 response_input_item_param.FunctionCallOutput（caller/name/namespace）与
+// 响应模型 ResponseFunctionToolCallOutputItem 都有这三维：上游 store=true 链上
+// 回传、客户端续话原样 resend。但 ir.ToolResult 没有对应槽位——与调用条目
+// （ToolUse.ResponsesCaller/ResponsesNamespace 同族保真）不同，结果条目这三维
+// 入站解码即整维丢弃，连同族 responses→responses 往返也蒸发，上游无从知道
+// 结果由谁产生、属哪个工具/命名空间。请求侧注记，与 noteNonURLCites 同款
+// DecodeNotes 通道；空壳（三维全缺）不报。
+func ToolResultProvenanceDropNote(n int) string {
+	return fmt.Sprintf(
+		"dropped the caller/name/namespace provenance marker from %d tool result item(s) while decoding responses input (function_call_output / custom_tool_call_output): IR tool results have no field for these responses-only markers, so they are lost even on a responses->responses roundtrip and the upstream cannot tell who produced the output or which tool/namespace it belonged to", n)
+}
+
 // ResponsePhaseDropNote 解码侧「responses message phase」丢失注记：上游在响应的
 // output message 条目上给出 phase（官方 response_output_message.phase，枚举
 // commentary|final_answer），标记该助手消息是中间旁白还是最终答复。IR 的响应模型

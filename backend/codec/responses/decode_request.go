@@ -56,6 +56,7 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 		}
 	}
 	rewroteCallID := false
+	toolResultProvenance := 0
 	seenConversation := false
 	for i, raw := range items {
 		var item wireItem
@@ -93,6 +94,11 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 				rewroteCallID = true
 				item.CallID = newID
 			}
+			// caller/name/namespace 是结果条目的发起方/工具名/命名空间标记
+			// （官方 FunctionCallOutput），ir.ToolResult 无槽位，入站即丢，计数报出。
+			if len(item.Caller) > 0 || item.Name != "" || item.Namespace != "" {
+				toolResultProvenance++
+			}
 		}
 		if err := appendItem(out, item, raw, midSystem); err != nil {
 			return nil, badRequest(fmt.Sprintf("input[%d]: %v", i, err))
@@ -100,6 +106,9 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	}
 	if rewroteCallID {
 		out.DecodeNotes = append(out.DecodeNotes, noteToolCallIDFallback)
+	}
+	if toolResultProvenance > 0 {
+		out.DecodeNotes = append(out.DecodeNotes, codec.ToolResultProvenanceDropNote(toolResultProvenance))
 	}
 
 	// 顶层函数名先占位：namespace 子工具展开出的限定名不得覆盖/撞车顶层
