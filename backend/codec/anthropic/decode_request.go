@@ -220,6 +220,9 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	// tool_result.status（anthropic 2.25.0 新增生命周期态）：IR 无槽位，按位取原文
 	// 计数报出（与 rawTools 再扫同款「主结构已校验、按位取原文」纪律）。
 	noteToolResultStatus(body, out)
+	// billing_policy（anthropic 2.25.0 beta 计费策略，bill_to=user_profile 真实载荷）：
+	// IR 无槽位，按位取原文探测真实载荷报出（与 noteToolResultStatus 同款纪律）。
+	noteBillingPolicy(body, out)
 	// fallbacks（anthropic 2.25.0 beta 服务端拒答回退链）：IR 无槽位，按位取原文
 	// 探测真实载荷报出（与 noteToolResultStatus 同款纪律）。
 	noteFallbacks(body, out)
@@ -411,6 +414,43 @@ func fallbacksPayload(raw json.RawMessage) bool {
 		}
 	}
 	return false
+}
+
+// noteBillingPolicy 探测请求体顶层 beta 计费策略 billing_policy（官方 anthropic 2.25.0
+// beta message_create_params.billing_policy，BetaBillingPolicyParam）。ir.Request 无
+// billing_policy 槽位，解码即丢（连同族往返）：这里按位取原文，真实载荷
+// （type==billing_policy 且 bill_to==user_profile）发一条注记。bill_to=self 是显式
+// 默认与缺席语义等价，空壳/缺席/null/非对象/未知 type 静默（规则 a，不新增拒绝路径）。
+// 主结构已由 wireRequest 校验，这一遍只按位取原文，解析失败保持沉默即可。
+func noteBillingPolicy(body []byte, out *ir.Request) {
+	var raw struct {
+		BillingPolicy json.RawMessage `json:"billing_policy"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return
+	}
+	if billingPolicyPayload(raw.BillingPolicy) {
+		out.DecodeNotes = append(out.DecodeNotes, codec.BillingPolicyDropNote())
+	}
+}
+
+// billingPolicyPayload 判定 billing_policy 是否真实载荷：仅 type==billing_policy 且
+// bill_to==user_profile 计数（把请求计费到用户画像背后的客户组织，是客户端的非默认
+// 真实表态）。bill_to=self 与缺席语义等价（显式默认、计费到调用方），bill_to 缺席
+// 同样落默认；空/null/缺席/非对象/空壳/未知 type 同样不算载荷（规则 a）。
+// 不新增拒绝路径：畸形值只是不计入，请求照常解码。
+func billingPolicyPayload(raw json.RawMessage) bool {
+	if len(raw) == 0 || string(raw) == "null" {
+		return false
+	}
+	var obj struct {
+		Type   string `json:"type"`
+		BillTo string `json:"bill_to"`
+	}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return false
+	}
+	return obj.Type == "billing_policy" && obj.BillTo == "user_profile"
 }
 
 // noteResumption 探测请求体顶层 beta 回合续传配置 resumption（官方 anthropic 2.25.0

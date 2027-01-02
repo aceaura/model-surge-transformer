@@ -2548,6 +2548,22 @@ func ToolResultStatusDropNote(n int) string {
 		"dropped the tool-call lifecycle status (status) from %d tool result block(s) while decoding the anthropic request: IR tool results have no field for the running/completed/failed state, so it is lost even on an anthropic->anthropic roundtrip and the client cannot keep a call open for further results (running) nor convey a failure expressed as status (failed, equivalent to is_error:true which cannot be sent alongside status)", n)
 }
 
+// BillingPolicyDropNote 解码侧「anthropic beta 计费策略 billing_policy」丢失注记。
+// 官方 anthropic 2.25.0 beta message_create_params.billing_policy（:135，
+// BetaBillingPolicyParam：{"type":"billing_policy","bill_to":"user_profile"|"self"}），
+// 配 anthropic-beta: user-profiles-billing-2026-10-01 头。bill_to=user_profile 把本请求
+// 计费到 anthropic-user-profile-id 头所指用户画像背后的客户组织（客户未 linking 组织
+// 或未授权时请求被拒绝而非计费到调用方）；bill_to=self（默认）与缺席语义等价、计费到
+// 调用方组织。IR 请求模型无 billing_policy 槽位，解码即丢、连同族 anthropic→anthropic
+// 往返也无法带回：上游回落默认 self 计费，客户端显式「计费到客户」的声明整体失效，
+// 「未授权则拒绝而非自计费」的契约也随之丢失。与 ResumptionDropNote 同款「客户端给了、
+// IR 无槽位」请求侧 DecodeNotes 处置：只探测真实载荷（type==billing_policy 且
+// bill_to==user_profile）、不建模内容，self（显式默认）/空壳/缺席/null/未知 type 静默
+// （规则 a）。顶层单旋钮，故无计数参数。
+func BillingPolicyDropNote() string {
+	return "dropped the billing policy (billing_policy) while decoding the anthropic request: IR has no field for the bill_to=user_profile declaration, so it is lost even on an anthropic->anthropic roundtrip; the request is billed to the calling organization as usual instead of the customer behind the named user profile, and the client's explicit billing choice (including the reject-rather-than-bill-self contract) is silently reverted to the default"
+}
+
 // FallbacksDropNote 解码侧「anthropic beta 服务端拒答回退配置 fallbacks」丢失注记。
 // 官方 anthropic 2.25.0 beta message_create_params.fallbacks（:210，BetaFallbacksParam：
 // 候选模型对象数组 [{model,...}] 按序尝试 / 字符串 "default" 请求服务端定义的默认回退链），
