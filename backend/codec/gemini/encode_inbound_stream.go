@@ -72,6 +72,11 @@ type inboundStreamEncoder struct {
 	sawModeration                  bool
 	sawClientMetadata              bool
 	droppedStopDetails             bool
+	// droppedCacheDetails 缓存写入 TTL 明细（anthropic 专属维度）被丢标记：
+	// 本协议 usageMetadata 没有 5m/1h 细分槽位，写入总量仍完整保留（并进
+	// promptTokenCount）。判据与非流式 DescribeResponseCacheDetailsLoss 同源
+	// （CacheWriteDetailsKnown），措辞共用 CacheCreationDetailsDropNote（规则 b/c）。
+	droppedCacheDetails bool
 }
 
 type thoughtStreamBuf struct {
@@ -313,6 +318,9 @@ func (e *inboundStreamEncoder) mergeMetaEvents(ev ir.Event) {
 	if ev.Usage != nil {
 		ir.MergeUsage(&e.usage, *ev.Usage)
 		ir.MergeDeltaPromptUsage(&e.usage, *ev.Usage, ev.DeltaPromptUsageMask)
+		if ev.Usage.CacheWriteDetailsKnown {
+			e.droppedCacheDetails = true
+		}
 	}
 	if ev.ServiceTier != "" {
 		e.serviceTier = ev.ServiceTier
@@ -639,6 +647,13 @@ func (e *inboundStreamEncoder) Notes() []string {
 	}
 	if e.toolRespCallerDropped > 0 {
 		notes = append(notes, codec.ResponseToolRespCallerDropNote(e.toolRespCallerDropped))
+	}
+	// 缓存写入 TTL 明细（5m/1h）本协议 usageMetadata 无槽位：非流式已按
+	// DescribeResponseCacheDetailsLoss 报出，流式此前静默——这里补齐，判据与
+	// 非流式同源（CacheWriteDetailsKnown）、措辞一致（规则 b/c）。gemini 终止帧
+	// 恒带 usageMetadata，无客户端 opt-in 门控，不需要 chat 式 suppressUsageFrame 守卫。
+	if e.droppedCacheDetails {
+		notes = append(notes, codec.CacheCreationDetailsDropNote())
 	}
 	if dims := codec.UsageDropDims(&e.usage, Name); len(dims) > 0 {
 		notes = append(notes, codec.UsageDetailDropNote(dims))
