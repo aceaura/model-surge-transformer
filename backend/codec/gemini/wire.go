@@ -920,6 +920,19 @@ func (c *wireCandidate) UnmarshalJSON(data []byte) error {
 	if err := applyProtoJSONKey(raw, "citationMetadata", "citation_metadata", &p.CitationMetadata); err != nil {
 		return err
 	}
+	// groundingMetadata 与 citation_metadata 同为候选级接地回执，protojson 蛇形
+	// 别名 grounding_metadata 同样收下（camel 优先、snake 兜底）：此前只建模
+	// camelCase 键，官方 SDK model_dump() 的全蛇形响应（以及 convert_to_dict 的
+	// 顶层 camel/嵌套 snake 混合形态里嵌套 grounding_metadata）里该键被
+	// json.Unmarshal 静默吞掉、GroundingMetadata 恒 nil，整批接地来源
+	// （web/retrievedContext/maps 的 URI/标题）连同 searchEntryPoint/webSearchQueries/
+	// retrievalMetadata/confidenceScores/renderedParts 各注记维一起无声丢失，与同
+	// 候选 finish_reason/safety_ratings/avg_logprobs/logprobs_result/citation_metadata
+	// 都已归一蛇形别名的纪律不对称。内层 grounding_chunks/grounding_supports 双名见
+	// wireGroundingMetadata.UnmarshalJSON。
+	if err := applyProtoJSONKey(raw, "groundingMetadata", "grounding_metadata", &p.GroundingMetadata); err != nil {
+		return err
+	}
 	*c = wireCandidate(p)
 	return nil
 }
@@ -1124,8 +1137,11 @@ type wireSearchEntryPoint struct {
 }
 
 // UnmarshalJSON 兼容 protojson 的 snake_case 键（search_entry_point /
-// web_search_queries），camelCase 优先；groundingChunks/groundingSupports 仍按
-// 既有 camel tag 解码（行为不变）。出站 Marshal 仍只写 camelCase。
+// web_search_queries / grounding_chunks / grounding_supports），camelCase 优先。
+// groundingChunks/groundingSupports 此前只按 camel tag 解码：官方 SDK model_dump()
+// 的全蛇形（及 convert_to_dict 嵌套 snake）形态里这两个键被静默吞掉，接地来源块
+// 与分段支撑整批蒸发——外层 grounding_metadata 别名归一后，内层这两键也须同口径
+// 收下，否则蛇形载荷仍进不来。出站 Marshal 仍只写 camelCase。
 func (g *wireGroundingMetadata) UnmarshalJSON(data []byte) error {
 	type plain wireGroundingMetadata
 	var p plain
@@ -1134,6 +1150,12 @@ func (g *wireGroundingMetadata) UnmarshalJSON(data []byte) error {
 	}
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "groundingChunks", "grounding_chunks", &p.GroundingChunks); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "groundingSupports", "grounding_supports", &p.GroundingSupports); err != nil {
 		return err
 	}
 	if err := applyProtoJSONKey(raw, "searchEntryPoint", "search_entry_point", &p.SearchEntryPoint); err != nil {
@@ -1217,8 +1239,10 @@ type wireGroundingSupport struct {
 	RenderedParts []int `json:"renderedParts,omitempty"`
 }
 
-// UnmarshalJSON 兼容 protojson 的 snake_case 键 confidence_scores，camelCase 优先；
-// segment/groundingChunkIndices 仍按既有 camel tag 解码（行为不变）。
+// UnmarshalJSON 兼容 protojson 的 snake_case 键 confidence_scores /
+// grounding_chunk_indices，camelCase 优先。groundingChunkIndices 此前只按 camel
+// tag 解码：蛇形形态里该键被静默吞掉，分段→来源块的索引映射丢失，引用采集会
+// 因找不到对应 chunk 而整段落空，故与 confidence_scores 同口径收下。
 func (s *wireGroundingSupport) UnmarshalJSON(data []byte) error {
 	type plain wireGroundingSupport
 	var p plain
@@ -1227,6 +1251,9 @@ func (s *wireGroundingSupport) UnmarshalJSON(data []byte) error {
 	}
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "groundingChunkIndices", "grounding_chunk_indices", &p.GroundingChunkIndices); err != nil {
 		return err
 	}
 	if err := applyProtoJSONKey(raw, "confidenceScores", "confidence_scores", &p.ConfidenceScores); err != nil {
@@ -1272,6 +1299,26 @@ type wireGroundingChunk struct {
 	Web              *wireWebSource    `json:"web,omitempty"`
 	RetrievedContext *wireRetrievedCtx `json:"retrievedContext,omitempty"`
 	Maps             *wireMapsSource   `json:"maps,omitempty"`
+}
+
+// UnmarshalJSON 兼容 protojson 的 snake_case 键 retrieved_context，camelCase 优先。
+// web/maps 是单词键无蛇形变体；retrievedContext 此前只按 camel tag 解码，蛇形形态
+// 里文件检索来源块被静默吞掉，与外层 grounding_chunks 别名归一配套收下。
+func (c *wireGroundingChunk) UnmarshalJSON(data []byte) error {
+	type plain wireGroundingChunk
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "retrievedContext", "retrieved_context", &p.RetrievedContext); err != nil {
+		return err
+	}
+	*c = wireGroundingChunk(p)
+	return nil
 }
 
 type wireWebSource struct {
