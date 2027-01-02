@@ -214,6 +214,9 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	// tool_result.status（anthropic 2.25.0 新增生命周期态）：IR 无槽位，按位取原文
 	// 计数报出（与 rawTools 再扫同款「主结构已校验、按位取原文」纪律）。
 	noteToolResultStatus(body, out)
+	// fallbacks（anthropic 2.25.0 beta 服务端拒答回退链）：IR 无槽位，按位取原文
+	// 探测真实载荷报出（与 noteToolResultStatus 同款纪律）。
+	noteFallbacks(body, out)
 	// resumption（anthropic 2.25.0 beta 回合续传配置）：IR 无槽位，按位取原文
 	// 探测真实载荷报出（与 noteToolResultStatus 同款纪律）。
 	noteResumption(body, out)
@@ -272,6 +275,50 @@ func toolResultStatusPayload(raw json.RawMessage) bool {
 		return false
 	}
 	return s == "running" || s == "failed"
+}
+
+// noteFallbacks 探测请求体顶层 beta 服务端拒答回退配置 fallbacks（官方 anthropic 2.25.0
+// beta message_create_params.fallbacks）。ir.Request 无 fallbacks 槽位，解码即丢（连同族
+// 往返）：这里按位取原文，真实载荷（非空候选模型链或 "default"）发一条注记。
+// 空数组/空壳条目/缺席/null/非数组非字符串静默（规则 a，不新增拒绝路径）。主结构已由
+// wireRequest 校验，这一遍只按位取原文，解析失败保持沉默即可。
+func noteFallbacks(body []byte, out *ir.Request) {
+	var raw struct {
+		Fallbacks json.RawMessage `json:"fallbacks"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return
+	}
+	if fallbacksPayload(raw.Fallbacks) {
+		out.DecodeNotes = append(out.DecodeNotes, codec.FallbacksDropNote())
+	}
+}
+
+// fallbacksPayload 判定 fallbacks 是否真实载荷：字符串 "default"（请求服务端定义的默认
+// 回退链，显式 opt-in）计数；数组仅当至少一个条目携带非空 model 才计数（官方
+// BetaFallbackParam model 必填，空壳条目 {} 不承载任何替代模型声明）。空数组与缺席语义
+// 等价（无回退），空/null/缺席/其他字符串/畸形同样不算载荷（规则 a）。不新增拒绝路径：
+// 畸形值只是不计入，请求照常解码。
+func fallbacksPayload(raw json.RawMessage) bool {
+	if len(raw) == 0 || string(raw) == "null" {
+		return false
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return s == "default"
+	}
+	var entries []struct {
+		Model string `json:"model"`
+	}
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.Model != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // noteResumption 探测请求体顶层 beta 回合续传配置 resumption（官方 anthropic 2.25.0

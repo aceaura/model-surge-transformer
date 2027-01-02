@@ -2501,6 +2501,19 @@ func ToolResultStatusDropNote(n int) string {
 		"dropped the tool-call lifecycle status (status) from %d tool result block(s) while decoding the anthropic request: IR tool results have no field for the running/completed/failed state, so it is lost even on an anthropic->anthropic roundtrip and the client cannot keep a call open for further results (running) nor convey a failure expressed as status (failed, equivalent to is_error:true which cannot be sent alongside status)", n)
 }
 
+// FallbacksDropNote 解码侧「anthropic beta 服务端拒答回退配置 fallbacks」丢失注记。
+// 官方 anthropic 2.25.0 beta message_create_params.fallbacks（:210，BetaFallbacksParam：
+// 候选模型对象数组 [{model,...}] 按序尝试 / 字符串 "default" 请求服务端定义的默认回退链），
+// 配 anthropic-beta: server-side-fallback-2026-07-01 头。请求模型因政策原因拒答时上游按序在
+// 替代模型上重试；没有该配置时拒答的请求保持拒答。IR 请求模型无 fallbacks 槽位，解码即丢、
+// 连同族 anthropic→anthropic 往返也无法带回：客户端 opt-in 的服务端回退链整体失效，拒答不再触发
+// 替代模型重试。与 ResumptionDropNote 同款「客户端给了、IR 无槽位」请求侧 DecodeNotes 处置：
+// 只探测真实载荷（非空候选链或 "default"）、不建模内容，空数组/空壳/缺席/null 静默（规则 a）。
+// 顶层单旋钮，故无计数参数。
+func FallbacksDropNote() string {
+	return "dropped the server-side refusal-fallback configuration (fallbacks) while decoding the anthropic request: IR has no field for the substitute-model chain (an explicit list of candidate models or the server-defined \"default\" chain), so it is lost even on an anthropic->anthropic roundtrip; a policy refusal stays refused instead of being retried in order on the fallback models the client opted into"
+}
+
 // ResumptionDropNote 解码侧「anthropic beta 回合续传配置 resumption」丢失注记。
 // 官方 anthropic 2.25.0 beta message_create_params.resumption（BetaResumptionParam：
 // {"type":"enabled"} 开启回合续传 / {"type":"enabled","token":...} 携带上一响应
