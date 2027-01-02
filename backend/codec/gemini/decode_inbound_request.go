@@ -41,6 +41,13 @@ type inboundGenerateReq struct {
 	ServiceTierSnake       string            `json:"service_tier,omitempty"`
 	// Labels 与 ServiceTier 同为顶层请求字段（protojson camelCase 与原名同为 labels）。
 	Labels map[string]string `json:"labels,omitempty"`
+	// ContinuationToken 只用于报出丢弃注记：官方 GenerateContentConfig.continuation_token
+	// 经 _GenerateContentConfig_to_mldev 写在请求体顶层 continuationToken（urlsafe-base64
+	// 串），客户端或 SDK 默认 automatic_continuation 循环据此要求从上一轮 CONTINUATION
+	// 检查点续跑。IR 请求模型无续跑令牌槽位，与 cachedContent 同纪律：收下、不转发、报出。
+	// 用 RawMessage 探针槽（非字符串畸形值不引入新拒收路径），camelCase 与 snake 双名都收。
+	ContinuationToken      json.RawMessage `json:"continuationToken,omitempty"`
+	ContinuationTokenSnake json.RawMessage `json:"continuation_token,omitempty"`
 }
 
 // DecodeRequest 把 Gemini generateContent 请求体解成 IR。
@@ -312,6 +319,9 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 			fmt.Sprintf("dropped cachedContent %q from gemini request: IR carries no explicit cache-resource reference", w.CachedContent),
 		})...)
 	}
+	if note := requestContinuationTokenDropNote(w.ContinuationToken, w.ContinuationTokenSnake); note != "" {
+		out.DecodeNotes = append(out.DecodeNotes, note)
+	}
 	if note := safetySettingsDropNote(w.SafetySettings); note != "" {
 		out.DecodeNotes = append(out.DecodeNotes, note)
 	}
@@ -351,6 +361,41 @@ func safetySettingsDropNote(raw []json.RawMessage) string {
 	sort.Strings(pairs)
 	return "dropped safetySettings from gemini request: IR carries no safety-threshold dimension (" +
 		strings.Join(pairs, ", ") + ")"
+}
+
+// requestContinuationTokenDropNote 把入站顶层续跑令牌压成一条丢弃注记。
+//
+// 官方 GenerateContentConfig.continuation_token（opaque bytes）经
+// _GenerateContentConfig_to_mldev 写在请求体顶层 continuationToken（urlsafe-base64
+// 串）：客户端手动续跑或 SDK 默认开启的 automatic_continuation 循环
+// （prepare_continuation_config 注入令牌）据此要求上游从上一轮 finishReason=
+// CONTINUATION 的检查点接着生成。IR 请求模型无续跑令牌槽位，跨族转发必然落空，
+// 同族 gemini 出站 wireRequest 也不承载——续跑请求被当成全新生成。与 cachedContent
+// 同纪律：收下、不转发、报出。camelCase 优先、snake_case 兜底（与 cachedContent
+// 同规：camel 为非空字符串时取 camel，否则回退 snake）。仅非空 JSON 字符串触发；
+// 空串/null/缺席/非字符串畸形一律静默（规则 a），RawMessage 探针槽不引入新拒收。
+func requestContinuationTokenDropNote(camel, snake json.RawMessage) string {
+	if !nonEmptyJSONString(camel) {
+		camel = snake
+	}
+	if !nonEmptyJSONString(camel) {
+		return ""
+	}
+	return codec.RequestContinuationTokenDropNote()
+}
+
+// nonEmptyJSONString 报告 raw 是否为非空 JSON 字符串字面量（null/缺席/空串/
+// 非字符串畸形均为假）。
+func nonEmptyJSONString(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return false
+	}
+	var s string
+	if err := json.Unmarshal(trimmed, &s); err != nil {
+		return false
+	}
+	return s != ""
 }
 
 // functionResponseText 从 functionResponse.response 提取文本与错误标志。

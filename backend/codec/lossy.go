@@ -1719,6 +1719,24 @@ func ContinuationTokenDropNote(n int) string {
 		"dropped the continuation token from %d candidate(s): the internal response model has no slot for the upstream opaque resume token, so the client cannot continue generation from where the truncated candidate left off", n)
 }
 
+// RequestContinuationTokenDropNote gemini 请求侧顶层续跑令牌丢弃注记。官方
+// GenerateContentConfig.continuation_token（opaque bytes，wire 上是 urlsafe-base64
+// 串）经 _GenerateContentConfig_to_mldev 写在请求体顶层 continuationToken：客户端
+// 手动续跑或 SDK 默认开启的 automatic_continuation 自动续跑循环
+// （_extra_utils.prepare_continuation_config 注入令牌）把它放进后续 :generateContent
+// 请求，要求上游从上一轮 finishReason=CONTINUATION 的检查点接着生成。IR 请求模型
+// 没有承载续跑令牌的槽位（ir/ 全包无 continuation 维），入站 inboundGenerateReq
+// 此前未建模该顶层键→json.Unmarshal 静默吞掉、零注记，同族 gemini 出站 wireRequest
+// 也不承载——续跑请求被当成全新生成，客户端自动续跑循环拿到的是从头重生的内容而非
+// 接续，重复/错位且无从察觉。与响应侧 ContinuationTokenDropNote 分账：那条报上游
+// **回执**里的令牌被丢（客户端拿不到令牌），这条报客户端**请求**里带来的令牌被丢
+// （续跑意图落空）。与 cachedContent/safetySettings 同款 note-only 纪律：收下、
+// 不转发、报出。空串/null/缺席/畸形空壳不算载荷（规则 a）。固定措辞可被 DedupeNotes
+// 去重。
+func RequestContinuationTokenDropNote() string {
+	return "dropped continuationToken from gemini request: IR carries no resume-token slot, so the request is forwarded as a fresh generation instead of continuing from the previous CONTINUATION checkpoint"
+}
+
 // BlockReasonNote 是上游整轮安全阻断原因（如 gemini 的
 // promptFeedback.blockReason）被压成停因后、原文串本身的留存说明。
 //
