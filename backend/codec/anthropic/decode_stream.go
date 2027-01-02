@@ -51,6 +51,12 @@ type streamDecoder struct {
 	// （InferenceSpeedDropNote）。speed 是响应级回执、只随完整 Usage 抵达
 	// （message_start 与非流式），按响应级跨帧去重记首次非空档位（空串=未见过）。
 	inferenceSpeedDrop string
+	// estimatedThinkingTokens 累加 thinking_delta 帧的思考 token 进度估算增量
+	// （estimated_tokens，thinking-token-count-2026-05-13 beta）：IR 无槽位，探测
+	// 真载荷（可解析整数增量）累加后经 Notes() 报出（EstimatedThinkingTokensDropNote）。
+	// 它是流式逐帧进度 hint（display=omitted 时客户端唯一的思考进度信号），按响应级
+	// 聚合成单一总量、整流只报一次（同 usage 聚合口径，天然跨帧去重）；空壳增量贡献 0。
+	estimatedThinkingTokens int64
 	// droppedBadFrames 外层 JSON 都解不开的坏帧计数：结构损坏而非内容损坏，
 	// 跳过续流（SSE 以事件边界自同步，坏一帧不污染后续帧），经 Notes() 报出。
 	// 与 droppedUnknown 分账——那是「认识帧但类型不认识」，这是「帧根本解不开」。
@@ -95,6 +101,10 @@ func (d *streamDecoder) Notes() []string {
 	if d.inferenceSpeedDrop != "" {
 		notes = append(notes, codec.InferenceSpeedDropNote(d.inferenceSpeedDrop))
 		d.inferenceSpeedDrop = ""
+	}
+	if d.estimatedThinkingTokens > 0 {
+		notes = append(notes, codec.EstimatedThinkingTokensDropNote(d.estimatedThinkingTokens))
+		d.estimatedThinkingTokens = 0
 	}
 	if d.droppedBadFrames > 0 {
 		notes = append(notes, codec.BadFrameSkipNote(d.droppedBadFrames))
@@ -302,6 +312,10 @@ func (d *streamDecoder) feedOne(event, data string) ([]ir.Event, error) {
 			}
 			return []ir.Event{{Type: ir.EvToolInput, Index: irIdx, Text: ev.Delta.PartialJSON}}, nil
 		case deltaThinking:
+			// 思考 token 进度估算增量（estimated_tokens）：IR 无槽位，累加真载荷
+			// （可解析整数增量）经 Notes() 报出（EstimatedThinkingTokensDropNote）。
+			// null/缺省/非整数空壳贡献 0（规则 a），不影响思考正文增量交付。
+			d.estimatedThinkingTokens += estimatedTokensPayload(ev.Delta.EstimatedTokens)
 			return []ir.Event{{Type: ir.EvThinkingDelta, Index: irIdx, Text: ev.Delta.Thinking}}, nil
 		case deltaSignature:
 			return []ir.Event{{
@@ -720,6 +734,26 @@ func inferenceSpeedPayload(raw json.RawMessage) string {
 		return ""
 	}
 	return s
+}
+
+// estimatedTokensPayload 判定 thinking_delta 的 estimated_tokens 是否带了真载荷：
+// 返回可解析的整数增量（官方 beta Optional[int]，非负）。null/缺省/非整数（字符串/
+// 布尔/对象/数组/浮点）一律归 0 空壳（规则 a），不计丢弃。用 RawMessage 收 Probe 槽，
+// 畸形值不新增拒绝路径：json.Unmarshal 进 int64 失败即空壳，绝不因 estimated_tokens
+// 类型不符让整帧 thinking_delta 解析失败。estimated_tokens 仅流式 thinking_delta 帧
+// 携带（非流式响应无此键），故只流式解码器累加本判据；措辞由独立构造器统一（规则 b）。
+func estimatedTokensPayload(raw json.RawMessage) int64 {
+	if len(raw) == 0 {
+		return 0
+	}
+	var n int64
+	if err := json.Unmarshal(raw, &n); err != nil {
+		return 0
+	}
+	if n < 0 {
+		return 0
+	}
+	return n
 }
 
 func convertUsage(u wireUsage) ir.Usage {

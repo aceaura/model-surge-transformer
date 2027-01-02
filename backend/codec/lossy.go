@@ -1737,6 +1737,27 @@ func InferenceSpeedDropNote(mode string) string {
 		"dropped the upstream inference speed echo (usage.speed=%s): the internal response model has no slot for the inference speed mode actually used, so the client cannot see whether this turn ran at fast or standard speed", mode)
 }
 
+// EstimatedThinkingTokensDropNote anthropic 响应侧流式思考 token 进度估算丢弃注记。
+// 官方 beta BetaThinkingDelta.estimated_tokens（anthropic/types/beta/beta_thinking_delta.py:12，
+// Optional[int]，thinking-token-count-2026-05-13 beta）是 thinking_delta 帧携带的思考
+// token 进度估算增量：thinking.display 解析为 "omitted"（思考正文隐藏、只回签名）且本帧
+// 该报数时，上游下发本思考块已产出 token 的粗粒度 running 估算增量，客户端累加各帧增量
+// 做进度指示（"Sum the increments across thinking_delta frames on this block for a progress
+// indicator"；usage.output_tokens 仍是权威计费量）。IR 响应模型没有承载流式思考进度估算
+// 的槽位（ir.Usage.ReasoningTokens 是终态权威分解，不是流式进度 hint），此前未建模→
+// json.Unmarshal 静默吞掉、零注记：display=omitted 时客户端既看不到思考正文、又拿不到
+// 进度估算，无从知道上游究竟思考了多少，与同结构 usage.speed/service_tier/inference_geo
+// 等可观测性回执都已建模或注记带回的纪律不一致。只探测真载荷（可解析整数增量）累加报出，
+// 内容不进 IR（同 InferenceSpeedDropNote「上游给了、IR 无槽位」处置）。total 是整流累加
+// 的估算增量总量；null/缺省/非整数/负值空壳贡献 0（规则 a），总量为 0 不出注记。
+// estimated_tokens 仅流式 thinking_delta 帧携带（非流式响应无此键），故只流式解码器
+// 累加探测、按响应级聚合成单一总量整流报一次（天然跨帧去重）；本构造器是措辞唯一来源
+// （规则 b）。
+func EstimatedThinkingTokensDropNote(total int64) string {
+	return fmt.Sprintf(
+		"dropped the upstream thinking-token estimate (estimated_tokens totaling %d): the internal response model has no slot for the streaming thinking-progress hint, so a client cannot gauge how much thinking is happening when thinking.display resolves to omitted", total)
+}
+
 // RequestContinuationTokenDropNote gemini 请求侧顶层续跑令牌丢弃注记。官方
 // GenerateContentConfig.continuation_token（opaque bytes，wire 上是 urlsafe-base64
 // 串）经 _GenerateContentConfig_to_mldev 写在请求体顶层 continuationToken：客户端

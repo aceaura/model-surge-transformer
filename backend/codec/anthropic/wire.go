@@ -585,6 +585,19 @@ type streamDelta struct {
 	PartialJSON string `json:"partial_json,omitempty"`
 	Thinking    string `json:"thinking,omitempty"`
 	Signature   string `json:"signature,omitempty"`
+	// EstimatedTokens 是 thinking_delta 帧的思考 token 进度估算增量（官方 beta
+	// BetaThinkingDelta.estimated_tokens，thinking-token-count-2026-05-13 beta，
+	// Optional[int]）：thinking.display 解析为 "omitted"（思考正文隐藏、只回签名）
+	// 且本帧该报数时，上游下发本思考块已产出 token 的粗粒度 running 估算增量，
+	// 客户端累加各帧增量做进度指示（usage.output_tokens 仍是权威计费量）。IR 响应
+	// 模型没有承载流式思考进度估算的槽位（ir.Usage.ReasoningTokens 是终态权威分解，
+	// 不是流式进度 hint），此前未建模→json.Unmarshal 静默吞掉、零注记：display=omitted
+	// 时客户端既看不到思考正文、又拿不到进度估算，无从知道上游究竟思考了多少。只探测
+	// 真载荷（可解析整数增量）累加经 EstimatedThinkingTokensDropNote 报出，内容不进 IR；
+	// 出站思考增量走 outThinkingDelta（仅 type/thinking），恒不写本键（omitempty），
+	// 线上字节不变。用 RawMessage 收：非整数畸形值不新增拒绝路径。null/缺省/非整数
+	// 空壳不算载荷（规则 a）。仅流式 thinking_delta 帧携带，非流式响应无此键。
+	EstimatedTokens json.RawMessage `json:"estimated_tokens,omitempty"`
 	// Citation citations_delta 携带的单条引用原文。官方一帧一条，故不是数组。
 	// 用 RawMessage 收：五种形态字段互不相同，逐字段建模会在解码这一步就把
 	// 文档类引用的定位字段丢掉，编码回去只能凭空重建。
