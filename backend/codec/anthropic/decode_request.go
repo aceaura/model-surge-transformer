@@ -214,6 +214,9 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	// tool_result.status（anthropic 2.25.0 新增生命周期态）：IR 无槽位，按位取原文
 	// 计数报出（与 rawTools 再扫同款「主结构已校验、按位取原文」纪律）。
 	noteToolResultStatus(body, out)
+	// resumption（anthropic 2.25.0 beta 回合续传配置）：IR 无槽位，按位取原文
+	// 探测真实载荷报出（与 noteToolResultStatus 同款纪律）。
+	noteResumption(body, out)
 	return out, nil
 }
 
@@ -266,6 +269,40 @@ func toolResultStatusPayload(raw json.RawMessage) bool {
 		return false
 	}
 	return s == "running" || s == "failed"
+}
+
+// noteResumption 探测请求体顶层 beta 回合续传配置 resumption（官方 anthropic 2.25.0
+// beta message_create_params.resumption）。ir.Request 无 resumption 槽位，解码即丢
+// （连同族往返）：这里按位取原文，真实载荷（type==enabled，含/不含续传 token）发一条
+// 注记。disabled 与缺省语义等价、空壳/缺席/null/非对象不计（规则 a，不新增拒绝路径）。
+// 主结构已由 wireRequest 校验，这一遍只按位取原文，解析失败保持沉默即可。
+func noteResumption(body []byte, out *ir.Request) {
+	var raw struct {
+		Resumption json.RawMessage `json:"resumption"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return
+	}
+	if resumptionPayload(raw.Resumption) {
+		out.DecodeNotes = append(out.DecodeNotes, codec.ResumptionDropNote())
+	}
+}
+
+// resumptionPayload 判定 resumption 是否真实载荷：仅 type==enabled 计数（开启续传，
+// 无论是否携带续传 token）。disabled 是显式默认、与缺省语义等价（官方「{"type":
+// "disabled"}, the default, returns no token」），不承载额外信息；空/null/缺席/
+// 非对象/空壳同样不算载荷（规则 a）。不新增拒绝路径：畸形值只是不计入，请求照常解码。
+func resumptionPayload(raw json.RawMessage) bool {
+	if len(raw) == 0 || string(raw) == "null" {
+		return false
+	}
+	var obj struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return false
+	}
+	return obj.Type == "enabled"
 }
 
 // decodeContainerParam 解请求侧 container：string 简写（仅 id）或

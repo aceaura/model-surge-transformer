@@ -2501,6 +2501,23 @@ func ToolResultStatusDropNote(n int) string {
 		"dropped the tool-call lifecycle status (status) from %d tool result block(s) while decoding the anthropic request: IR tool results have no field for the running/completed/failed state, so it is lost even on an anthropic->anthropic roundtrip and the client cannot keep a call open for further results (running) nor convey a failure expressed as status (failed, equivalent to is_error:true which cannot be sent alongside status)", n)
 }
 
+// ResumptionDropNote 解码侧「anthropic beta 回合续传配置 resumption」丢失注记。
+// 官方 anthropic 2.25.0 beta message_create_params.resumption（BetaResumptionParam：
+// {"type":"enabled"} 开启回合续传 / {"type":"enabled","token":...} 携带上一响应
+// stop_details.resumption 的续传令牌继续该回合 / {"type":"disabled"} 显式默认）。
+// 开启后上游在 max_tokens/服务器超时/pause_turn/拒绝处把未完成块留在 content 之外、
+// 经 stop_details.resumption 给出续传令牌；官方 BetaAutoResumeMiddleware 更是在每次
+// beta.messages.create 上自动注入 body["resumption"]={"type":"enabled"} 与
+// anthropic-beta: resumption-2026-10-08 头（lib/middleware/_auto_resume.py:140,146-147）。
+// IR 请求模型无 resumption 槽位，解码即丢、连同族 anthropic→anthropic 往返也无法带回：
+// 上游不再暂停未完成块/签发续传令牌，携带令牌的重试也无法继续上一回合。与
+// ToolResultStatusDropNote 同款「客户端给了、IR 无槽位」请求侧 DecodeNotes 处置：
+// 只探测真实载荷（type==enabled，含/不含 token）、不建模内容，disabled/空壳/缺省静默
+// （disabled 与缺省语义等价，规则 a）。顶层单旋钮，故无计数参数。
+func ResumptionDropNote() string {
+	return "dropped the turn-resumption configuration (resumption) while decoding the anthropic request: IR has no field for the enabled/token continuation state, so it is lost even on an anthropic->anthropic roundtrip; the upstream will not hold incomplete blocks out of content nor issue a continuation token (stop_details.resumption), and a retry carrying a continuation token cannot resume the prior turn"
+}
+
 // ResponsePhaseDropNote 解码侧「responses message phase」丢失注记：上游在响应的
 // output message 条目上给出 phase（官方 response_output_message.phase，枚举
 // commentary|final_answer），标记该助手消息是中间旁白还是最终答复。IR 的响应模型
