@@ -89,6 +89,13 @@ type streamDecoder struct {
 	// 分不出「模型没产这类内容」与「产了被丢了」。
 	droppedUnknownParts int
 	unknownPartKinds    map[string]bool
+	// droppedPartAux 记「已知内容会被转发、却并列携带未建模附属键」的 part：
+	// 按 (part 序号 + 键集) 跨帧去重（累计式上游每帧重发同一 part），partAuxKinds
+	// 收其键名，经 Notes() 报出（DroppedPartAuxiliaryKeysNote）。与 droppedUnknownParts
+	// 分账：那条是整 part 无任何已知内容的纯未知种类，这条是已知内容之外被丢的附带
+	// 元数据键（speechMetadata/partMetadata/audioTranscription 等）。
+	droppedPartAux map[string]bool
+	partAuxKinds   map[string]bool
 	// textIndex/sawText 记最近一个文本块的索引：来源标注（grounding/citation）
 	// 在候选级到达，要挂到已开的文本块上（ir.Block.Citations 绑块），聚合器按
 	// EvCitation 的 Index 找块累加。没开过文本块时挂不上，计入 droppedCitations。
@@ -238,6 +245,16 @@ func (d *streamDecoder) Notes() []string {
 		notes = append(notes, codec.DroppedUnknownPartsNote(kinds, d.droppedUnknownParts))
 		d.droppedUnknownParts = 0
 		d.unknownPartKinds = nil
+	}
+	if len(d.droppedPartAux) > 0 {
+		kinds := make([]string, 0, len(d.partAuxKinds))
+		for k := range d.partAuxKinds {
+			kinds = append(kinds, k)
+		}
+		sort.Strings(kinds)
+		notes = append(notes, codec.DroppedPartAuxiliaryKeysNote(kinds, len(d.droppedPartAux)))
+		d.droppedPartAux = nil
+		d.partAuxKinds = nil
 	}
 	if d.droppedCitations > 0 {
 		notes = append(notes, codec.DroppedCitationsNote(d.droppedCitations))
@@ -512,9 +529,28 @@ func (d *streamDecoder) start(frame wireResponse) []ir.Event {
 func (d *streamDecoder) decodeParts(parts []wirePart) ([]ir.Event, error) {
 	var out []ir.Event
 	frameSigs := map[string]struct{}{}
-	for _, p := range parts {
+	for partOrd, p := range parts {
 		if p.FunctionCall == nil && len(d.partialStack) > 0 {
 			out = append(out, d.closeAllPartialTools()...)
+		}
+		// 已知内容 part 上并列携带的未建模附属键（speechMetadata/partMetadata 等）：
+		// 已知内容照常转发，附属键无 IR 槽位被静默丢弃。按 part 序号+键集跨帧去重
+		// 计数（累计式上游每帧重发同一 part），经 Notes() 报出。与下方纯未知 part
+		// 的 hasUnknownContent 计数分账（auxiliaryUnknownKeys 对纯未知/纯媒体返回 nil）。
+		if aux := p.auxiliaryUnknownKeys(); len(aux) > 0 {
+			key := fmt.Sprintf("%d:%s", partOrd, strings.Join(aux, ","))
+			if !d.droppedPartAux[key] {
+				if d.droppedPartAux == nil {
+					d.droppedPartAux = map[string]bool{}
+				}
+				d.droppedPartAux[key] = true
+				if d.partAuxKinds == nil {
+					d.partAuxKinds = map[string]bool{}
+				}
+				for _, k := range aux {
+					d.partAuxKinds[k] = true
+				}
+			}
 		}
 		switch {
 		case p.FunctionCall != nil:
@@ -1425,6 +1461,10 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 	nulParts := 0
 	unknownParts := 0
 	unknownKinds := map[string]bool{}
+	// 已知内容 part 上并列携带的未建模附属键：与流式同判据（auxiliaryUnknownKeys），
+	// 非流式单响应内各 part 互异，按 part 计一次（规则 b）。
+	partAux := 0
+	partAuxKinds := map[string]bool{}
 	out := &ir.Response{ID: w.ResponseID, Model: w.ModelVersion, Content: []ir.Block{}}
 	if w.UsageMetadata != nil {
 		var droppedModality int
@@ -1508,6 +1548,14 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		textBlockIdx := -1
 		partToIRText := map[int]int{}
 		for partOrd, p := range cand.Content.Parts {
+			// 与流式 decodeParts 同判据：已知内容会被转发的 part 上并列携带的
+			// 未建模附属键，计数+记键名后经 DroppedPartAuxiliaryKeysNote 报出。
+			if aux := p.auxiliaryUnknownKeys(); len(aux) > 0 {
+				partAux++
+				for _, k := range aux {
+					partAuxKinds[k] = true
+				}
+			}
 			switch {
 			case p.FunctionCall != nil:
 				calls++
@@ -1679,6 +1727,14 @@ func DecodeResponseLossy(body []byte) (*ir.Response, []string, error) {
 		}
 		sort.Strings(kinds)
 		notes = append(notes, codec.DroppedUnknownPartsNote(kinds, unknownParts))
+	}
+	if partAux > 0 {
+		kinds := make([]string, 0, len(partAuxKinds))
+		for k := range partAuxKinds {
+			kinds = append(kinds, k)
+		}
+		sort.Strings(kinds)
+		notes = append(notes, codec.DroppedPartAuxiliaryKeysNote(kinds, partAux))
 	}
 	if droppedCitations > 0 {
 		notes = append(notes, codec.DroppedCitationsNote(droppedCitations))

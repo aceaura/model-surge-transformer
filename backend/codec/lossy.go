@@ -1551,6 +1551,24 @@ func DroppedUnknownPartsNote(kinds []string, n int) string {
 		n, strings.Join(kinds, ", "))
 }
 
+// DroppedPartAuxiliaryKeysNote gemini 上游「已知内容 part 上并列携带的附属元数据键」
+// 丢弃注记。官方 Part 在数据 oneof（text/inlineData/functionCall...）之外还可并列
+// 携带 speechMetadata（说话人/风格，官方文档「May be set alongside text」）/
+// partMetadata（agent 元数据）/ audioTranscription（音频转写）/ toolCall / toolResponse
+// 等附属字段（google-genai types.Part）。text/thought/functionCall/functionResponse
+// 这类 part 的已知内容照常解码转发，附属键却无 IR 槽位被静默丢弃、零注记——与
+// DroppedUnknownPartsNote（整 part 无任何已知内容的纯未知种类）分账：那条报「丢了个
+// 未识别的 part」，这条报「已知内容之外被丢的附带元数据键」。纯媒体 part 整 part 已
+// 由 droppedResponseMediaNote 报出，不在此重复。kinds 是去重排序后的键名，n 是携带
+// 附属键的 part 数（流式按 part 序号+键集跨帧去重——累计式上游每帧重发同一 part；
+// 非流式计承载 part）。null 值空壳不算真载荷。流式 Notes() 与非流式
+// DecodeResponseLossy 共用本措辞，保证同损同报（规则 b）。措辞刻意不含 "unmodeled"：
+// 既有 TestKnownPartWithExtraKeyNotFlagged 钉住已知内容 part 不被报成整 part 未建模丢弃。
+func DroppedPartAuxiliaryKeysNote(kinds []string, n int) string {
+	return fmt.Sprintf("dropped auxiliary part metadata key(s) [%s] from %d response part(s): the neutral representation has no slot for these part-level metadata fields, so the client cannot see the auxiliary metadata the upstream attached to the part",
+		strings.Join(kinds, ", "), n)
+}
+
 // DroppedCitationsNote 是响应带了来源标注（gemini 的 grounding/citation
 // metadata、chat 的 message.annotations）却无处安放的说明：ir.Block.Citations
 // 绑在文本块上，候选/选项没产出任何文本块时引用挂不上去，只能丢弃并报出。

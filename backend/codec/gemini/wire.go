@@ -62,6 +62,11 @@ type wirePart struct {
 	// part 是「哪个字段非空」的判别式联合体，未建模的种类解完就凭空消失；
 	// 记下键名，解码侧才能报出「丢了个未识别的 part」而不是静默跳过。
 	unknownKeys []string `json:"-"`
+	// unknownNonNullKeys 是 unknownKeys 中值非 null 的子集。protojson 里 null
+	// 等价「未设」，是空壳不算真载荷；已知内容 part 上的附属元数据键
+	// （speechMetadata / partMetadata / audioTranscription 等）只有非 null 才
+	// 构成被静默丢弃的真实信息，经 auxiliaryUnknownKeys 判据供解码侧报损。
+	unknownNonNullKeys []string `json:"-"`
 	// raw 保存入站解码时的原始 JSON，供同族不透明 part 逐字回放；
 	// 出站编码器自行构造的 wirePart 此字段为空，走常规字段序列化。
 	raw json.RawMessage `json:"-"`
@@ -211,9 +216,13 @@ func (p *wirePart) UnmarshalJSON(data []byte) error {
 	for k := range raw {
 		if !knownPartKeys[k] {
 			p.unknownKeys = append(p.unknownKeys, k)
+			if string(raw[k]) != "null" {
+				p.unknownNonNullKeys = append(p.unknownNonNullKeys, k)
+			}
 		}
 	}
 	sort.Strings(p.unknownKeys)
+	sort.Strings(p.unknownNonNullKeys)
 	if p.hasUnknownContent() {
 		p.raw = append([]byte(nil), data...)
 	}
@@ -228,6 +237,22 @@ func (p wirePart) hasUnknownContent() bool {
 		p.Text == "" && !p.Thought &&
 		p.InlineData == nil && p.FileData == nil &&
 		p.FunctionCall == nil && p.FunctionResponse == nil
+}
+
+// auxiliaryUnknownKeys 返回「已知内容会被转发的 part 上、值非 null 的未建模附属键」。
+// 官方 Part 在数据 oneof（text/inlineData/functionCall...）之外还可并列携带
+// speechMetadata / partMetadata / audioTranscription / toolCall / toolResponse 等
+// 附属元数据（google-genai types.Part：speech_metadata「May be set alongside text」）。
+// text/thought/functionCall/functionResponse 这类 part 的已知内容照常解码转发，
+// 附属键却无 IR 槽位被静默丢弃、零注记——与纯未知 part（hasUnknownContent，整 part
+// 由 DroppedUnknownPartsNote 报出）分账。纯媒体 part（仅 inlineData/fileData）整 part
+// 已由 droppedResponseMediaNote 报出，附属键随 part 一并丢弃已被覆盖，不重复报。
+// null 值是空壳（protojson null=未设）不算真载荷。
+func (p wirePart) auxiliaryUnknownKeys() []string {
+	if p.Text == "" && !p.Thought && p.FunctionCall == nil && p.FunctionResponse == nil {
+		return nil
+	}
+	return p.unknownNonNullKeys
 }
 
 type wireBlob struct {
