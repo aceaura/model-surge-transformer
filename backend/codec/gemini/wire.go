@@ -902,6 +902,14 @@ func (c *wireCandidate) UnmarshalJSON(data []byte) error {
 	if err := applyProtoJSONKey(raw, "avgLogprobs", "avg_logprobs", &p.AvgLogprobs); err != nil {
 		return err
 	}
+	// logprobsResult 与 avgLogprobs 同为候选级 Output-only 概率回执，protojson
+	// 蛇形别名 logprobs_result 同样收下（camel 优先、snake 兜底）：此前只建模
+	// camelCase 键，全蛇形响应里该键被静默吞掉、LogprobsResult 恒 nil，连
+	// LogProbsDropNote 都不报，与同候选 finish_reason/safety_ratings/avg_logprobs
+	// 都已归一蛇形别名的纪律不对称。内层蛇形载荷判据见 hasGeminiLogProbsPayload。
+	if err := applyProtoJSONKey(raw, "logprobsResult", "logprobs_result", &p.LogprobsResult); err != nil {
+		return err
+	}
 	*c = wireCandidate(p)
 	return nil
 }

@@ -966,11 +966,20 @@ func hasGeminiLogProbsPayload(raw json.RawMessage) bool {
 		TopCandidates     []json.RawMessage `json:"topCandidates"`
 		ChosenCandidates  []json.RawMessage `json:"chosenCandidates"`
 		LogProbabilitySum *float64          `json:"logProbabilitySum"`
+		// protojson 蛇形内层别名（google-genai types.py LogprobsResult 的字段名
+		// chosen_candidates/top_candidates/log_probability_sum；SDK convert_to_dict
+		// 递归漏传 convert_keys 产出的「顶层 camel、内层 snake」混合 wire 形态即属
+		// 此类）。与外层 logprobs_result 别名同款 camel 优先、snake 兜底：只认
+		// camelCase 会把内层蛇形的真载荷判成空壳→静默丢弃无注记。
+		TopCandidatesSnake     []json.RawMessage `json:"top_candidates"`
+		ChosenCandidatesSnake  []json.RawMessage `json:"chosen_candidates"`
+		LogProbabilitySumSnake *float64          `json:"log_probability_sum"`
 	}
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return true // 异形/损坏：保守按存在计，宁报勿漏。
 	}
-	return len(obj.TopCandidates) > 0 || len(obj.ChosenCandidates) > 0 || obj.LogProbabilitySum != nil
+	return len(obj.TopCandidates) > 0 || len(obj.ChosenCandidates) > 0 || obj.LogProbabilitySum != nil ||
+		len(obj.TopCandidatesSnake) > 0 || len(obj.ChosenCandidatesSnake) > 0 || obj.LogProbabilitySumSnake != nil
 }
 
 // emitTextPartSig 把非思考 part 上的 thoughtSignature 落成一个独立的仅签名
