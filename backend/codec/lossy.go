@@ -2487,6 +2487,19 @@ func ToolResultProvenanceDropNote(n int) string {
 		"dropped the caller/name/namespace provenance marker from %d tool result item(s) while decoding responses input (function_call_output / custom_tool_call_output): IR tool results have no field for these responses-only markers, so they are lost even on a responses->responses roundtrip and the upstream cannot tell who produced the output or which tool/namespace it belonged to", n)
 }
 
+// ServerTimeoutDropNote 解码侧「anthropic 服务端工作时长上界 server_timeout_minutes」丢失注记。
+// 官方 anthropic 2.25.0 beta message_create_params.server_timeout_minutes（:246，整数 15..60，
+// 默认 60）：服务端在本请求上工作的分钟数上界，到时仍在运行以 timeout_error 结束（开启
+// resumption 且有新输出时改为 stop_reason "server_timeout"）。IR 请求模型无 server_timeout_minutes
+// 槽位，解码即丢、连同族 anthropic→anthropic 往返也无法带回：上游回落默认 60 分钟上界，
+// 客户端无法收短服务端工作时长，resumption 客户端也无法把自身超时与服务端对齐。与
+// ResumptionDropNote 同款「客户端给了、IR 无槽位」请求侧 DecodeNotes 处置：只探测真实载荷
+// （15..59 整数非默认上界）、不建模内容，60（显式默认）/缺席/null/非整数/越界静默（规则 a）。
+// 顶层单旋钮，故无计数参数。
+func ServerTimeoutDropNote() string {
+	return "dropped the server-side working-time bound (server_timeout_minutes) while decoding the anthropic request: IR has no field for the client's requested timeout upper bound, so it is lost even on an anthropic->anthropic roundtrip; the upstream applies its default 60-minute bound instead of the shorter bound the client asked for, and a resumption-enabled client cannot align its own timeout with the server's"
+}
+
 // ToolResultStatusDropNote 解码侧「anthropic tool_result 生命周期态 status」丢失注记。
 // 官方 anthropic 2.25.0 tool_result_block_param.status（枚举 running|completed|failed）
 // 标记本次结果之后工具调用的状态：running 保持调用开放，以便后续 user 消息继续补结果；
