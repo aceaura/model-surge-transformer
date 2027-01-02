@@ -545,17 +545,27 @@ type wireToolConfig struct {
 	// language_code），与 safetySettings 同纪律——收下、不转发、报出。
 	// 原文透传不解析进类型化结构，键名兼容在注记函数里做。
 	RetrievalConfig json.RawMessage `json:"retrievalConfig,omitempty"`
+	// IncludeServerSideToolInvocations 只用于报出丢弃注记：官方
+	// types.ToolConfig.include_server_side_tool_invocations（bool）要求把服务端
+	// 工具调用与响应一并回进 Content 供客户端观察，IR 没有这一可见性维度。
+	// 与 RetrievalConfig 同纪律——收下、不转发、报出。原文透传不解析进类型化
+	// 结构（保持严格增量：非 bool 的畸形值不引入新的拒收路径），键名兼容在
+	// 注记函数里做。出站 encodeToolConfig 只重建 functionCallingConfig，本字段
+	// 恒 nil，omitempty 自然不写。
+	IncludeServerSideToolInvocations json.RawMessage `json:"includeServerSideToolInvocations,omitempty"`
 }
 
 // UnmarshalJSON 同时接受 functionCallingConfig / function_calling_config，
 // camelCase 优先（Google proto transcoding 两种键名都合法）。
-// retrievalConfig / retrieval_config 同款双名兼容。
+// retrievalConfig / retrieval_config 与 includeServerSideToolInvocations /
+// include_server_side_tool_invocations 同款双名兼容。
 func (c *wireToolConfig) UnmarshalJSON(data []byte) error {
 	type plain wireToolConfig
 	var aux struct {
 		plain
-		FunctionCallingConfigSnake *wireFuncCallCfg `json:"function_calling_config"`
-		RetrievalConfigSnake       json.RawMessage  `json:"retrieval_config"`
+		FunctionCallingConfigSnake            *wireFuncCallCfg `json:"function_calling_config"`
+		RetrievalConfigSnake                  json.RawMessage  `json:"retrieval_config"`
+		IncludeServerSideToolInvocationsSnake json.RawMessage  `json:"include_server_side_tool_invocations"`
 	}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
@@ -566,6 +576,9 @@ func (c *wireToolConfig) UnmarshalJSON(data []byte) error {
 	}
 	if len(c.RetrievalConfig) == 0 && len(aux.RetrievalConfigSnake) > 0 {
 		c.RetrievalConfig = aux.RetrievalConfigSnake
+	}
+	if len(c.IncludeServerSideToolInvocations) == 0 && len(aux.IncludeServerSideToolInvocationsSnake) > 0 {
+		c.IncludeServerSideToolInvocations = aux.IncludeServerSideToolInvocationsSnake
 	}
 	return nil
 }

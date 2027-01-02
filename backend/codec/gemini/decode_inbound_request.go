@@ -302,6 +302,9 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	if note := retrievalConfigDropNote(w.ToolConfig); note != "" {
 		out.DecodeNotes = append(out.DecodeNotes, note)
 	}
+	if note := includeServerSideToolInvocationsDropNote(w.ToolConfig); note != "" {
+		out.DecodeNotes = append(out.DecodeNotes, note)
+	}
 	decodeInboundGenerationConfig(w.GenerationConfig, out)
 
 	if w.CachedContent != "" {
@@ -605,6 +608,32 @@ func retrievalConfigDropNote(tc *wireToolConfig) string {
 	sort.Strings(pairs)
 	return "dropped toolConfig.retrievalConfig from gemini request: IR carries no retrieval-location dimension (" +
 		strings.Join(pairs, ", ") + ")"
+}
+
+// includeServerSideToolInvocationsDropNote 只在客户端显式把
+// toolConfig.includeServerSideToolInvocations 置为 true 时报出丢弃。
+//
+// 官方 google-genai types.ToolConfig.include_server_side_tool_invocations
+// （bool）要求把服务端工具调用（如 Google Search grounding）连同其响应一并
+// 回进 Content 供客户端观察；IR 没有这一「服务端工具调用可见性」维度，跨族
+// 转发必然落空，同族 gemini 出站也不承载（encodeToolConfig 只重建
+// functionCallingConfig）。但「客户端显式要求看见服务端工具调用」与「没提
+// 要求」是两种意图，静默吞掉会让调用方以为可见性生效了。与 retrievalConfig
+// 同纪律：收下、不转发、报出。
+//
+// 判据严格增量：原文以 json.RawMessage 透传不解析进类型化结构，故非 bool 的
+// 畸形值不引入新的拒收路径；只有字面 JSON true 才触发注记。false/null/缺席
+// 都不算丢弃、不报注记（false 是显式「不要可见性」，null/缺席是没提要求），
+// 避免朴素存在性判据的假阳性。键名兼容（camel 优先 + proto snake 别名）在
+// wireToolConfig.UnmarshalJSON 里做，这里只看归一后的值。
+func includeServerSideToolInvocationsDropNote(tc *wireToolConfig) string {
+	if tc == nil {
+		return ""
+	}
+	if string(bytes.TrimSpace(tc.IncludeServerSideToolInvocations)) != "true" {
+		return ""
+	}
+	return codec.ServerSideToolInvocationsDropNote()
 }
 
 func decodeInboundGenerationConfig(g *wireGenerateCfg, out *ir.Request) {

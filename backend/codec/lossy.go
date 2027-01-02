@@ -1754,6 +1754,18 @@ func DescribeResponseTierLoss(resp *ir.Response, name string) []string {
 	return nil
 }
 
+// ServerSideToolInvocationsDropNote 是 gemini 请求侧「服务端工具调用可见性」
+// 诉求送不到下游的说明。官方 google-genai
+// types.ToolConfig.include_server_side_tool_invocations（bool=true）要求把服务端
+// 工具调用（如 Google Search grounding）连同其响应一并回进 Content 供客户端
+// 观察；IR 没有这一可见性维度，跨族转发必然落空，同族 gemini 出站也不承载
+// （encodeToolConfig 只重建 functionCallingConfig）。客户端显式置 true 却被静默
+// 吞掉，会误以为可见性生效。与 retrievalConfig 丢弃注记同纪律：收下、不转发、
+// 报出。仅请求侧解码报出，措辞固定可被 DedupeNotes 去重。
+func ServerSideToolInvocationsDropNote() string {
+	return "dropped toolConfig.includeServerSideToolInvocations from gemini request: IR carries no server-side tool invocation visibility dimension"
+}
+
 // ContainerDropNote 是代码执行容器回显丢失的说明。容器回显是 anthropic
 // 专属维度，外族响应没有 container 槽位：客户端拿不到容器 id 与过期时间，
 // 下一轮无法复用同一容器续话，文件与已加载技能全部清零。非流式与流式
