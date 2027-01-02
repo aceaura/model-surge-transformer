@@ -211,7 +211,61 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	if len(w.Diagnostics) > 0 && string(w.Diagnostics) != "null" {
 		out.Diagnostics = w.Diagnostics
 	}
+	// tool_result.status（anthropic 2.25.0 新增生命周期态）：IR 无槽位，按位取原文
+	// 计数报出（与 rawTools 再扫同款「主结构已校验、按位取原文」纪律）。
+	noteToolResultStatus(body, out)
 	return out, nil
+}
+
+// noteToolResultStatus 扫描请求体里 tool_result 块上新增的生命周期态 status
+// （官方 anthropic 2.25.0 tool_result_block_param.status，枚举 running|completed|failed）。
+// ir.ToolResult 无 status 槽位，解码即丢（连同族往返）：这里按位取原文计数，
+// 真实载荷（running/failed）计一次，聚合发一条注记。completed 与缺省语义等价、
+// 空壳/缺席/非字符串不计（规则 a，不新增拒绝路径）。主结构已由 wireRequest 校验，
+// 这一遍只按位取原文，解析失败保持沉默即可。
+func noteToolResultStatus(body []byte, out *ir.Request) {
+	var raw struct {
+		Messages []struct {
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return
+	}
+	n := 0
+	for _, m := range raw.Messages {
+		var blocks []json.RawMessage
+		if err := json.Unmarshal(m.Content, &blocks); err != nil {
+			continue // 字符串 content 或畸形：无 tool_result 块
+		}
+		for _, b := range blocks {
+			var blk struct {
+				Type   string          `json:"type"`
+				Status json.RawMessage `json:"status"`
+			}
+			if err := json.Unmarshal(b, &blk); err != nil || blk.Type != "tool_result" {
+				continue
+			}
+			if toolResultStatusPayload(blk.Status) {
+				n++
+			}
+		}
+	}
+	if n > 0 {
+		out.DecodeNotes = append(out.DecodeNotes, codec.ToolResultStatusDropNote(n))
+	}
+}
+
+// toolResultStatusPayload 判定 status 是否真实载荷：仅 running/failed 计数。
+// completed 与「缺省 status 且 is_error=false」语义等价（官方「Without status, the
+// call ends ... as completed otherwise」），不承载额外信息；空/null/缺席/非字符串
+// 同样不算载荷（规则 a）。不新增拒绝路径：畸形值只是不计入，请求照常解码。
+func toolResultStatusPayload(raw json.RawMessage) bool {
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return false
+	}
+	return s == "running" || s == "failed"
 }
 
 // decodeContainerParam 解请求侧 container：string 简写（仅 id）或

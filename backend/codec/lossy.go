@@ -2487,6 +2487,20 @@ func ToolResultProvenanceDropNote(n int) string {
 		"dropped the caller/name/namespace provenance marker from %d tool result item(s) while decoding responses input (function_call_output / custom_tool_call_output): IR tool results have no field for these responses-only markers, so they are lost even on a responses->responses roundtrip and the upstream cannot tell who produced the output or which tool/namespace it belonged to", n)
 }
 
+// ToolResultStatusDropNote 解码侧「anthropic tool_result 生命周期态 status」丢失注记。
+// 官方 anthropic 2.25.0 tool_result_block_param.status（枚举 running|completed|failed）
+// 标记本次结果之后工具调用的状态：running 保持调用开放，以便后续 user 消息继续补结果；
+// failed 等价 is_error:true（官方规定 status 与 is_error 不能同发）；completed 与
+// 「缺省 status 且 is_error=false」语义等价、不承载额外信息。ir.ToolResult 只有 IsError
+// 而无 status 槽位，解码即丢、连同族 anthropic→anthropic 往返也无法带回：客户端无从
+// 经本网关表达「调用仍在进行」或「以 status 形式给出的失败」。与
+// ToolResultProvenanceDropNote 同款「客户端给了、IR 无槽位」请求侧 DecodeNotes 处置：
+// 只探测计数（running/failed 真实载荷）、不建模内容，completed/空壳/缺省静默。
+func ToolResultStatusDropNote(n int) string {
+	return fmt.Sprintf(
+		"dropped the tool-call lifecycle status (status) from %d tool result block(s) while decoding the anthropic request: IR tool results have no field for the running/completed/failed state, so it is lost even on an anthropic->anthropic roundtrip and the client cannot keep a call open for further results (running) nor convey a failure expressed as status (failed, equivalent to is_error:true which cannot be sent alongside status)", n)
+}
+
 // ResponsePhaseDropNote 解码侧「responses message phase」丢失注记：上游在响应的
 // output message 条目上给出 phase（官方 response_output_message.phase，枚举
 // commentary|final_answer），标记该助手消息是中间旁白还是最终答复。IR 的响应模型
