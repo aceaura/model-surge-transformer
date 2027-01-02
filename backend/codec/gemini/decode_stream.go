@@ -819,9 +819,14 @@ func candidateCitationsWithParts(c wireCandidate) ([]ir.Citation, []int) {
 	// url_context 工具的检索确认：只有 SUCCESS（或 UNSPECIFIED/空，即上游
 	// 没给状态时默认成功）的 URL 才是模型实际用到的来源，映进 Citation；
 	// ERROR/PAYWALL/UNSAFE 的 URL 模型没读到内容，不算引用、不采集。
+	// 官方 proto 枚举 UrlRetrievalStatus 的值名**全部**带 URL_RETRIEVAL_STATUS_
+	// 前缀（proto3 JSON 按枚举值名序列化，REST wire 即前缀形；google-genai
+	// types.py 的 UrlRetrievalStatus 也只认前缀形，裸形 SUCCESS 反被判非法）。
+	// 剥前缀归一后匹配：规范前缀形与历史裸形加性双形同判，成功/失败语义不变。
 	if c.UrlContextMetadata != nil {
 		for _, um := range c.UrlContextMetadata.UrlMetadata {
-			switch um.UrlRetrievalStatus {
+			status := strings.TrimPrefix(um.UrlRetrievalStatus, "URL_RETRIEVAL_STATUS_")
+			switch status {
 			case "", "UNSPECIFIED", "SUCCESS":
 				add(um.RetrievedUrl, "", "", -1)
 			}
