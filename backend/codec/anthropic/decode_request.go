@@ -214,6 +214,9 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	// server_timeout_minutes（anthropic 2.25.0 服务端工作时长上界）：IR 无槽位，按位取原文
 	// 探测真实载荷报出（与 noteToolResultStatus 同款纪律）。
 	noteServerTimeout(body, out)
+	// fallback_credit_token（anthropic 2.25.0 beta 回退信用令牌）：IR 无槽位，按位取原文
+	// 探测真实载荷报出（与 noteServerTimeout 同款纪律）。
+	noteFallbackCreditToken(body, out)
 	// tool_result.status（anthropic 2.25.0 新增生命周期态）：IR 无槽位，按位取原文
 	// 计数报出（与 rawTools 再扫同款「主结构已校验、按位取原文」纪律）。
 	noteToolResultStatus(body, out)
@@ -324,6 +327,46 @@ func toolResultStatusPayload(raw json.RawMessage) bool {
 		return false
 	}
 	return s == "running" || s == "failed"
+}
+
+// noteFallbackCreditToken 探测请求体顶层 beta 回退信用令牌 fallback_credit_token（官方
+// anthropic 2.25.0 beta message_create_params.fallback_credit_token，FallbackCreditToken）。
+// ir.Request 无 fallback_credit_token 槽位，解码即丢（连同族往返）：这里按位取原文，
+// 真实载荷（非空 token，裸字符串或对象形）发一条注记。空串/空壳/缺席/null/非字符串
+// 非对象静默（规则 a，不新增拒绝路径）。主结构已由 wireRequest 校验，这一遍只按位取
+// 原文，解析失败保持沉默即可。
+func noteFallbackCreditToken(body []byte, out *ir.Request) {
+	var raw struct {
+		FallbackCreditToken json.RawMessage `json:"fallback_credit_token"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return
+	}
+	if fallbackCreditTokenPayload(raw.FallbackCreditToken) {
+		out.DecodeNotes = append(out.DecodeNotes, codec.FallbackCreditTokenDropNote())
+	}
+}
+
+// fallbackCreditTokenPayload 判定 fallback_credit_token 是否真实载荷：裸字符串仅非空
+// 计数；对象形仅当 token 非空计数（官方 token 必填，mode 只改兑付失败行为——strict
+// 默认与裸字符串等价、best_effort 放宽——不改变「携带令牌兑付信用」这一真实表态，
+// 空壳对象 {} 不承载任何令牌）。空串/null/缺席/畸形同样不算载荷（规则 a）。
+// 不新增拒绝路径：畸形值只是不计入，请求照常解码。
+func fallbackCreditTokenPayload(raw json.RawMessage) bool {
+	if len(raw) == 0 || string(raw) == "null" {
+		return false
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return s != ""
+	}
+	var obj struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return false
+	}
+	return obj.Token != ""
 }
 
 // noteFallbacks 探测请求体顶层 beta 服务端拒答回退配置 fallbacks（官方 anthropic 2.25.0

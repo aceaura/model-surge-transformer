@@ -2516,6 +2516,24 @@ func ServerTimeoutDropNote() string {
 	return "dropped the server-side working-time bound (server_timeout_minutes) while decoding the anthropic request: IR has no field for the client's requested timeout upper bound, so it is lost even on an anthropic->anthropic roundtrip; the upstream applies its default 60-minute bound instead of the shorter bound the client asked for, and a resumption-enabled client cannot align its own timeout with the server's"
 }
 
+// FallbackCreditTokenDropNote 解码侧「anthropic beta 回退信用令牌 fallback_credit_token」丢失注记。
+// 官方 anthropic 2.25.0 beta message_create_params.fallback_credit_token（:188，
+// FallbackCreditToken = Union[str, BetaFallbackCreditTokenParam]：裸字符串 token /
+// {"token":...,"mode":"strict"|"best_effort"} 对象形，对象形需 anthropic-beta:
+// fallback-credit-2026-07-01 头；裸字符串与无 mode 对象等价、均选 strict）。令牌来自
+// 上一次拒答响应 stop_details.fallback_credit_token，重试携带它把被拒模型上已热前缀的
+// cache-creation token 按 cache-read 价计费；strict（默认）兑付失败即 400 拒绝重试，
+// best_effort 重试照常按正常价进行并经 usage.fallback_credit 报告结果。官方 fallbacks
+// middleware 在重试上自动注入该字段（lib/middleware/_fallbacks.py:1171）——self-INJECT
+// 真抵达 wire。IR 请求模型无 fallback_credit_token 槽位，解码即丢、连同族
+// anthropic→anthropic 往返也无法带回：重试无法兑付信用，热前缀 cache-creation token
+// 按全价计费，客户端选定的兑付模式也随之丢失。与 ResumptionDropNote 同款「客户端给了、
+// IR 无槽位」请求侧 DecodeNotes 处置：只探测真实载荷（非空 token）、不建模内容，
+// 空串/空壳/缺席/null/畸形静默（规则 a）。顶层单旋钮，故无计数参数。
+func FallbackCreditTokenDropNote() string {
+	return "dropped the fallback-credit redemption token (fallback_credit_token) while decoding the anthropic request: IR has no field for the token (bare string or {token, mode} object) minted by a prior refusal's stop_details, so it is lost even on an anthropic->anthropic roundtrip; the retry cannot redeem the credit, the warm prefix's cache-creation tokens are billed at the full cache-creation rate instead of the cache-read rate, and the client's chosen redemption mode (strict/best_effort) is lost with it"
+}
+
 // ToolResultStatusDropNote 解码侧「anthropic tool_result 生命周期态 status」丢失注记。
 // 官方 anthropic 2.25.0 tool_result_block_param.status（枚举 running|completed|failed）
 // 标记本次结果之后工具调用的状态：running 保持调用开放，以便后续 user 消息继续补结果；
