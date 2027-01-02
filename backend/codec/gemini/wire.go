@@ -933,6 +933,16 @@ func (c *wireCandidate) UnmarshalJSON(data []byte) error {
 	if err := applyProtoJSONKey(raw, "groundingMetadata", "grounding_metadata", &p.GroundingMetadata); err != nil {
 		return err
 	}
+	// urlContextMetadata 与 grounding_metadata 同为候选级检索回执，protojson 蛇形
+	// 别名 url_context_metadata 同样收下（camel 优先、snake 兜底）：此前只建模
+	// camelCase 键，全蛇形/混合形态响应里该键被静默吞掉、UrlContextMetadata 恒 nil，
+	// url_context 工具检索到的来源 URL 整批蒸发（既不进 ir.Citation，也无任何注记），
+	// 与同候选兄弟键都已归一蛇形别名的纪律不对称。内层 url_metadata 及
+	// retrieved_url/url_retrieval_status 双名见 wireUrlContextMetadata /
+	// wireUrlMetadata 的 UnmarshalJSON；采集与状态归一仍走 candidateCitationsWithParts。
+	if err := applyProtoJSONKey(raw, "urlContextMetadata", "url_context_metadata", &p.UrlContextMetadata); err != nil {
+		return err
+	}
 	*c = wireCandidate(p)
 	return nil
 }
@@ -1348,9 +1358,56 @@ type wireUrlContextMetadata struct {
 	UrlMetadata []wireUrlMetadata `json:"urlMetadata,omitempty"`
 }
 
+// UnmarshalJSON 兼容 protojson 的 snake_case 键 url_metadata，camelCase 优先。
+// 此前只按 camel tag 解码：官方 SDK model_dump() 全蛇形（及 convert_to_dict 嵌套
+// snake）形态里该键被静默吞掉，url_context 来源集合整批蒸发，与外层
+// url_context_metadata 别名归一配套收下。出站 Marshal 仍只写 camelCase。
+func (u *wireUrlContextMetadata) UnmarshalJSON(data []byte) error {
+	type plain wireUrlContextMetadata
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "urlMetadata", "url_metadata", &p.UrlMetadata); err != nil {
+		return err
+	}
+	*u = wireUrlContextMetadata(p)
+	return nil
+}
+
 type wireUrlMetadata struct {
 	RetrievedUrl       string `json:"retrievedUrl,omitempty"`
 	UrlRetrievalStatus string `json:"urlRetrievalStatus,omitempty"`
+}
+
+// UnmarshalJSON 兼容 protojson 的 snake_case 键 retrieved_url /
+// url_retrieval_status，camelCase 优先。此前只按 camel tag 解码：蛇形形态里
+// 来源 URL 与检索状态被静默吞掉，即便外层 url_metadata 收下，状态恒空也会被
+// candidateCitationsWithParts 的 SUCCESS 门控挡在采集之外。状态值的
+// URL_RETRIEVAL_STATUS_ 前缀归一仍由 candidateCitationsWithParts 既有逻辑处理，
+// 本方法只做键名双名兼容，不改采集判据。
+func (u *wireUrlMetadata) UnmarshalJSON(data []byte) error {
+	type plain wireUrlMetadata
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "retrievedUrl", "retrieved_url", &p.RetrievedUrl); err != nil {
+		return err
+	}
+	if err := applyProtoJSONKey(raw, "urlRetrievalStatus", "url_retrieval_status", &p.UrlRetrievalStatus); err != nil {
+		return err
+	}
+	*u = wireUrlMetadata(p)
+	return nil
 }
 
 // wireFeedback 的 BlockReason 表示整个请求被安全策略拒了，
